@@ -1,0 +1,13 @@
+bin/
+obj/
+.vs/
+TestResults/
+/CalradiaAI/models/
+/CalradiaAI/tools/
+*.wav
+*.wav.*
+*.user
+*.suo
+settings.json
+settings.local.json
+appsettings.*.local.json
