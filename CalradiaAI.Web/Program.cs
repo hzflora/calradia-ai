@@ -1,0 +1,276 @@
+using System.Net;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using CalradiaAI.Contracts;
+using CalradiaAI.Web.Hubs;
+using CalradiaAI.Web.Models;
+using CalradiaAI.Web.Services;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.SignalR;
+
+var app = WebDashboardApp.Create(args);
+app.Run();
+
+public static class WebDashboardApp
+{
+    public const string DefaultHost = "127.0.0.1";
+    public const int DefaultPort = 5187;
+
+    public static WebApplication Create(
+        string[]? args = null,
+        DashboardOptions? options = null,
+        TimeProvider? timeProvider = null,
+        int? portOverride = null,
+        string? contentRootOverride = null)
+    {
+        var webOptions = new WebApplicationOptions
+        {
+            Args = args ?? Array.Empty<string>(),
+            ContentRootPath = contentRootOverride
+        };
+
+        var builder = WebApplication.CreateBuilder(webOptions);
+        var listenPort = portOverride ?? DefaultPort;
+        var effectiveOptions = options ?? new DashboardOptions();
+        var effectiveTimeProvider = timeProvider ?? TimeProvider.System;
+
+        builder.WebHost.ConfigureKestrel(kestrel =>
+        {
+            kestrel.Listen(IPAddress.Loopback, listenPort);
+            kestrel.Limits.MaxRequestBodySize = SnapshotConstants.MaxPayloadBytes;
+        });
+
+        builder.Services.ConfigureHttpJsonOptions(json =>
+        {
+            json.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+            json.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.Never;
+        });
+
+        builder.Services.AddSingleton(effectiveOptions);
+        builder.Services.AddSingleton(effectiveTimeProvider);
+        builder.Services.AddSingleton<SnapshotStore>();
+        builder.Services.AddHostedService<StalenessMonitorService>();
+        builder.Services.AddSignalR().AddJsonProtocol(protocol =>
+        {
+            protocol.PayloadSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+            protocol.PayloadSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.Never;
+        });
+
+        var app = builder.Build();
+
+        // Enforce loopback-only access and block DNS rebinding or cross-origin requests.
+        app.Use(async (context, next) =>
+        {
+            if (!IsLoopbackClient(context.Connection.RemoteIpAddress))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                await context.Response.WriteAsJsonAsync(new { error = "Yalnızca yerel (127.0.0.1) istemcilere izin verilir." });
+                return;
+            }
+
+            if (!IsAllowedLoopbackHost(context.Request.Host))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                await context.Response.WriteAsJsonAsync(new { error = "Geçersiz yerel Host başlığı." });
+                return;
+            }
+
+            if (context.Request.Headers.TryGetValue("Origin", out var originValues))
+            {
+                var origin = originValues.ToString();
+                if (!IsAllowedLocalOrigin(origin, context.Request.Host))
+                {
+                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    await context.Response.WriteAsJsonAsync(new { error = "Yalnızca yerel kaynak (Origin) isteklerine izin verilir." });
+                    return;
+                }
+            }
+
+            await next();
+        });
+
+        app.UseDefaultFiles();
+        app.UseStaticFiles(new StaticFileOptions
+        {
+            OnPrepareResponse = ctx =>
+            {
+                ctx.Context.Response.Headers.CacheControl = "no-store";
+            }
+        });
+
+        app.MapGet("/api/health", (SnapshotStore store, TimeProvider clock) =>
+        {
+            var state = store.GetCurrentState();
+            return Results.Ok(new
+            {
+                status = "ok",
+                service = "CalradiaAI.Web",
+                version = "0.1.0",
+                utcNow = clock.GetUtcNow(),
+                supportedSchemaVersion = SnapshotConstants.SupportedSchemaVersion,
+                connectionStatus = state.ConnectionStatus,
+                hasSnapshot = state.HasSnapshot,
+                isStale = state.IsStale
+            });
+        });
+
+        app.MapGet("/api/snapshot/latest", (SnapshotStore store) =>
+        {
+            return Results.Ok(store.GetCurrentState());
+        });
+
+        app.MapPost("/api/snapshots", async (
+            HttpContext httpContext,
+            SnapshotStore store,
+            IHubContext<GameHub> hubContext,
+            TimeProvider clock,
+            CancellationToken cancellationToken) =>
+        {
+            var bodySizeFeature = httpContext.Features.Get<IHttpMaxRequestBodySizeFeature>();
+            if (bodySizeFeature is { IsReadOnly: false })
+            {
+                bodySizeFeature.MaxRequestBodySize = SnapshotConstants.MaxPayloadBytes;
+            }
+
+            if (httpContext.Request.ContentLength is > SnapshotConstants.MaxPayloadBytes)
+            {
+                return Results.Json(
+                    new { error = $"İstek gövdesi en fazla {SnapshotConstants.MaxPayloadBytes} bayt (16 KiB) olabilir." },
+                    statusCode: StatusCodes.Status413PayloadTooLarge);
+            }
+
+            byte[] payload;
+            try
+            {
+                var (bytes, tooLarge) = await ReadBoundedBodyAsync(
+                    httpContext.Request.Body,
+                    SnapshotConstants.MaxPayloadBytes,
+                    cancellationToken);
+
+                if (tooLarge)
+                {
+                    return Results.Json(
+                        new { error = $"İstek gövdesi en fazla {SnapshotConstants.MaxPayloadBytes} bayt (16 KiB) olabilir." },
+                        statusCode: StatusCodes.Status413PayloadTooLarge);
+                }
+
+                payload = bytes;
+            }
+            catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
+            {
+                return Results.Json(
+                    new { error = $"İstek gövdesi en fazla {SnapshotConstants.MaxPayloadBytes} bayt (16 KiB) olabilir." },
+                    statusCode: StatusCodes.Status413PayloadTooLarge);
+            }
+
+            var parseResult = SnapshotJsonParser.ParseAndValidate(payload, clock.GetUtcNow());
+            if (!parseResult.IsValid || parseResult.Snapshot is null)
+            {
+                return Results.BadRequest(new
+                {
+                    error = "Snapshot doğrulaması başarısız.",
+                    details = parseResult.Errors
+                });
+            }
+
+            var outcome = store.ApplyValidatedSnapshot(parseResult.Snapshot);
+
+            await hubContext.Clients.All.SendAsync(GameHub.SnapshotUpdatedEvent, outcome.State, cancellationToken);
+            if (outcome.ConnectionStatusChanged)
+            {
+                await hubContext.Clients.All.SendAsync(GameHub.ConnectionStateChangedEvent, outcome.State, cancellationToken);
+            }
+
+            if (outcome.StaleStatusChanged)
+            {
+                await hubContext.Clients.All.SendAsync(GameHub.StaleStateChangedEvent, outcome.State, cancellationToken);
+            }
+
+            return Results.Ok(outcome.State);
+        });
+
+        app.MapHub<GameHub>("/hubs/game");
+
+        return app;
+    }
+
+    private static bool IsLoopbackClient(IPAddress? remoteIp)
+    {
+        if (remoteIp is null)
+        {
+            return true;
+        }
+
+        if (remoteIp.IsIPv4MappedToIPv6)
+        {
+            remoteIp = remoteIp.MapToIPv4();
+        }
+
+        return IPAddress.IsLoopback(remoteIp);
+    }
+
+    private static bool IsAllowedLoopbackHost(HostString host)
+    {
+        if (!host.HasValue)
+        {
+            return false;
+        }
+
+        var hostname = host.Host;
+        return string.Equals(hostname, "127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(hostname, "localhost", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(hostname, "::1", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsAllowedLocalOrigin(string origin, HostString requestHost)
+    {
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri))
+        {
+            return false;
+        }
+
+        if (!string.Equals(uri.Scheme, "http", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var isLoopbackHost = string.Equals(uri.Host, "127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase);
+
+        if (!isLoopbackHost)
+        {
+            return false;
+        }
+
+        return requestHost.Port is null || uri.Port == requestHost.Port.Value;
+    }
+
+    private static async Task<(byte[] Bytes, bool TooLarge)> ReadBoundedBodyAsync(
+        Stream body,
+        int maxBytes,
+        CancellationToken cancellationToken)
+    {
+        using var buffer = new MemoryStream();
+        var chunk = new byte[4096];
+        var total = 0;
+
+        while (true)
+        {
+            var read = await body.ReadAsync(chunk.AsMemory(0, chunk.Length), cancellationToken);
+            if (read == 0)
+            {
+                break;
+            }
+
+            total += read;
+            if (total > maxBytes)
+            {
+                return (Array.Empty<byte>(), true);
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        return (buffer.ToArray(), false);
+    }
+}
