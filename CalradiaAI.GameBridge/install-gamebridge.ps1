@@ -1,0 +1,48 @@
+[CmdletBinding(SupportsShouldProcess)]
+param(
+    [Parameter(Mandatory)]
+    [string]$GameDirectory
+)
+
+$ErrorActionPreference = 'Stop'
+$gameRoot = (Resolve-Path -LiteralPath $GameDirectory).Path
+$modules = Join-Path $gameRoot 'Modules'
+$nativeManifest = Join-Path $modules 'Native\SubModule.xml'
+$packageInfo = Join-Path $gameRoot 'package_info.txt'
+$clientDll = Join-Path $gameRoot 'bin\Win64_Shipping_Client\TaleWorlds.MountAndBlade.dll'
+
+if (-not (Test-Path -LiteralPath $nativeManifest -PathType Leaf) -or
+    -not (Test-Path -LiteralPath $packageInfo -PathType Leaf) -or
+    -not (Test-Path -LiteralPath $clientDll -PathType Leaf)) {
+    throw 'GameDirectory geçerli bir Bannerlord oyun kökü olmalı.'
+}
+
+$native = [xml](Get-Content -LiteralPath $nativeManifest -Raw)
+if ($native.Module.Id.value -ne 'Native' -or $native.Module.Version.value -ne 'v1.4.8' -or
+    (Get-Content -LiteralPath $packageInfo -Raw) -notmatch '(?m)^Compile Changeset:\s*119303\s*$') {
+    throw 'Bu GameBridge kurulumu Bannerlord v1.4.8.119303 gerektirir.'
+}
+
+$modulesDirectory = Get-Item -LiteralPath $modules
+if ($modulesDirectory.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+    throw 'Yönlendirilmiş Modules dizinine kurulum yapılmadı.'
+}
+
+$manifest = Join-Path $PSScriptRoot 'SubModule.xml'
+$assembly = Join-Path $PSScriptRoot 'bin\Release\netstandard2.0\CalradiaAI.GameBridge.dll'
+$destination = Join-Path $modulesDirectory.FullName 'CalradiaAI.GameBridge'
+if (-not (Test-Path -LiteralPath $manifest -PathType Leaf) -or
+    -not (Test-Path -LiteralPath $assembly -PathType Leaf)) {
+    throw 'Önce CalradiaAI.GameBridge projesini Release yapılandırmasında derle.'
+}
+
+if (Test-Path -LiteralPath $destination) {
+    throw "Hedef zaten var: $destination. Kurulum mevcut dosyaların üzerine yazmaz."
+}
+
+if ($PSCmdlet.ShouldProcess($destination, 'GameBridge DLL ve SubModule.xml dosyalarını kur')) {
+    $dllDirectory = Join-Path $destination 'bin\Win64_Shipping_Client'
+    New-Item -ItemType Directory -Path $dllDirectory | Out-Null
+    Copy-Item -LiteralPath $assembly -Destination $dllDirectory
+    Copy-Item -LiteralPath $manifest -Destination $destination
+}

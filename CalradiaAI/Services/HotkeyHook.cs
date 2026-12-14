@@ -6,15 +6,15 @@ namespace CalradiaAI.Services;
 
 // Windows low-level hook: doesn't require Bannerlord to be focused in our app.
 // It never consumes input: F8 still reaches the game.
-public sealed class HotkeyHook : IDisposable
+internal sealed class HotkeyHook : IDisposable
 {
     private const int WhKeyboardLl = 13, WmKeyDown = 0x100, WmKeyUp = 0x101;
     private const int WmSysKeyDown = 0x104, WmSysKeyUp = 0x105, VkF8 = 0x77;
     private readonly HookProc _proc;
     private IntPtr _hook;
     private bool _pressed;
-    public event Action<IntPtr, long>? KeyDown;
-    public event Action<IntPtr, long>? KeyUp;
+    public event Action<WindowSnapshot, long>? KeyDown;
+    public event Action<WindowSnapshot, long>? KeyUp;
 
     public bool IsHeld => _pressed && GetAsyncKeyState(VkF8) < 0;
 
@@ -43,16 +43,15 @@ public sealed class HotkeyHook : IDisposable
                 if (!_pressed)
                 {
                     _pressed = true;
-                    KeyDown?.Invoke(ScreenReader.GetForegroundWindow(), Stopwatch.GetTimestamp());
+                    var time = Stopwatch.GetTimestamp();
+                    KeyDown?.Invoke(ScreenReader.ReadForeground(), time);
                 }
             }
             else if (type is WmKeyUp or WmSysKeyUp)
             {
-                if (_pressed)
-                {
-                    _pressed = false;
-                    KeyUp?.Invoke(ScreenReader.GetForegroundWindow(), Stopwatch.GetTimestamp());
-                }
+                _pressed = false;
+                var time = Stopwatch.GetTimestamp();
+                KeyUp?.Invoke(ScreenReader.ReadForeground(), time);
             }
         }
         return CallNextHookEx(_hook, code, msg, data);

@@ -13,10 +13,39 @@ if (args.Contains("--child"))
     return;
 }
 
+if (args.Contains("--foreground"))
+{
+    Console.WriteLine("Bannerlord'u öne almak için 7 saniyen var.");
+    await Task.Delay(TimeSpan.FromSeconds(7));
+    var window = ScreenReader.ReadForeground();
+    try
+    {
+        var result = await ScreenReader.CaptureJpegAsync(window, CancellationToken.None);
+        Console.WriteLine(window.Describe());
+        Console.WriteLine(result.Details);
+        using var jpeg = new MemoryStream(result.Jpeg);
+        using var image = Image.FromStream(jpeg);
+        Require(image.Width == result.Width && image.Height == result.Height, "JPEG boyutları uyuşmadı.");
+        if (args.Contains("--local"))
+        {
+            var advisor = new OllamaAdvisor(new LocalSettings());
+            var answer = await Measure("Ollama oyun görüntüsü", () => advisor.AskAsync(
+                "Bu görüntüde açıkça görünen bir öğeyi Türkçe, tek kısa cümleyle betimle.", result.Jpeg));
+            Console.WriteLine($"JPEG ekli isteğin yanıtı: {answer}");
+        }
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine(ex.Message);
+        Environment.ExitCode = 1;
+    }
+    return;
+}
+
 var tests = new (string Name, Func<Task> Run)[]
 {
     ("Sessizlik, PCM ve Whisper metni", CheckSpeech),
-    ("Görüntü izin listesi", CheckWindowNames),
+    ("Oyun penceresini başlatıcıdan ayırma", CheckWindowIdentity),
     ("Görüntü baytları ve yalnızca yerel Ollama isteği", CheckImageRequest),
     ("HTTP gövdesi iptali, zaman aşımı ve yeni istek", CheckCancellation),
     ("Yerel yardımcı işlem iptalde kapanır", CheckProcessCancellation)
@@ -77,12 +106,16 @@ static Task CheckSpeech()
     return Task.CompletedTask;
 }
 
-static Task CheckWindowNames()
+static async Task CheckWindowIdentity()
 {
-    Require(ScreenReader.IsGameProcess("BANNERLORD.NATIVE"), "Oyun süreci tanınmadı.");
-    Require(!ScreenReader.IsGameProcess("Bannerlord.Launcher") &&
-        !ScreenReader.IsGameProcess("NotBannerlord"), "Oyun dışı süreç kabul edildi.");
-    return Task.CompletedTask;
+    const string verifiedHost = @"D:\Game\TaleWorlds.MountAndBlade.Launcher.exe";
+    Require(ScreenReader.IsGameWindowClass("TWApplication") &&
+        ScreenReader.IsGameEngine(verifiedHost, @"D:\Game\TaleWorlds.Native.dll"), "Doğrulanan oyun kimliği reddedildi.");
+    Require(!ScreenReader.IsGameEngine(verifiedHost, @"D:\Game\TaleWorlds.Library.dll") &&
+        !ScreenReader.IsGameEngine(verifiedHost, @"D:\Other\TaleWorlds.Native.dll"), "Oyun motoru kimliği yanlış kabul edildi.");
+    Require(!ScreenReader.IsGameWindowClass("Launcher"), "Başlatıcı penceresi kabul edildi.");
+    var impostor = new WindowSnapshot(new IntPtr(123), 456, "Launcher", "Mount and Blade II Bannerlord");
+    await Expect<InvalidOperationException>(() => ScreenReader.CaptureJpegAsync(impostor, CancellationToken.None));
 }
 
 static async Task CheckImageRequest()

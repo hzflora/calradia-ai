@@ -41,6 +41,9 @@
         <TextBlock x:Name="StatusText" Text="Hazırlanıyor..." TextWrapping="Wrap"/>
         <TextBlock x:Name="TimingText" Foreground="#B5C5DF" TextWrapping="Wrap"/>
         <TextBlock x:Name="ImageStatus" Foreground="#B5C5DF" TextWrapping="Wrap"/>
+        <Expander Header="F8 tanı günlüğü" Foreground="#B5C5DF">
+          <TextBox x:Name="HotkeyLog" IsReadOnly="True" MaxHeight="86" VerticalScrollBarVisibility="Auto"/>
+        </Expander>
       </StackPanel>
     </Border>
     <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,0,0,15">

@@ -98,7 +98,8 @@ Ya da Visual Studio'da `CalradiaAI.csproj` açıp F5.
 - Sonra **sesli yanıt** seçeneğini açıp Piper'ı dene.
 - **F8 sesli giriş** ve **Sesli yanıt ver** açıkken F8'e basılı tut, Türkçe bir soru söyle ve bırak. **Whisper transkripsiyonu** alanında metni ve üstte kayıt, Whisper, Ollama, Piper ve oynatma sürelerini kontrol et. Hızlı basıp bırakmayı, sessiz kaydı ve F8 basılıyken Alt+Tab yapmayı dene. Odak değişince kayıt atılmalı. İşlem bitmeden yeniden basmak kayıt başlatmamalı.
 - Bir soru işlenirken **İptal et** düğmesine bas. İptal bildiriminin ardından yeni bir soru gönder. Uygulamayı kayıt ya da oynatma sırasında kapat ve o işleme ait geçici dosyanın kalmadığını kontrol et.
-- **Ekran görüntüsünü soruya ekle** seçiliyken Bannerlord'u kenarlıksız pencere modunda öne al. F8 ile ekranda açıkça görülen bir ayrıntıyı sor. Görüntülü isteğin yanıtlandığı bildirimi ve yanıttaki ayrıntıyı kontrol et. Aynı testi başka bir pencere öndeyken tekrarla. Uyarı gösterilmeli ve sesli soru metin olarak devam etmeli.
+- **Ekran görüntüsünü soruya ekle** seçiliyken Bannerlord'u kenarlıksız pencere modunda öne al. F8'e basıldığında o anki oyun penceresi yakalanır. Ekranda görünen bir ayrıntıyı sor, F8'i bırak ve ardından pencere değiştir. Daha önce alınan JPEG bu soruya eklenir. Uygulama HWND, PID, boyut ve bayt sayısını gösterir. Bir başka pencere öndeyken dene. Yakalama hatası gösterilir ve soru gönderilmez. Yalnız metinle sormak için görüntü seçimini kapat.
+- **F8 tanı günlüğü** son sekiz tuş olayında Windows'un bildirdiği HWND, PID, süreç adı, pencere sınıfı ve başlığı gösterir. Günlük ve JPEG uygulama belleğindedir. Pencere başlığı tanı amaçlıdır. Oyun kimliği, gözlemlenen `TWApplication` pencere sınıfı ve yürütülebilir dosyayla aynı dizinden yüklenen `TaleWorlds.Native.dll` ile doğrulanır. İstemci bu makinede `TaleWorlds.MountAndBlade.Launcher.exe` içinde çalışıyor.
 
 **Not:** Asistanın penceresinde yazılı soru sorarken ekran görüntüsü açık ise görüntü isteği reddedilir; yazılı testte kutuyu kapat. Oyun ekranının görüntüsü ancak oyun ön plandayken çekilir. Bazı özel tam ekran/hızlandırılmış grafik modlarında siyah görüntü alınabilir.
 
@@ -108,6 +109,8 @@ Otomatik kontrolleri depo kökünden çalıştır:
 dotnet run --project .\CalradiaAI.Tests
 # Yerel Ollama, Whisper, Piper ve varsayılan oynatma aygıtı ile ek deneme
 dotnet run --project .\CalradiaAI.Tests -- --local
+# Yedi saniye içinde Bannerlord'u öne al. Kare bellekte yerel Ollama'ya iletilir.
+dotnet run --project .\CalradiaAI.Tests -- --foreground --local
 ```
 
 ## 5. Olası sorunlar

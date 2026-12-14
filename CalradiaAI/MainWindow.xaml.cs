@@ -13,6 +13,7 @@ public partial class MainWindow : Window
     private readonly OllamaAdvisor _advisor;
     private readonly DispatcherTimer _keyWatch = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(75) };
     private readonly List<string> _timings = [];
+    private readonly Queue<string> _hotkeyLog = new();
     private HotkeyHook? _hook;
     private Task _operation = Task.CompletedTask;
     private CancellationTokenSource? _operationCts;
@@ -53,34 +54,47 @@ public partial class MainWindow : Window
         StartOperation(CheckDependenciesAsync, resetResults: false);
     }
 
-    private void StartRecording(IntPtr window, long time)
+    private void StartRecording(WindowSnapshot window, long time)
     {
+        LogHotkey("keydown", window);
         if (_closing || _operationCts is not null || MicCheck.IsChecked != true) return;
         if (!_speech.IsWhisperAvailable)
         {
             Status("Sesli giriş için Whisper ve Türkçe model gerekli. Yazılı soru sorabilirsin.");
             return;
         }
-        if (window == IntPtr.Zero || window != ScreenReader.GetForegroundWindow())
+        if (window.Handle == IntPtr.Zero || window.Handle != ScreenReader.GetForegroundWindow())
         {
             Status("Ön plandaki pencere değişti. Kayıt başlatılmadı.");
             return;
         }
-        _recordingWindow = window;
+        _recordingWindow = window.Handle;
         _recordingStarted = time;
         _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        StartOperation(RecordAndAskAsync);
+        bool includeImage = ScreenCheck.IsChecked == true;
+        StartOperation(token => RecordAndAskAsync(includeImage ? window : null, token));
     }
 
-    private void ReleaseRecording(IntPtr window, long time)
+    private void ReleaseRecording(WindowSnapshot window, long time)
+    {
+        LogHotkey("keyup", window);
+        CompleteRecording(time);
+    }
+
+    private void LogHotkey(string edge, WindowSnapshot window)
+    {
+        if (_closing) return;
+        var entry = $"{DateTimeOffset.Now:HH:mm:ss.fff} F8 {edge} | {window.Describe()}";
+        Trace.WriteLine(entry);
+        _hotkeyLog.Enqueue(entry);
+        if (_hotkeyLog.Count > 8) _hotkeyLog.Dequeue();
+        HotkeyLog.Text = string.Join(Environment.NewLine, _hotkeyLog);
+    }
+
+    private void CompleteRecording(long time)
     {
         if (_release is not { Task.IsCompleted: false } release) return;
         if (time < _recordingStarted) return;
-        if (window != _recordingWindow || ScreenReader.GetForegroundWindow() != _recordingWindow)
-        {
-            CancelRecordingForFocusLoss();
-            return;
-        }
         release.TrySetResult(Stopwatch.GetElapsedTime(_recordingStarted, time));
     }
 
@@ -88,11 +102,12 @@ public partial class MainWindow : Window
     {
         _hook?.ResetIfReleased();
         if (_release is not { Task.IsCompleted: false }) return;
-        if (ScreenReader.GetForegroundWindow() != _recordingWindow)
+        if (_hook?.IsHeld != true)
+            CompleteRecording(Stopwatch.GetTimestamp());
+        else if (ScreenReader.GetForegroundWindow() != _recordingWindow)
             CancelRecordingForFocusLoss();
-        else if (_hook?.IsHeld != true ||
-                 Stopwatch.GetElapsedTime(_recordingStarted).TotalSeconds >= Math.Clamp(_settings.MaxSpeechSeconds, 1, 120))
-            ReleaseRecording(_recordingWindow, Stopwatch.GetTimestamp());
+        else if (Stopwatch.GetElapsedTime(_recordingStarted).TotalSeconds >= Math.Clamp(_settings.MaxSpeechSeconds, 1, 120))
+            CompleteRecording(Stopwatch.GetTimestamp());
     }
 
     private void CancelRecordingForFocusLoss()
@@ -101,7 +116,40 @@ public partial class MainWindow : Window
         Status("Ön plandaki pencere değişti. Kayıt atıldı.");
     }
 
-    private async Task RecordAndAskAsync(CancellationToken token)
+    private async Task RecordAndAskAsync(WindowSnapshot? imageWindow, CancellationToken token)
+    {
+        using var captureScope = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var imageTask = imageWindow is { } window ? CaptureForQuestionAsync(window, captureScope.Token) : null;
+        try { await RecordAndAskCoreAsync(imageTask, token); }
+        finally
+        {
+            await captureScope.CancelAsync();
+            if (imageTask is not null) await imageTask;
+        }
+    }
+
+    private async Task<CapturedFrame?> CaptureForQuestionAsync(WindowSnapshot window, CancellationToken token)
+    {
+        ImageStatus.Text = "Ön plandaki oyun penceresi yakalanıyor…";
+        try
+        {
+            var frame = await ScreenReader.CaptureJpegAsync(window, token);
+            ImageStatus.Text = $"Görüntü alındı. {frame.Details}. Ollama isteğine henüz eklenmedi.";
+            return frame;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            if (!_closing) ImageStatus.Text = "Görüntü yakalama iptal edildi.";
+            return null;
+        }
+        catch (Exception ex)
+        {
+            ImageStatus.Text = $"Görüntü alınamadı. {ex.Message} Ollama isteği gönderilmedi.";
+            return null;
+        }
+    }
+
+    private async Task RecordAndAskCoreAsync(Task<CapturedFrame?>? imageTask, CancellationToken token)
     {
         using var wav = new TemporaryFile("mic", ".wav");
         var release = _release!;
@@ -180,16 +228,6 @@ public partial class MainWindow : Window
             return;
         }
 
-        byte[]? frame = null;
-        if (ScreenCheck.IsChecked == true)
-        {
-            Status("Bannerlord görüntüsü alınıyor…");
-            try { frame = await ScreenReader.CaptureJpegAsync(_recordingWindow, token); }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                ImageStatus.Text = "Görüntü eklenmedi. " + ex.Message;
-            }
-        }
         Status("Whisper Türkçe konuşmayı çözümlüyor…");
         var text = await MeasureAsync("Whisper", () => _speech.TranscribeAsync(wav.Path, token));
         wav.Dispose();
@@ -201,6 +239,13 @@ public partial class MainWindow : Window
         }
         QuestionLabel.Text = "Whisper transkripsiyonu";
         LastQuestion.Text = text;
+        var frame = imageTask is null ? null : await imageTask;
+        token.ThrowIfCancellationRequested();
+        if (imageTask is not null && frame is null)
+        {
+            Status("Görüntülü soru gönderilmedi. Ayrıntı aşağıda. Sadece metin için görüntü seçimini kapat.");
+            return;
+        }
         await AskAndSpeakAsync(text, frame, token);
     }
 
@@ -214,22 +259,30 @@ public partial class MainWindow : Window
         }
         StartOperation(async token =>
         {
-            byte[]? frame = ScreenCheck.IsChecked == true
-                ? await ScreenReader.CaptureJpegAsync(ScreenReader.GetForegroundWindow(), token)
-                : null;
+            CapturedFrame? frame = null;
+            if (ScreenCheck.IsChecked == true)
+            {
+                frame = await CaptureForQuestionAsync(ScreenReader.ReadForeground(), token);
+                token.ThrowIfCancellationRequested();
+                if (frame is null)
+                {
+                    Status("Görüntülü soru gönderilmedi. Ayrıntı aşağıda.");
+                    return;
+                }
+            }
             QuestionLabel.Text = "Yazılı soru";
             LastQuestion.Text = text;
             await AskAndSpeakAsync(text, frame, token);
         });
     }
 
-    private async Task AskAndSpeakAsync(string question, byte[]? frame, CancellationToken token)
+    private async Task AskAndSpeakAsync(string question, CapturedFrame? frame, CancellationToken token)
     {
         Status(frame is null ? "Yerel model yanıt hazırlıyor…" : "Yerel model görüntüyü inceliyor…");
-        var answer = await MeasureAsync("Ollama", () => _advisor.AskAsync(question, frame, token));
+        var answer = await MeasureAsync("Ollama", () => _advisor.AskAsync(question, frame?.Jpeg, token));
         token.ThrowIfCancellationRequested();
         LastAnswer.Text = answer;
-        if (frame is not null) ImageStatus.Text = $"Ollama görüntülü isteği yanıtladı ({frame.Length / 1024.0:F1} KB JPEG).";
+        if (frame is not null) ImageStatus.Text = $"Ollama JPEG ekli isteği yanıtladı. {frame.Details}.";
         if (VoiceCheck.IsChecked == true)
         {
             using var wav = new TemporaryFile("tts", ".wav");

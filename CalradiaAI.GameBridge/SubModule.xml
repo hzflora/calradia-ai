@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Module>
+  <Name value="CalradiaAI GameBridge" />
+  <Id value="CalradiaAI.GameBridge" />
+  <Version value="v0.2.0" />
+  <DefaultModule value="false" />
+  <ModuleCategory value="Singleplayer" />
+  <ModuleType value="Community" />
+  <DependedModules>
+    <DependedModule Id="Native" DependentVersion="v1.4.8" Optional="false" />
+  </DependedModules>
+  <SubModules>
+    <SubModule>
+      <Name value="CalradiaAI GameBridge" />
+      <DLLName value="CalradiaAI.GameBridge.dll" />
+      <SubModuleClassType value="CalradiaAI.GameBridge.GameBridgeSubModule" />
+      <Tags>
+        <Tag key="DedicatedServerType" value="none" />
+        <Tag key="IsNoRenderModeElement" value="false" />
+      </Tags>
+    </SubModule>
+  </SubModules>
+</Module>
