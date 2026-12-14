@@ -1,0 +1,803 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CalradiaAI — Bannerlord İçin Yerel Yapay Zekâ Yardımcı ve Oyun Paneli</title>
+  <meta name="description" content="Mount &amp; Blade II: Bannerlord için geliştirilen tamamen yerel, ücretsiz ve açık kaynak Türkçe sesli yapay zekâ danışmanı ve ASP.NET Core / SignalR tabanlı yerel oyun paneli." />
+  <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#080f1d" />
+  <link rel="canonical" href="https://hzflora.github.io/calradia-ai/" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:locale" content="tr_TR" />
+  <meta property="og:site_name" content="CalradiaAI" />
+  <meta property="og:title" content="CalradiaAI — Your Kingdom. Your Command." />
+  <meta property="og:description" content="Mount &amp; Blade II: Bannerlord için yerel yapay zekâ destekli Türkçe sesli yardımcı, GameBridge entegrasyonu ve SignalR tabanlı yerel komuta paneli." />
+  <meta property="og:url" content="https://hzflora.github.io/calradia-ai/" />
+  <meta property="og:image" content="https://hzflora.github.io/calradia-ai/assets/images/og-preview.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="CalradiaAI — Bannerlord için yerel sesli yardımcı ve komuta paneli önizlemesi" />
+
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="CalradiaAI — Your Kingdom. Your Command." />
+  <meta name="twitter:description" content="Mount &amp; Blade II: Bannerlord için tamamen yerel Türkçe sesli yardımcı ve SignalR tabanlı komuta paneli." />
+  <meta name="twitter:image" content="https://hzflora.github.io/calradia-ai/assets/images/og-preview.png" />
+
+  <link rel="icon" type="image/svg+xml" href="./assets/icons/favicon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <a class="skip-link" href="#icerik">Ana içeriğe atla</a>
+
+  <header class="site-header" id="ust">
+    <div class="container header-inner">
+      <a class="brand" href="#ust" aria-label="CalradiaAI ana sayfa">
+        <img class="brand__mark" src="./assets/icons/logo-mark.svg" alt="" width="36" height="36" />
+        <span class="brand__text">
+          <span class="brand__name">CalradiaAI</span>
+          <span class="brand__tag">Local Companion</span>
+        </span>
+      </a>
+
+      <nav class="site-nav" id="siteNav" aria-label="Ana gezinme">
+        <a href="#hakkinda">Hakkında</a>
+        <a href="#ozellikler">Özellikler</a>
+        <a href="#mimari">Mimari</a>
+        <a href="#panel">Panel Önizleme</a>
+        <a href="#teknolojiler">Teknolojiler</a>
+        <a href="#durum">Yol Haritası</a>
+        <a href="#kurulum">Kurulum</a>
+      </nav>
+
+      <div class="header-actions">
+        <a class="btn btn--ghost btn--sm" href="https://github.com/hzflora/calradia-ai" target="_blank" rel="noopener noreferrer">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+            <path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.54 2.87 8.39 6.84 9.75.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.72-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.49-1.11-1.49-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.31.1-2.73 0 0 .84-.27 2.75 1.05A9.38 9.38 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.32 2.75-1.05 2.75-1.05.55 1.42.2 2.47.1 2.73.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.81 0 .27.18.59.69.49A10.26 10.26 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+        <button class="nav-toggle" id="navToggle" type="button" aria-expanded="false" aria-controls="mobileNav" aria-label="Menüyü aç veya kapat">
+          <span></span><span></span><span></span>
+        </button>
+      </div>
+    </div>
+
+    <nav class="mobile-nav" id="mobileNav" aria-label="Mobil gezinme" hidden>
+      <a href="#hakkinda">Hakkında</a>
+      <a href="#ozellikler">Özellikler</a>
+      <a href="#mimari">Mimari</a>
+      <a href="#panel">Panel Önizleme</a>
+      <a href="#teknolojiler">Teknolojiler</a>
+      <a href="#durum">Yol Haritası</a>
+      <a href="#kurulum">Kurulum</a>
+      <a class="mobile-nav__cta" href="https://github.com/hzflora/calradia-ai" target="_blank" rel="noopener noreferrer">GitHub'da İncele</a>
+    </nav>
+  </header>
+
+  <main id="icerik">
+    <!-- A. HERO -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="pill-eyebrow">
+            <span class="pill-eyebrow__dot" aria-hidden="true"></span>
+            <span>Açık Kaynak · Tamamen Yerel · Windows 11</span>
+          </div>
+
+          <h1 class="hero-title">
+            Your Kingdom.<br />
+            <span class="hero-title__accent">Your Command.</span>
+          </h1>
+
+          <p class="hero-lead">
+            Mount &amp; Blade II: Bannerlord için geliştirilen, yerel yapay zekâ destekli sesli yardımcı ve oyun entegrasyonu projesi.
+          </p>
+
+          <div class="hero-actions">
+            <a class="btn btn--primary" href="https://github.com/hzflora/calradia-ai" target="_blank" rel="noopener noreferrer">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+                <path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.54 2.87 8.39 6.84 9.75.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.72-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.49-1.11-1.49-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.31.1-2.73 0 0 .84-.27 2.75 1.05A9.38 9.38 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.32 2.75-1.05 2.75-1.05.55 1.42.2 2.47.1 2.73.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.81 0 .27.18.59.69.49A10.26 10.26 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z"/>
+              </svg>
+              <span>GitHub'da İncele</span>
+            </a>
+            <a class="btn btn--secondary" href="#mimari">
+              <span>Mimariyi Keşfet</span>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 12h14M13 5l7 7-7 7"/>
+              </svg>
+            </a>
+          </div>
+
+          <ul class="trust-strip" aria-label="Temel prensipler">
+            <li><strong>%100 Yerel</strong><span>Yalnızca 127.0.0.1</span></li>
+            <li><strong>Sıfır API Ücreti</strong><span>Ollama + Whisper + Piper</span></li>
+            <li><strong>Salt Okunur v0.x</strong><span>Kayıt dosyasına müdahale yok</span></li>
+          </ul>
+        </div>
+
+        <div class="hero-visual" aria-label="CalradiaAI ürün arayüzü temsili önizlemesi">
+          <div class="showcase-card">
+            <div class="showcase-bar">
+              <div class="showcase-dots" aria-hidden="true">
+                <span></span><span></span><span></span>
+              </div>
+              <span class="showcase-bar__title">CalradiaAI · Yerel Asistan &amp; Komuta Paneli</span>
+              <span class="tag tag--demo">Demo Preview</span>
+            </div>
+
+            <div class="showcase-body">
+              <div class="voice-module">
+                <div class="voice-module__head">
+                  <span class="kbd">F8</span>
+                  <div>
+                    <strong>Bas-Konuş Sesli Danışman</strong>
+                    <span class="muted">Whisper.cpp → Ollama qwen3.5:9b → Piper TTS</span>
+                  </div>
+                  <span class="status-badge status-badge--ok">Yerel Hazır</span>
+                </div>
+                <div class="voice-bubble voice-bubble--user">
+                  <span class="voice-bubble__label">Türkçe Soru (Whisper STT)</span>
+                  <p>“Bir kaleyi kuşatmadan önce erzak ve kuşatma aletleri açısından neye dikkat etmeliyim?”</p>
+                </div>
+                <div class="voice-bubble voice-bubble--ai">
+                  <span class="voice-bubble__label">Danışman Yanıtı (Qwen3.5:9B · think=false)</span>
+                  <p>“Kuşatma öncesi yeterli erzak ve yaralı desteği hazırla; savunma mancınıklarını bastırmak için koçbaşı ve kuşatma kulelerini sırayla kur.”</p>
+                </div>
+              </div>
+
+              <div class="telemetry-strip">
+                <div class="telemetry-strip__head">
+                  <span>Yerel Dashboard · <code>127.0.0.1:5187</code></span>
+                  <span class="telemetry-strip__note">Sentetik Demo Verisi</span>
+                </div>
+                <div class="telemetry-mini-grid">
+                  <div class="mini-stat">
+                    <span>Komutan</span>
+                    <strong>Ayla · Bozkır</strong>
+                  </div>
+                  <div class="mini-stat">
+                    <span>Altın</span>
+                    <strong class="gold-text">12.400</strong>
+                  </div>
+                  <div class="mini-stat">
+                    <span>Birlik</span>
+                    <strong>76</strong>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- B. PROJE HAKKINDA -->
+    <section class="section" id="hakkinda">
+      <div class="container">
+        <div class="section-head">
+          <p class="kicker">PROJE HAKKINDA</p>
+          <h2>Oyun odağını bozmadan yerel yapay zekâ danışmanlığı</h2>
+          <p class="section-lead">
+            CalradiaAI, oyuncunun oyun sırasında klavye ve fare etkileşimini azaltarak doğal Türkçe sorular sorabilmesini ve yerel yapay zekâ yardımıyla oyun bağlamını değerlendirebilmesini hedefleyen açık kaynaklı bir kişisel yardımcıdır.
+          </p>
+        </div>
+
+        <div class="about-callout" role="note">
+          <div class="about-callout__icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M12 3l8 4v6c0 5-3.5 7.8-8 9-4.5-1.2-8-4-8-9V7l8-4z"/>
+              <path d="M12 9v4M12 16h.01" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <p>
+            <strong>Şeffaf Kapsam (v0.x):</strong> Mevcut sürümler yalnızca <em>salt okunur tavsiye</em> sunar. Oyun kaydına otomatik müdahale, asker hareketi veya tuş enjeksiyonu yapılmaz; canlı oyun verisinin yapay zekâ bağlamına aktarılması sonraki geliştirme aşamalarındadır.
+          </p>
+        </div>
+
+        <div class="pillars-grid">
+          <article class="pillar-card">
+            <h3>Yerel Çalışma ve Gizlilik</h3>
+            <p>Mikrofon kayıtları geçici WAV olarak yerel işlenir ve silinir; oyun görüntüleri yalnızca bellek içinde işlenir. Telemetri veya üçüncü taraf bulut sunucusu bulunmaz.</p>
+          </article>
+          <article class="pillar-card">
+            <h3>Ücretli API Bağımlılığı Yok</h3>
+            <p>Konuşma tanıma (Whisper.cpp), dil modeli (Ollama / Qwen3.5:9B) ve seslendirme (Piper) tamamen kullanıcının kendi bilgisayarında ücretsiz çalışır.</p>
+          </article>
+          <article class="pillar-card">
+            <h3>Bannerlord Entegrasyonu</h3>
+            <p><code>CalradiaAI.GameBridge</code> (.NET Standard 2.0) ile oyun içi veri okuma temeli atılmıştır; yerel web paneli için sürüm kontrollü snapshot sözleşmesi hazırdır.</p>
+          </article>
+          <article class="pillar-card">
+            <h3>Doğal Sesli Etkileşim</h3>
+            <p>Sistem genelindeki F8 bas-konuş kancası oyun odağını değiştirmeden ses alır; yazılı soru, sesli giriş ve sesli yanıt birbirinden bağımsız açılıp kapatılabilir.</p>
+          </article>
+          <article class="pillar-card">
+            <h3>Bağlam Odaklı Asistan Hedefi</h3>
+            <p>Bugün isteğe bağlı ve yalnızca Bannerlord öndeyken alınan oyun ekranı görseliyle analiz yapılabilir; sonraki aşamada doğrulanmış kampanya verileri de bağlama eklenecektir.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- C. ÖZELLİKLER -->
+    <section class="section section--alt" id="ozellikler">
+      <div class="container">
+        <div class="section-head">
+          <p class="kicker">ÖZELLİKLER</p>
+          <h2>Modüler bileşenler, gerçek uygulama durumu</h2>
+          <p class="section-lead">
+            Her alt sistem bağımsız çalışacak ve doğrulanacak şekilde tasarlanmıştır. Aşağıdaki durum etiketleri deponun güncel kod durumunu yansıtır.
+          </p>
+        </div>
+
+        <div class="features-grid">
+          <article class="feature-card">
+            <div class="feature-card__top">
+              <div class="icon-box" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/>
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8"/>
+                </svg>
+              </div>
+              <span class="status-badge status-badge--ok">Tamamlandı</span>
+            </div>
+            <h3>Push-to-Talk (F8)</h3>
+            <p>Düşük seviyeli Windows klavye kancası (<code>WH_KEYBOARD_LL</code>) ile oyun odağı bozulmadan 16 kHz mono PCM kayıt alır; odak kaybı ve sessizlik filtrelemesi içerir.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-card__top">
+              <div class="icon-box" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 12h2M8 7v10M12 4v16M16 9v6M20 12h-2"/>
+                </svg>
+              </div>
+              <span class="status-badge status-badge--ok">Tamamlandı</span>
+            </div>
+            <h3>Speech-to-Text (Whisper.cpp)</h3>
+            <p><code>whisper-cli.exe</code> ve <code>ggml-small.bin</code> ile CPU üzerinde yerel Türkçe konuşma tanıma yapar; ses işaretlerini temizleyip anlaşılır metin üretir.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-card__top">
+              <div class="icon-box" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="4" y="4" width="16" height="16" rx="3"/>
+                  <path d="M9 9h6v6H9zM9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3"/>
+                </svg>
+              </div>
+              <span class="status-badge status-badge--ok">Tamamlandı</span>
+            </div>
+            <h3>Local AI (Ollama · Qwen3.5:9B)</h3>
+            <p>Yalnızca <code>http://127.0.0.1:11434</code> üzerinden <code>think: false</code>, kısa yanıt sınırı, iptal/zaman aşımı ve isteğe bağlı Bannerlord pencere görseliyle yanıt üretir.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-card__top">
+              <div class="icon-box" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+                  <path d="M15.5 8.5a5 5 0 0 1 0 7M18.8 5.8a9 9 0 0 1 0 12.4"/>
+                </svg>
+              </div>
+              <span class="status-badge status-badge--ok">Tamamlandı</span>
+            </div>
+            <h3>Text-to-Speech (Piper)</h3>
+            <p><code>tr_TR-dfki-medium</code> Türkçe ses modeliyle yerel WAV üretir ve varsayılan ses aygıtında oynatır. Metin modu Piper veya Whisper olmadan da çalışır.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-card__top">
+              <div class="icon-box" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 2L20 6v6c0 5.5-3.8 8.8-8 10-4.2-1.2-8-4.5-8-10V6l8-4z"/>
+                  <path d="M9 12l2 2 4-4"/>
+                </svg>
+              </div>
+              <span class="status-badge status-badge--partial">Başlangıç Sürümü</span>
+            </div>
+            <h3>Game Integration (GameBridge)</h3>
+            <p>Bannerlord <code>v1.4.8.119303</code> için <code>netstandard2.0</code> tanı modülü karakter, klan, altın ve birlik sayısını oyun günlüğüne yazar. Oyun içi canlı test ve HTTP yayını henüz tamamlanmadı.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-card__top">
+              <div class="icon-box" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="4" width="18" height="14" rx="2"/>
+                  <path d="M8 20h8M12 18v2M7 12l3-3 3 2 4-4"/>
+                </svg>
+              </div>
+              <span class="status-badge status-badge--demo">Web-1 MVP · Demo</span>
+            </div>
+            <h3>Live Dashboard (ASP.NET Core + SignalR)</h3>
+            <p><code>127.0.0.1:5187</code> üzerinde 16 KiB gövde sınırı, 10 sn güncellik takibi ve SignalR canlı güncellemeleri çalışır. Şu an sentetik <code>demo</code> verileriyle doğrulanır; gerçek oyun bağlantısı sonraki aşamadadır.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- D. SİSTEM MİMARİSİ -->
+    <section class="section" id="mimari">
+      <div class="container">
+        <div class="section-head">
+          <p class="kicker">SİSTEM MİMARİSİ</p>
+          <h2>İki bağımsız yerel hat, ortak doğrulama sınırı</h2>
+          <p class="section-lead">
+            Mevcut WPF sesli danışman hattı ile yeni ASP.NET Core / SignalR yerel panel hattı birbirini kırmadan yan yana çalışacak şekilde ayrıştırılmıştır.
+          </p>
+        </div>
+
+        <div class="arch-wrapper">
+          <div class="arch-legend" aria-label="Mimari bağlantı açıklaması">
+            <span class="legend-item"><span class="legend-line legend-line--solid"></span>Uygulanan yerel akış</span>
+            <span class="legend-item"><span class="legend-line legend-line--dashed"></span>Planlanan entegrasyon (henüz tamamlanmadı)</span>
+          </div>
+
+          <div class="arch-tracks">
+            <!-- Track 1: Desktop Voice & Vision -->
+            <div class="arch-track">
+              <div class="arch-track__label">HAT 1 · MASAÜSTÜ SES VE GÖRÜNTÜ ASİSTANI (MEVCUT)</div>
+              <div class="arch-flow">
+                <div class="arch-node arch-node--primary">
+                  <span class="arch-num">1</span>
+                  <div class="arch-node__body">
+                    <strong>WPF Desktop Assistant</strong>
+                    <span class="arch-meta">CalradiaAI · <code>net8.0-windows</code></span>
+                    <p>Global F8 kancası, NAudio kayıt, isteğe bağlı Bannerlord <code>PrintWindow</code> JPEG yakalama ve UI.</p>
+                  </div>
+                </div>
+
+                <div class="arch-arrow" aria-hidden="true">→</div>
+
+                <div class="arch-node">
+                  <span class="arch-num">2</span>
+                  <div class="arch-node__body">
+                    <strong>Whisper.cpp</strong>
+                    <span class="arch-meta">Speech Recognition · CPU</span>
+                    <p>Türkçe WAV kaydını yerel metne dönüştürür (<code>ggml-small.bin</code>).</p>
+                  </div>
+                </div>
+
+                <div class="arch-arrow" aria-hidden="true">→</div>
+
+                <div class="arch-node">
+                  <span class="arch-num">3</span>
+                  <div class="arch-node__body">
+                    <strong>Ollama</strong>
+                    <span class="arch-meta">Local LLM · <code>qwen3.5:9b</code></span>
+                    <p><code>127.0.0.1:11434/api/chat</code> üzerinden kısa Türkçe tavsiye yanıtı üretir.</p>
+                  </div>
+                </div>
+
+                <div class="arch-arrow" aria-hidden="true">→</div>
+
+                <div class="arch-node">
+                  <span class="arch-num">4</span>
+                  <div class="arch-node__body">
+                    <strong>Piper</strong>
+                    <span class="arch-meta">Text-to-Speech · Yerel</span>
+                    <p>Yanıtı Türkçe sese çevirir ve varsayılan ses aygıtında oynatır.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Track 2: Telemetry & Local Web Dashboard -->
+            <div class="arch-track arch-track--web">
+              <div class="arch-track__label">HAT 2 · OYUN VERİSİ VE YEREL WEB PANELİ (WEB-1 MVP)</div>
+              <div class="arch-flow">
+                <div class="arch-node arch-node--partial">
+                  <span class="arch-num">5</span>
+                  <div class="arch-node__body">
+                    <strong>Bannerlord GameBridge</strong>
+                    <span class="arch-meta"><code>netstandard2.0</code> · v0.2.0</span>
+                    <p>Şu an yalnızca <code>rgl_log_*.txt</code> günlüğüne kampanya özeti yazar.</p>
+                  </div>
+                </div>
+
+                <div class="arch-bridge-gap" aria-label="Planlanan GameBridge HTTP bağlantısı">
+                  <span class="arch-arrow arch-arrow--planned" aria-hidden="true">┄┄▸</span>
+                  <span class="planned-chip">HTTP Publisher Planlandı</span>
+                </div>
+
+                <div class="arch-node arch-node--contract">
+                  <span class="arch-num">6</span>
+                  <div class="arch-node__body">
+                    <strong>Shared Snapshot Contracts</strong>
+                    <span class="arch-meta">CalradiaAI.Contracts · <code>netstandard2.0</code></span>
+                    <p>Şema v1 DTO, sınır/tip doğrulaması; <code>null</code> ve gerçek <code>0</code> ayrımı.</p>
+                  </div>
+                </div>
+
+                <div class="arch-arrow" aria-hidden="true">→</div>
+
+                <div class="arch-node arch-node--primary">
+                  <span class="arch-num">7</span>
+                  <div class="arch-node__body">
+                    <strong>ASP.NET Core Dashboard</strong>
+                    <span class="arch-meta">CalradiaAI.Web · <code>net10.0</code></span>
+                    <p><code>127.0.0.1:5187</code> · <code>/api/snapshots</code> doğrulama, bellek içi saklama ve 10 sn güncellik izleyici.</p>
+                  </div>
+                </div>
+
+                <div class="arch-arrow" aria-hidden="true">→</div>
+
+                <div class="arch-node">
+                  <span class="arch-num">8</span>
+                  <div class="arch-node__body">
+                    <strong>SignalR Hub</strong>
+                    <span class="arch-meta"><code>/hubs/game</code> · Yerel İstemci</span>
+                    <p>Tarayıcı panelini sayfa yenilemeden anlık günceller ve kopmalarda yeniden bağlanır.</p>
+                  </div>
+                </div>
+              </div>
+
+              <div class="arch-footnote">
+                <span class="tag tag--warn">Açık Entegrasyon Sınırı</span>
+                <p>
+                  <strong>GameBridge → ASP.NET Core Dashboard</strong> arasındaki canlı HTTP publisher entegrasyonu henüz tamamlanmamıştır. Web-1 aşamasında <code>POST /api/snapshots</code> uç noktası yalnızca geliştirme amaçlı sentetik <code>demo</code> yayıncı betiği (<code>send-demo-snapshots.ps1</code>) ve otomatik testlerle beslenmektedir.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- E. DASHBOARD ÖNİZLEMESİ -->
+    <section class="section section--alt" id="panel">
+      <div class="container">
+        <div class="section-head">
+          <p class="kicker">DASHBOARD ÖNİZLEMESİ</p>
+          <h2>Komuta paneli arayüzü</h2>
+          <p class="section-lead">
+            Mevcut <code>CalradiaAI.Web</code> arayüzünün birebir statik önizlemesi. Aşağıdaki senaryo düğmeleriyle panelin farklı veri ve bağlantı durumlarına nasıl tepki verdiğini inceleyebilirsin.
+          </p>
+        </div>
+
+        <div class="demo-notice" role="note">
+          <span class="tag tag--demo">Demo Preview</span>
+          <span>Bu bölüm yalnızca statik ve sentetik demo verilerini gösterir. Gerçek Bannerlord oturumuna bağlı değildir.</span>
+        </div>
+
+        <div class="preview-controls" role="tablist" aria-label="Dashboard durum senaryoları">
+          <button class="preview-tab is-active" type="button" role="tab" aria-selected="true" data-scenario="connected">Bağlı (Demo)</button>
+          <button class="preview-tab" type="button" role="tab" aria-selected="false" data-scenario="zero">Gerçek Sıfır (0) · Null Alanlar</button>
+          <button class="preview-tab" type="button" role="tab" aria-selected="false" data-scenario="stale">Veri Güncel Değil (10 sn+)</button>
+          <button class="preview-tab" type="button" role="tab" aria-selected="false" data-scenario="disconnected">Bağlantı Kesildi</button>
+        </div>
+
+        <div class="browser-frame">
+          <div class="browser-frame__bar">
+            <div class="showcase-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+            <div class="browser-url">http://127.0.0.1:5187</div>
+            <span class="tag tag--demo">Demo Preview</span>
+          </div>
+
+          <div class="mock-dash">
+            <div class="mock-topbar">
+              <div class="mock-brand">
+                <img src="./assets/icons/logo-mark.svg" alt="" width="34" height="34" />
+                <div>
+                  <span class="mock-eyebrow">YEREL KOMUTA PANELİ</span>
+                  <strong>CalradiaAI</strong>
+                </div>
+              </div>
+              <div class="mock-badges">
+                <span id="mockModeBadge" class="mock-mode mock-mode--demo">DEMO VERİSİ</span>
+                <span id="mockStatusPill" class="mock-pill mock-pill--connected">
+                  <span class="mock-dot" aria-hidden="true"></span>
+                  <span id="mockStatusText">Bağlı.</span>
+                </span>
+              </div>
+            </div>
+
+            <div id="mockBanner" class="mock-banner mock-banner--connected">
+              <div>
+                <strong id="mockBannerTitle">Bağlı.</strong>
+                <p id="mockBannerDetail">Sentetik demo kaynağı aktif. Yeni veriler SignalR ile anlık yansıtılıyor.</p>
+              </div>
+              <span id="mockTransport" class="mock-chip">SignalR canlı</span>
+            </div>
+
+            <div class="mock-grid">
+              <div class="mock-card mock-card--player">
+                <span class="mock-kicker">KOMUTAN</span>
+                <h3>Oyuncu</h3>
+                <dl class="mock-list">
+                  <div class="mock-row">
+                    <dt>Karakter Adı</dt>
+                    <dd id="mockPlayer" class="mock-gold">Ayla</dd>
+                  </div>
+                  <div class="mock-row">
+                    <dt>Klan</dt>
+                    <dd id="mockClan">Bozkır</dd>
+                  </div>
+                  <div id="mockCultureRow" class="mock-row">
+                    <dt>Kültür</dt>
+                    <dd id="mockCulture">Khuzaits</dd>
+                  </div>
+                </dl>
+              </div>
+
+              <div class="mock-card mock-card--economy">
+                <span class="mock-kicker">HAZİNE</span>
+                <h3>Ekonomi</h3>
+                <span class="mock-stat-label">Altın</span>
+                <div id="mockGold" class="mock-big mock-gold">12.400</div>
+                <span id="mockGoldHint" class="mock-hint">Dinar (doğrulanmış)</span>
+              </div>
+
+              <div class="mock-card mock-card--army">
+                <span class="mock-kicker">BİRLİK</span>
+                <h3>Ordu</h3>
+                <span class="mock-stat-label">Toplam Birlik Sayısı</span>
+                <div id="mockTroops" class="mock-big">76</div>
+                <span id="mockTroopsHint" class="mock-hint">Ana birlik toplamı</span>
+              </div>
+
+              <div class="mock-card mock-card--system">
+                <span class="mock-kicker">TELEMETRİ</span>
+                <h3>Sistem Bilgisi</h3>
+                <dl class="mock-sys-grid">
+                  <div>
+                    <dt>Son Güncelleme</dt>
+                    <dd id="mockUpdated">14.12.2026 15:18:42</dd>
+                  </div>
+                  <div>
+                    <dt>Veri Kaynağı</dt>
+                    <dd id="mockSource">Sentetik Demo (demo)</dd>
+                  </div>
+                  <div>
+                    <dt>Kaynak Türü</dt>
+                    <dd id="mockKind">Demo verisi</dd>
+                  </div>
+                  <div>
+                    <dt>Oyun Durumu</dt>
+                    <dd id="mockGameState">Sefer (Campaign)</dd>
+                  </div>
+                  <div>
+                    <dt>Oturum Kimliği</dt>
+                    <dd id="mockSession" class="mono">demo-20261214-1518</dd>
+                  </div>
+                  <div>
+                    <dt>Şema</dt>
+                    <dd>v1 · Bellek İçi</dd>
+                  </div>
+                </dl>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- F. TEKNOLOJİ YIĞINI -->
+    <section class="section" id="teknolojiler">
+      <div class="container">
+        <div class="section-head">
+          <p class="kicker">TEKNOLOJİ YIĞINI</p>
+          <h2>Sade, yerel ve modern .NET ekosistemi</h2>
+          <p class="section-lead">
+            Gereksiz derleme araçları veya harici servisler olmadan doğrudan Windows 11 üzerinde çalışan bileşenler.
+          </p>
+        </div>
+
+        <div class="tech-grid">
+          <article class="tech-card">
+            <span class="tech-badge">C#</span>
+            <h3>C#</h3>
+            <p>Masaüstü asistanı, kontratlar, web sunucusu ve Bannerlord modülü tek dil ailesinde.</p>
+          </article>
+          <article class="tech-card">
+            <span class="tech-badge">.NET</span>
+            <h3>.NET 8 / .NET 10</h3>
+            <p>WPF uygulaması <code>net8.0-windows</code>, Web paneli <code>net10.0</code>, ortak kontratlar <code>netstandard2.0</code>.</p>
+          </article>
+          <article class="tech-card">
+            <span class="tech-badge">WPF</span>
+            <h3>WPF</h3>
+            <p>Windows 11 yerel masaüstü arayüzü, global F8 kancası ve NAudio ses akışı yönetimi.</p>
+          </article>
+          <article class="tech-card">
+            <span class="tech-badge">WEB</span>
+            <h3>ASP.NET Core</h3>
+            <p>Yalnızca <code>127.0.0.1:5187</code> loopback adresinde çalışan hafif API ve statik dosya sunucusu.</p>
+          </article>
+          <article class="tech-card">
+            <span class="tech-badge">RT</span>
+            <h3>SignalR</h3>
+            <p>Yerel olarak barındırılan istemciyle <code>/hubs/game</code> üzerinden anlık durum güncellemeleri.</p>
+          </article>
+          <article class="tech-card">
+            <span class="tech-badge">STT</span>
+            <h3>Whisper.cpp</h3>
+            <p><code>ggml-small.bin</code> ile CPU üzerinde çevrimdışı Türkçe konuşma tanıma.</p>
+          </article>
+          <article class="tech-card">
+            <span class="tech-badge">LLM</span>
+            <h3>Ollama</h3>
+            <p>Yerel HTTP API (<code>127.0.0.1:11434</code>) ile model yaşam döngüsü ve GPU bellek yönetimi.</p>
+          </article>
+          <article class="tech-card">
+            <span class="tech-badge">AI</span>
+            <h3>Qwen3.5</h3>
+            <p><code>qwen3.5:9b</code> (<code>think: false</code>) ile kısa Türkçe metin ve isteğe bağlı ekran görseli analizi.</p>
+          </article>
+          <article class="tech-card">
+            <span class="tech-badge">TTS</span>
+            <h3>Piper TTS</h3>
+            <p><code>tr_TR-dfki-medium</code> ONNX ses modeliyle hızlı yerel Türkçe konuşma sentezi.</p>
+          </article>
+          <article class="tech-card">
+            <span class="tech-badge">MOD</span>
+            <h3>Bannerlord Modding API</h3>
+            <p><code>TaleWorlds.*</code> DLL referanslarıyla salt okunur <code>MBSubModuleBase</code> ve <code>CampaignBehaviorBase</code> entegrasyonu.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- G. GELİŞTİRME DURUMU -->
+    <section class="section section--alt" id="durum">
+      <div class="container">
+        <div class="section-head">
+          <p class="kicker">GELİŞTİRME DURUMU</p>
+          <h2>Tamamlananlar ve sonraki aşamalar</h2>
+          <p class="section-lead">
+            Küçük, bağımsız test edilebilir aşamalarla ilerliyoruz. Aşağıdaki liste depodaki gerçek kodu esas alır.
+          </p>
+        </div>
+
+        <div class="roadmap-grid">
+          <article class="roadmap-card roadmap-card--done">
+            <div class="roadmap-card__head">
+              <span class="status-badge status-badge--ok">Tamamlanan</span>
+              <h3>Doğrulanmış Altyapı</h3>
+            </div>
+            <ul class="roadmap-list">
+              <li>Yerel sesli asistan altyapısı (WPF, global F8 bas-konuş, odak kaybı ve pencere kimliği koruması).</li>
+              <li>Whisper.cpp, Ollama (<code>qwen3.5:9b</code>) ve Piper TTS entegrasyonları ile masaüstü testleri.</li>
+              <li>Bannerlord GameBridge başlangıç tanı modülü (<code>v0.2.0</code>, <code>rgl_log</code> kampanya özeti; oyun içi canlı test bekliyor).</li>
+              <li>Paylaşılan snapshot sözleşmeleri (<code>CalradiaAI.Contracts</code>, şema v1 ve katı doğrulama).</li>
+              <li>ASP.NET Core 10 yerel dashboard MVP (<code>127.0.0.1:5187</code>, 16 KiB limit, 10 sn güncellik takibi).</li>
+              <li>SignalR canlı güncelleme altyapısı (<code>/hubs/game</code>, CDN'siz yerel istemci, otomatik yeniden bağlanma).</li>
+              <li>Otomatik dashboard testleri (<code>CalradiaAI.Web.Tests</code>) ve sentetik <code>demo</code> yayıncı betiği.</li>
+            </ul>
+          </article>
+
+          <article class="roadmap-card roadmap-card--next">
+            <div class="roadmap-card__head">
+              <span class="status-badge status-badge--planned">Planlanan / Devam Eden</span>
+              <h3>Sonraki Kilometre Taşları</h3>
+            </div>
+            <ul class="roadmap-list">
+              <li>GameBridge başlangıç modülünün gerçek Bannerlord <code>v1.4.8.119303</code> kurulumunda canlı doğrulanması.</li>
+              <li>GameBridge üzerinden gerçek oyun verisinin yerel dashboard'a güvenli HTTP ile aktarılması.</li>
+              <li>AI Advisor'ın doğrulanmış canlı oyun verisiyle bağlamlandırılması.</li>
+              <li>Dashboard üzerinden yerel Ollama asistanıyla doğrudan etkileşim.</li>
+              <li>İleri oyun bağlamı (yerleşimler, diplomasi, erzak/moral) ve daha zengin asistan deneyimi.</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- H. KURULUM VE KULLANIM -->
+    <section class="section" id="kurulum">
+      <div class="container">
+        <div class="section-head">
+          <p class="kicker">KURULUM VE KULLANIM</p>
+          <h2>Dakikalar içinde yerelde dene</h2>
+          <p class="section-lead">
+            Tam kurulum gereksinimleri, model indirme betikleri ve sorun giderme adımları için güncel GitHub dokümantasyonunu incele.
+          </p>
+        </div>
+
+        <div class="steps-grid">
+          <article class="step-card">
+            <span class="step-num">01</span>
+            <h3>Depoyu Klonla</h3>
+            <p>Windows 11 üzerinde .NET 8 / .NET 10 SDK ile projeyi yereline al.</p>
+            <div class="code-block">
+              <pre><code>git clone https://github.com/hzflora/calradia-ai.git
+cd calradia-ai</code></pre>
+              <button class="copy-btn" type="button" data-copy="git clone https://github.com/hzflora/calradia-ai.git&#10;cd calradia-ai" aria-label="Klonlama komutunu kopyala">Kopyala</button>
+            </div>
+          </article>
+
+          <article class="step-card">
+            <span class="step-num">02</span>
+            <h3>Yerel Paneli Başlat</h3>
+            <p>Bannerlord kurulu olmasa bile yerel web dashboard'u hemen açabilirsin.</p>
+            <div class="code-block">
+              <pre><code>dotnet run --project .\CalradiaAI.Web\CalradiaAI.Web.csproj</code></pre>
+              <button class="copy-btn" type="button" data-copy="dotnet run --project .\CalradiaAI.Web\CalradiaAI.Web.csproj" aria-label="Panel başlatma komutunu kopyala">Kopyala</button>
+            </div>
+          </article>
+
+          <article class="step-card">
+            <span class="step-num">03</span>
+            <h3>Demo Verisi Gönder</h3>
+            <p><code>http://127.0.0.1:5187</code> adresini aç ve sentetik demo akışını izle.</p>
+            <div class="code-block">
+              <pre><code>.\CalradiaAI.Web\send-demo-snapshots.ps1 -Mode sequence</code></pre>
+              <button class="copy-btn" type="button" data-copy=".\CalradiaAI.Web\send-demo-snapshots.ps1 -Mode sequence" aria-label="Demo veri komutunu kopyala">Kopyala</button>
+            </div>
+          </article>
+        </div>
+
+        <div class="doc-links">
+          <a class="doc-link-card" href="https://github.com/hzflora/calradia-ai#readme" target="_blank" rel="noopener noreferrer">
+            <div>
+              <strong>Ana README — Sesli Asistan &amp; Kurulum</strong>
+              <span>Ollama, Whisper.cpp, Piper modelleri ve F8 kullanım rehberi</span>
+            </div>
+            <span class="doc-link-card__arrow" aria-hidden="true">↗</span>
+          </a>
+          <a class="doc-link-card" href="https://github.com/hzflora/calradia-ai/blob/main/CalradiaAI.Web/README.md" target="_blank" rel="noopener noreferrer">
+            <div>
+              <strong>CalradiaAI.Web README — Dashboard &amp; API</strong>
+              <span>API uç noktaları, şema v1 ve sentetik test komutları</span>
+            </div>
+            <span class="doc-link-card__arrow" aria-hidden="true">↗</span>
+          </a>
+          <a class="doc-link-card" href="https://github.com/hzflora/calradia-ai/blob/main/CalradiaAI.GameBridge/README.md" target="_blank" rel="noopener noreferrer">
+            <div>
+              <strong>GameBridge README — Bannerlord Modülü</strong>
+              <span>Bannerlord v1.4.8.119303 derleme ve doğrulama adımları</span>
+            </div>
+            <span class="doc-link-card__arrow" aria-hidden="true">↗</span>
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- I. FOOTER -->
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div class="footer-brand">
+        <a class="brand" href="#ust">
+          <img class="brand__mark" src="./assets/icons/logo-mark.svg" alt="" width="32" height="32" />
+          <span class="brand__text">
+            <span class="brand__name">CalradiaAI</span>
+            <span class="brand__tag">by hzflora</span>
+          </span>
+        </a>
+        <p>Mount &amp; Blade II: Bannerlord için geliştirilen açık kaynaklı, yerel yapay zekâ destekli Türkçe yardımcı projesi.</p>
+      </div>
+
+      <div class="footer-col">
+        <h4>Sayfa İçi Gezinme</h4>
+        <ul>
+          <li><a href="#hakkinda">Proje Hakkında</a></li>
+          <li><a href="#ozellikler">Özellikler</a></li>
+          <li><a href="#mimari">Sistem Mimarisi</a></li>
+          <li><a href="#panel">Dashboard Önizlemesi</a></li>
+        </ul>
+      </div>
+
+      <div class="footer-col">
+        <h4>Kaynaklar</h4>
+        <ul>
+          <li><a href="#teknolojiler">Teknoloji Yığını</a></li>
+          <li><a href="#durum">Geliştirme Durumu</a></li>
+          <li><a href="#kurulum">Kurulum ve Kullanım</a></li>
+          <li><a href="https://github.com/hzflora/calradia-ai" target="_blank" rel="noopener noreferrer">GitHub Deposu ↗</a></li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="container footer-bottom">
+      <span>Geliştirici: <a href="https://github.com/hzflora" target="_blank" rel="noopener noreferrer">hzflora</a> · Açık Kaynak Proje</span>
+      <span>Mount &amp; Blade II: Bannerlord, TaleWorlds Entertainment'ın tescilli markasıdır. Bağımsız topluluk projesidir.</span>
+    </div>
+  </footer>
+
+  <script src="./app.js"></script>
+</body>
+</html>
