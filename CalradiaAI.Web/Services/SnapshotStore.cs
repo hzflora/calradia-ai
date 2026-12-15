@@ -136,6 +136,37 @@ public sealed class SnapshotStore
         ClanName = source.ClanName,
         Culture = source.Culture,
         Gold = source.Gold,
-        TroopCount = source.TroopCount
+        TroopCount = source.TroopCount,
+        Roster = CloneRoster(source.Roster)
     };
+
+    private static PartyRosterSnapshot? CloneRoster(PartyRosterSnapshot? source)
+    {
+        if (source is null)
+        {
+            return null;
+        }
+
+        var clonedEntries = source.Entries is { Count: > 0 }
+            ? Array.AsReadOnly(source.Entries.Select(e => new PartyRosterEntry
+            {
+                TroopStringId = e.TroopStringId,
+                Count = e.Count,
+                WoundedCount = e.WoundedCount
+            }).ToArray())
+            : (IReadOnlyList<PartyRosterEntry>)Array.Empty<PartyRosterEntry>();
+
+        var clonedDiagnostics = source.DiagnosticCodes is { Count: > 0 }
+            ? Array.AsReadOnly(source.DiagnosticCodes.ToArray())
+            : (IReadOnlyList<string>)Array.Empty<string>();
+
+        return new PartyRosterSnapshot
+        {
+            CaptureStatus = source.CaptureStatus,
+            Entries = clonedEntries,
+            CapturedTotalCount = source.CapturedTotalCount,
+            CapturedWoundedCount = source.CapturedWoundedCount,
+            DiagnosticCodes = clonedDiagnostics
+        };
+    }
 }

@@ -7,14 +7,15 @@ namespace CalradiaAI.Web.Services;
 
 public sealed record SnapshotParseResult(
     CampaignSnapshot? Snapshot,
-    IReadOnlyList<string> Errors)
+    IReadOnlyList<string> Errors,
+    bool PayloadTooLarge = false)
 {
-    public bool IsValid => Snapshot is not null && Errors.Count == 0;
+    public bool IsValid => Snapshot is not null && Errors.Count == 0 && !PayloadTooLarge;
 }
 
 public static partial class SnapshotJsonParser
 {
-    private static readonly HashSet<string> AllowedProperties = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> AllowedV1Properties = new(StringComparer.Ordinal)
     {
         "schemaVersion",
         "sessionId",
@@ -28,16 +29,57 @@ public static partial class SnapshotJsonParser
         "troopCount"
     };
 
+    private static readonly HashSet<string> AllowedV2Properties = new(AllowedV1Properties, StringComparer.Ordinal)
+    {
+        "roster"
+    };
+
+    private static readonly HashSet<string> AllowedRosterProperties = new(StringComparer.Ordinal)
+    {
+        "captureStatus",
+        "entries",
+        "capturedTotalCount",
+        "capturedWoundedCount",
+        "diagnosticCodes"
+    };
+
+    private static readonly HashSet<string> AllowedRosterEntryProperties = new(StringComparer.Ordinal)
+    {
+        "troopStringId",
+        "count",
+        "woundedCount"
+    };
+
     public static SnapshotParseResult ParseAndValidate(ReadOnlyMemory<byte> utf8Json, DateTimeOffset utcNow)
+    {
+        var parsed = ParseCore(utf8Json);
+        if (!parsed.IsValid || parsed.Snapshot is null)
+        {
+            return parsed;
+        }
+
+        var validation = SnapshotValidator.Validate(parsed.Snapshot, utcNow);
+        return validation.IsValid
+            ? new SnapshotParseResult(parsed.Snapshot, Array.Empty<string>())
+            : new SnapshotParseResult(null, validation.Errors);
+    }
+
+    internal static SnapshotParseResult ParseWithoutTimeValidation(ReadOnlyMemory<byte> utf8Json) =>
+        ParseCore(utf8Json);
+
+    private static SnapshotParseResult ParseCore(ReadOnlyMemory<byte> utf8Json)
     {
         if (utf8Json.IsEmpty)
         {
-            return new SnapshotParseResult(null, ["İstek gövdesi boş olamaz."]);
+            return new SnapshotParseResult(null, ["Request body cannot be empty."]);
         }
 
-        if (utf8Json.Length > SnapshotConstants.MaxPayloadBytes)
+        if (utf8Json.Length > SnapshotConstants.MaxV2PayloadBytes)
         {
-            return new SnapshotParseResult(null, [$"İstek gövdesi en fazla {SnapshotConstants.MaxPayloadBytes} bayt olabilir."]);
+            return new SnapshotParseResult(
+                null,
+                [$"Request body cannot exceed {SnapshotConstants.MaxV2PayloadBytes} bytes."],
+                PayloadTooLarge: true);
         }
 
         JsonDocument document;
@@ -47,19 +89,19 @@ public static partial class SnapshotJsonParser
             {
                 AllowTrailingCommas = false,
                 CommentHandling = JsonCommentHandling.Disallow,
-                MaxDepth = 8
+                MaxDepth = 16
             });
         }
         catch (JsonException)
         {
-            return new SnapshotParseResult(null, ["Geçersiz JSON biçimi."]);
+            return new SnapshotParseResult(null, ["Invalid JSON payload."]);
         }
 
         using (document)
         {
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
-                return new SnapshotParseResult(null, ["JSON kökü bir nesne olmalıdır."]);
+                return new SnapshotParseResult(null, ["JSON root must be an object."]);
             }
 
             var errors = new List<string>();
@@ -70,23 +112,44 @@ public static partial class SnapshotJsonParser
             {
                 if (!seen.Add(property.Name))
                 {
-                    errors.Add($"Yinelenen JSON alanı: '{property.Name}'.");
-                    continue;
-                }
-
-                if (!AllowedProperties.Contains(property.Name))
-                {
-                    errors.Add($"Bilinmeyen veya desteklenmeyen alan: '{property.Name}'.");
+                    errors.Add($"Duplicate JSON property: '{property.Name}'.");
                     continue;
                 }
 
                 properties[property.Name] = property.Value;
             }
 
-            int schemaVersion = 0;
-            if (!TryReadRequiredInt(properties, "schemaVersion", errors, out schemaVersion))
+            if (!TryReadRequiredInt(properties, "schemaVersion", errors, out var schemaVersion))
             {
                 schemaVersion = 0;
+            }
+            else if (!SnapshotConstants.IsSupportedSchemaVersion(schemaVersion))
+            {
+                errors.Add(
+                    $"Unsupported schemaVersion: {schemaVersion}. Supported versions: {SnapshotConstants.SchemaVersionV1}, {SnapshotConstants.SchemaVersionV2}.");
+            }
+            else
+            {
+                var maxBytes = SnapshotConstants.GetMaxPayloadBytesForVersion(schemaVersion);
+                if (utf8Json.Length > maxBytes)
+                {
+                    return new SnapshotParseResult(
+                        null,
+                        [$"schemaVersion {schemaVersion} payload cannot exceed {maxBytes} bytes."],
+                        PayloadTooLarge: true);
+                }
+            }
+
+            var allowedRoot = schemaVersion == SnapshotConstants.SchemaVersionV2
+                ? AllowedV2Properties
+                : AllowedV1Properties;
+
+            foreach (var propName in properties.Keys)
+            {
+                if (!allowedRoot.Contains(propName))
+                {
+                    errors.Add($"Unknown or unsupported JSON property for schemaVersion {schemaVersion}: '{propName}'.");
+                }
             }
 
             TryReadRequiredString(properties, "sessionId", errors, out var sessionId);
@@ -99,6 +162,12 @@ public static partial class SnapshotJsonParser
             TryReadOptionalString(properties, "culture", errors, out var culture);
             TryReadOptionalInt(properties, "gold", errors, out var gold);
             TryReadOptionalInt(properties, "troopCount", errors, out var troopCount);
+
+            PartyRosterSnapshot? roster = null;
+            if (schemaVersion == SnapshotConstants.SchemaVersionV2)
+            {
+                roster = ParseRoster(properties, errors);
+            }
 
             if (errors.Count > 0)
             {
@@ -116,32 +185,212 @@ public static partial class SnapshotJsonParser
                 ClanName = clanName,
                 Culture = culture,
                 Gold = gold,
-                TroopCount = troopCount
+                TroopCount = troopCount,
+                Roster = roster
             };
 
-            var validation = SnapshotValidator.Validate(snapshot, utcNow);
-            return validation.IsValid
-                ? new SnapshotParseResult(snapshot, Array.Empty<string>())
-                : new SnapshotParseResult(null, validation.Errors);
+            return new SnapshotParseResult(snapshot, Array.Empty<string>());
         }
+    }
+
+    private static PartyRosterSnapshot? ParseRoster(
+        Dictionary<string, JsonElement> rootProperties,
+        List<string> errors)
+    {
+        if (!rootProperties.TryGetValue("roster", out var rosterElement))
+        {
+            errors.Add("roster property is required for schemaVersion 2.");
+            return null;
+        }
+
+        if (rosterElement.ValueKind != JsonValueKind.Object)
+        {
+            errors.Add("roster property must be a JSON object.");
+            return null;
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var props = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+
+        foreach (var prop in rosterElement.EnumerateObject())
+        {
+            if (!seen.Add(prop.Name))
+            {
+                errors.Add($"Duplicate JSON property in roster: '{prop.Name}'.");
+                continue;
+            }
+
+            if (!AllowedRosterProperties.Contains(prop.Name))
+            {
+                errors.Add($"Unknown or unsupported JSON property in roster: '{prop.Name}'.");
+                continue;
+            }
+
+            props[prop.Name] = prop.Value;
+        }
+
+        TryReadRequiredString(props, "captureStatus", errors, out var statusRaw);
+        PartyRosterCaptureStatus captureStatus = default;
+        if (!string.IsNullOrEmpty(statusRaw) &&
+            !PartyRosterCaptureStatuses.TryParse(statusRaw, out captureStatus))
+        {
+            errors.Add($"Invalid roster.captureStatus '{statusRaw}'. Expected 'Complete', 'Partial', or 'Unavailable'.");
+        }
+
+        TryReadRequiredInt(props, "capturedTotalCount", errors, out var capturedTotalCount);
+        TryReadRequiredInt(props, "capturedWoundedCount", errors, out var capturedWoundedCount);
+
+        var entries = ParseRosterEntries(props, errors);
+        var diagnosticCodes = ParseDiagnosticCodes(props, errors);
+
+        return new PartyRosterSnapshot
+        {
+            CaptureStatus = captureStatus,
+            Entries = entries,
+            CapturedTotalCount = capturedTotalCount,
+            CapturedWoundedCount = capturedWoundedCount,
+            DiagnosticCodes = diagnosticCodes
+        };
+    }
+
+    private static IReadOnlyList<PartyRosterEntry> ParseRosterEntries(
+        Dictionary<string, JsonElement> rosterProps,
+        List<string> errors)
+    {
+        if (!rosterProps.TryGetValue("entries", out var entriesEl))
+        {
+            errors.Add("roster.entries property is required.");
+            return Array.Empty<PartyRosterEntry>();
+        }
+
+        if (entriesEl.ValueKind != JsonValueKind.Array)
+        {
+            errors.Add("roster.entries must be a JSON array.");
+            return Array.Empty<PartyRosterEntry>();
+        }
+
+        var count = entriesEl.GetArrayLength();
+        if (count > SnapshotConstants.MaxRosterEntries)
+        {
+            errors.Add($"roster.entries cannot exceed {SnapshotConstants.MaxRosterEntries} entries.");
+            return Array.Empty<PartyRosterEntry>();
+        }
+
+        if (count == 0)
+        {
+            return Array.Empty<PartyRosterEntry>();
+        }
+
+        var list = new List<PartyRosterEntry>(count);
+        var idx = 0;
+        foreach (var itemEl in entriesEl.EnumerateArray())
+        {
+            if (itemEl.ValueKind != JsonValueKind.Object)
+            {
+                errors.Add($"roster.entries[{idx}] must be a JSON object.");
+                idx++;
+                continue;
+            }
+
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var entryProps = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+            foreach (var prop in itemEl.EnumerateObject())
+            {
+                if (!seen.Add(prop.Name))
+                {
+                    errors.Add($"Duplicate JSON property in roster.entries[{idx}]: '{prop.Name}'.");
+                    continue;
+                }
+
+                if (!AllowedRosterEntryProperties.Contains(prop.Name))
+                {
+                    errors.Add($"Unknown or unsupported JSON property in roster.entries[{idx}]: '{prop.Name}'.");
+                    continue;
+                }
+
+                entryProps[prop.Name] = prop.Value;
+            }
+
+            TryReadRequiredString(entryProps, "troopStringId", errors, out var troopStringId, $"roster.entries[{idx}].troopStringId");
+            TryReadRequiredInt(entryProps, "count", errors, out var entryCount, $"roster.entries[{idx}].count");
+            TryReadRequiredInt(entryProps, "woundedCount", errors, out var woundedCount, $"roster.entries[{idx}].woundedCount");
+
+            list.Add(new PartyRosterEntry
+            {
+                TroopStringId = troopStringId,
+                Count = entryCount,
+                WoundedCount = woundedCount
+            });
+            idx++;
+        }
+
+        return Array.AsReadOnly(list.ToArray());
+    }
+
+    private static IReadOnlyList<string> ParseDiagnosticCodes(
+        Dictionary<string, JsonElement> rosterProps,
+        List<string> errors)
+    {
+        if (!rosterProps.TryGetValue("diagnosticCodes", out var codesEl))
+        {
+            errors.Add("roster.diagnosticCodes property is required.");
+            return Array.Empty<string>();
+        }
+
+        if (codesEl.ValueKind != JsonValueKind.Array)
+        {
+            errors.Add("roster.diagnosticCodes must be a JSON array.");
+            return Array.Empty<string>();
+        }
+
+        var count = codesEl.GetArrayLength();
+        if (count > SnapshotConstants.MaxRosterDiagnosticCodes)
+        {
+            errors.Add($"roster.diagnosticCodes cannot exceed {SnapshotConstants.MaxRosterDiagnosticCodes} codes.");
+            return Array.Empty<string>();
+        }
+
+        if (count == 0)
+        {
+            return Array.Empty<string>();
+        }
+
+        var list = new List<string>(count);
+        var idx = 0;
+        foreach (var el in codesEl.EnumerateArray())
+        {
+            if (el.ValueKind != JsonValueKind.String)
+            {
+                errors.Add($"roster.diagnosticCodes[{idx}] must be a string.");
+            }
+            else
+            {
+                list.Add(el.GetString() ?? string.Empty);
+            }
+            idx++;
+        }
+
+        return Array.AsReadOnly(list.ToArray());
     }
 
     private static bool TryReadRequiredInt(
         Dictionary<string, JsonElement> properties,
         string name,
         List<string> errors,
-        out int value)
+        out int value,
+        string? displayName = null)
     {
+        var label = displayName ?? name;
         value = 0;
         if (!properties.TryGetValue(name, out var element))
         {
-            errors.Add($"{name} alanı zorunludur.");
+            errors.Add($"{label} is required.");
             return false;
         }
 
         if (element.ValueKind != JsonValueKind.Number || !element.TryGetInt32(out value))
         {
-            errors.Add($"{name} alanı tam sayı olmalıdır.");
+            errors.Add($"{label} must be an Int32 integer.");
             return false;
         }
 
@@ -152,18 +401,20 @@ public static partial class SnapshotJsonParser
         Dictionary<string, JsonElement> properties,
         string name,
         List<string> errors,
-        out string value)
+        out string value,
+        string? displayName = null)
     {
+        var label = displayName ?? name;
         value = string.Empty;
         if (!properties.TryGetValue(name, out var element))
         {
-            errors.Add($"{name} alanı zorunludur.");
+            errors.Add($"{label} is required.");
             return;
         }
 
         if (element.ValueKind != JsonValueKind.String)
         {
-            errors.Add($"{name} alanı metin olmalıdır.");
+            errors.Add($"{label} must be a string.");
             return;
         }
 
@@ -179,13 +430,13 @@ public static partial class SnapshotJsonParser
         value = default;
         if (!properties.TryGetValue(name, out var element))
         {
-            errors.Add($"{name} alanı zorunludur.");
+            errors.Add($"{name} is required.");
             return;
         }
 
         if (element.ValueKind != JsonValueKind.String)
         {
-            errors.Add($"{name} alanı ISO-8601 UTC zaman damgası metni olmalıdır.");
+            errors.Add($"{name} must be an ISO-8601 UTC timestamp string.");
             return;
         }
 
@@ -194,7 +445,7 @@ public static partial class SnapshotJsonParser
             !IsoOffsetTimestampRegex().IsMatch(raw) ||
             !DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed))
         {
-            errors.Add($"{name} geçerli bir ISO-8601 UTC zaman damgası değil.");
+            errors.Add($"{name} is not a valid ISO-8601 UTC timestamp.");
             return;
         }
 
@@ -215,7 +466,7 @@ public static partial class SnapshotJsonParser
 
         if (element.ValueKind != JsonValueKind.String)
         {
-            errors.Add($"{name} alanı metin veya null olmalıdır.");
+            errors.Add($"{name} must be a string or null.");
             return;
         }
 
@@ -236,7 +487,7 @@ public static partial class SnapshotJsonParser
 
         if (element.ValueKind != JsonValueKind.Number || !element.TryGetInt32(out var parsed))
         {
-            errors.Add($"{name} alanı tam sayı veya null olmalıdır.");
+            errors.Add($"{name} must be an Int32 integer or null.");
             return;
         }
 

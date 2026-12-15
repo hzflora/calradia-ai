@@ -37,13 +37,14 @@ public static class WebDashboardApp
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
             kestrel.Listen(IPAddress.Loopback, listenPort);
-            kestrel.Limits.MaxRequestBodySize = SnapshotConstants.MaxPayloadBytes;
+            kestrel.Limits.MaxRequestBodySize = SnapshotConstants.MaxV2PayloadBytes;
         });
 
         builder.Services.ConfigureHttpJsonOptions(json =>
         {
             json.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
             json.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.Never;
+            json.SerializerOptions.Converters.Add(new CampaignSnapshotJsonConverter());
         });
 
         builder.Services.AddSingleton(effectiveOptions);
@@ -54,6 +55,7 @@ public static class WebDashboardApp
         {
             protocol.PayloadSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
             protocol.PayloadSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.Never;
+            protocol.PayloadSerializerOptions.Converters.Add(new CampaignSnapshotJsonConverter());
         });
 
         var app = builder.Build();
@@ -108,6 +110,10 @@ public static class WebDashboardApp
                 version = "0.1.0",
                 utcNow = clock.GetUtcNow(),
                 supportedSchemaVersion = SnapshotConstants.SupportedSchemaVersion,
+                latestSchemaVersion = SnapshotConstants.LatestSchemaVersion,
+                supportedSchemaVersions = SnapshotConstants.SupportedSchemaVersions,
+                maxV1PayloadBytes = SnapshotConstants.MaxPayloadBytes,
+                maxV2PayloadBytes = SnapshotConstants.MaxV2PayloadBytes,
                 connectionStatus = state.ConnectionStatus,
                 hasSnapshot = state.HasSnapshot,
                 isStale = state.IsStale
@@ -129,13 +135,14 @@ public static class WebDashboardApp
             var bodySizeFeature = httpContext.Features.Get<IHttpMaxRequestBodySizeFeature>();
             if (bodySizeFeature is { IsReadOnly: false })
             {
-                bodySizeFeature.MaxRequestBodySize = SnapshotConstants.MaxPayloadBytes;
+                bodySizeFeature.MaxRequestBodySize = SnapshotConstants.MaxV2PayloadBytes;
             }
 
-            if (httpContext.Request.ContentLength is > SnapshotConstants.MaxPayloadBytes)
+            if (httpContext.Request.ContentLength is > SnapshotConstants.MaxV2PayloadBytes)
             {
+                httpContext.Response.Headers.Connection = "close";
                 return Results.Json(
-                    new { error = $"İstek gövdesi en fazla {SnapshotConstants.MaxPayloadBytes} bayt (16 KiB) olabilir." },
+                    new { error = $"Request body cannot exceed {SnapshotConstants.MaxV2PayloadBytes} bytes (64 KiB)." },
                     statusCode: StatusCodes.Status413PayloadTooLarge);
             }
 
@@ -144,13 +151,14 @@ public static class WebDashboardApp
             {
                 var (bytes, tooLarge) = await ReadBoundedBodyAsync(
                     httpContext.Request.Body,
-                    SnapshotConstants.MaxPayloadBytes,
+                    SnapshotConstants.MaxV2PayloadBytes,
                     cancellationToken);
 
                 if (tooLarge)
                 {
+                    httpContext.Response.Headers.Connection = "close";
                     return Results.Json(
-                        new { error = $"İstek gövdesi en fazla {SnapshotConstants.MaxPayloadBytes} bayt (16 KiB) olabilir." },
+                        new { error = $"Request body cannot exceed {SnapshotConstants.MaxV2PayloadBytes} bytes (64 KiB)." },
                         statusCode: StatusCodes.Status413PayloadTooLarge);
                 }
 
@@ -158,17 +166,30 @@ public static class WebDashboardApp
             }
             catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
             {
+                httpContext.Response.Headers.Connection = "close";
                 return Results.Json(
-                    new { error = $"İstek gövdesi en fazla {SnapshotConstants.MaxPayloadBytes} bayt (16 KiB) olabilir." },
+                    new { error = $"Request body cannot exceed {SnapshotConstants.MaxV2PayloadBytes} bytes (64 KiB)." },
                     statusCode: StatusCodes.Status413PayloadTooLarge);
             }
 
             var parseResult = SnapshotJsonParser.ParseAndValidate(payload, clock.GetUtcNow());
+            if (parseResult.PayloadTooLarge)
+            {
+                httpContext.Response.Headers.Connection = "close";
+                return Results.Json(
+                    new
+                    {
+                        error = "Snapshot payload exceeds maximum allowed size for its schema version.",
+                        details = parseResult.Errors
+                    },
+                    statusCode: StatusCodes.Status413PayloadTooLarge);
+            }
+
             if (!parseResult.IsValid || parseResult.Snapshot is null)
             {
                 return Results.BadRequest(new
                 {
-                    error = "Snapshot doğrulaması başarısız.",
+                    error = "Snapshot validation failed.",
                     details = parseResult.Errors
                 });
             }

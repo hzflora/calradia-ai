@@ -14,5 +14,10 @@ namespace CalradiaAI.Contracts
         public string? Culture { get; set; }
         public int? Gold { get; set; }
         public int? TroopCount { get; set; }
+
+        /// <summary>
+        /// Detailed party member roster (present for schemaVersion 2; must remain null and omitted from JSON for schemaVersion 1).
+        /// </summary>
+        public PartyRosterSnapshot? Roster { get; set; }
     }
 }

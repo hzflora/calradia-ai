@@ -20,6 +20,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Geçersiz snapshot reddi, 16 KiB sınırı ve üzerine yazma koruması", () => CheckInvalidSnapshotsNeverOverwrite(webContentRoot)),
     ("SignalR canlı güncelleme, 10 sn güncellik geçişi ve oturum temizleme", () => CheckSignalRLiveUpdatesStaleAndDisconnect(webContentRoot)),
     ("GameBridge canlı → stale (veri koruması) → mainMenu (temizleme) geçişleri", () => CheckGameBridgeLiveStaleAndMainMenuTransitions(webContentRoot)),
+    ("V1 ve V2 ingestion, store, SignalR, V1↔V2 geçişi, stale, temizleme ve maksimum boyut testleri", () => CheckV2RosterIngestionStoreSignalRAndLimits(webContentRoot)),
     ("Sunucu yeniden başlatmada SignalR kopma ve yeniden bağlanma", () => CheckSignalRDisconnectAndReconnect(webContentRoot)),
     ("Yerel olmayan Host ve Origin başlıklarının reddedilmesi", () => CheckLoopbackHostAndOriginGuards(webContentRoot))
 };
@@ -34,8 +35,10 @@ static Task CheckDefaults()
 {
     var defaults = new DashboardOptions();
     Require(defaults.StaleAfter == TimeSpan.FromSeconds(10), "Varsayılan güncellik eşiği 10 saniye olmalıdır.");
-    Require(SnapshotConstants.SupportedSchemaVersion == 1, "Desteklenen şema sürümü 1 olmalıdır.");
-    Require(SnapshotConstants.MaxPayloadBytes == 16 * 1024, "Maksimum gövde boyutu 16 KiB olmalıdır.");
+    Require(SnapshotConstants.SupportedSchemaVersion == 1, "Varsayılan V1 uyumlu şema sürümü 1 olmalıdır.");
+    Require(SnapshotConstants.LatestSchemaVersion == 2, "En güncel şema sürümü 2 olmalıdır.");
+    Require(SnapshotConstants.MaxPayloadBytes == 16 * 1024, "V1 maksimum gövde boyutu 16 KiB olmalıdır.");
+    Require(SnapshotConstants.MaxV2PayloadBytes == 64 * 1024, "V2 maksimum gövde boyutu 64 KiB olmalıdır.");
     Require(WebDashboardApp.DefaultHost == "127.0.0.1" && WebDashboardApp.DefaultPort == 5187,
         "Varsayılan yerel adres 127.0.0.1:5187 olmalıdır.");
     return Task.CompletedTask;
@@ -52,6 +55,9 @@ static async Task CheckHealthAndDashboardAssets(string contentRoot)
     using var healthDoc = JsonDocument.Parse(await health.Content.ReadAsStringAsync());
     Require(healthDoc.RootElement.GetProperty("status").GetString() == "ok", "Health status ok değil.");
     Require(healthDoc.RootElement.GetProperty("supportedSchemaVersion").GetInt32() == 1, "Şema sürümü yanlış.");
+    Require(healthDoc.RootElement.GetProperty("latestSchemaVersion").GetInt32() == 2, "Latest şema sürümü 2 değil.");
+    Require(healthDoc.RootElement.GetProperty("maxV1PayloadBytes").GetInt32() == 16 * 1024, "maxV1PayloadBytes yanlış.");
+    Require(healthDoc.RootElement.GetProperty("maxV2PayloadBytes").GetInt32() == 64 * 1024, "maxV2PayloadBytes yanlış.");
     Require(healthDoc.RootElement.GetProperty("connectionStatus").GetString() == ConnectionStatuses.Waiting,
         "Başlangıç bağlantı durumu waiting olmalıdır.");
 
@@ -382,6 +388,245 @@ static async Task CheckGameBridgeLiveStaleAndMainMenuTransitions(string contentR
     Require(!waitingEvent.GetProperty("hasSnapshot").GetBoolean() &&
             waitingEvent.GetProperty("snapshot").ValueKind == JsonValueKind.Null,
         "mainMenu sonrası eski kampanya snapshot'ı temizlenmedi.");
+}
+
+static async Task CheckV2RosterIngestionStoreSignalRAndLimits(string contentRoot)
+{
+    var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 16, 12, 0, 0, TimeSpan.Zero));
+    var options = new DashboardOptions
+    {
+        StaleAfter = TimeSpan.FromSeconds(10),
+        MonitorPollInterval = TimeSpan.FromSeconds(1)
+    };
+
+    await using var server = await RunningDashboard.StartAsync(contentRoot, clock, options);
+    using var http = server.CreateHttpClient();
+    await using var hubClient = await SignalRTestClient.ConnectAsync(server.BaseUri);
+
+    await hubClient.WaitForInvocationAsync(GameHub.StateSyncedEvent, TimeSpan.FromSeconds(5));
+
+    // 1. V1 POST accepted and retrievable WITHOUT emitting "roster"
+    var v1 = new CampaignSnapshot
+    {
+        SchemaVersion = SnapshotConstants.SchemaVersionV1,
+        SessionId = "gb-v1-live",
+        CapturedAtUtc = clock.GetUtcNow(),
+        Source = SnapshotConstants.SourceGameBridge,
+        GameState = SnapshotConstants.GameStateCampaign,
+        PlayerName = "Geralt",
+        ClanName = "of Rivia",
+        Culture = null,
+        Gold = 12000,
+        TroopCount = 29
+    };
+    var postV1 = await PostJsonAsync(http, "/api/snapshots", CampaignSnapshotSerializer.Serialize(v1));
+    Require(postV1.StatusCode == HttpStatusCode.OK, "V1 POST kabul edilmedi.");
+
+    var sigV1 = await hubClient.WaitForInvocationAsync(GameHub.SnapshotUpdatedEvent, TimeSpan.FromSeconds(5));
+    Require(!sigV1.GetProperty("snapshot").TryGetProperty("roster", out _), "SignalR V1 yayını 'roster' alanı içermemeli.");
+
+    using (var latestV1Doc = JsonDocument.Parse(await http.GetStringAsync("/api/snapshot/latest")))
+    {
+        var snapV1 = latestV1Doc.RootElement.GetProperty("snapshot");
+        Require(snapV1.GetProperty("schemaVersion").GetInt32() == 1, "V1 schemaVersion korunmadı.");
+        Require(!snapV1.TryGetProperty("roster", out _), "/api/snapshot/latest V1 yanıtı 'roster' alanı içermemeli.");
+    }
+
+    // 2. V1 -> V2 replacement: V2 Complete POST accepted, survives store, retrieval, SignalR SnapshotUpdated, and fresh StateSynced
+    var v2 = new CampaignSnapshot
+    {
+        SchemaVersion = SnapshotConstants.SchemaVersionV2,
+        SessionId = "gb-v2-live",
+        CapturedAtUtc = clock.GetUtcNow(),
+        Source = SnapshotConstants.SourceGameBridge,
+        GameState = SnapshotConstants.GameStateCampaign,
+        PlayerName = "Geralt",
+        ClanName = "of Rivia",
+        Culture = "empire",
+        Gold = 250_000,
+        TroopCount = 29,
+        Roster = new PartyRosterSnapshot
+        {
+            CaptureStatus = PartyRosterCaptureStatus.Complete,
+            Entries = new[]
+            {
+                new PartyRosterEntry { TroopStringId = "main_hero", Count = 1, WoundedCount = 0 },
+                new PartyRosterEntry { TroopStringId = "imperial_legionary", Count = 18, WoundedCount = 3 },
+                new PartyRosterEntry { TroopStringId = "battanian_fian_champion", Count = 10, WoundedCount = 1 }
+            },
+            CapturedTotalCount = 29,
+            CapturedWoundedCount = 4,
+            DiagnosticCodes = Array.Empty<string>()
+        }
+    };
+
+    var postV2 = await PostJsonAsync(http, "/api/snapshots", CampaignSnapshotSerializer.Serialize(v2));
+    Require(postV2.StatusCode == HttpStatusCode.OK, $"V2 POST kabul edilmedi: {(int)postV2.StatusCode}");
+
+    var sigV2 = await hubClient.WaitForInvocationAsync(GameHub.SnapshotUpdatedEvent, TimeSpan.FromSeconds(5));
+    var sigV2Snap = sigV2.GetProperty("snapshot");
+    Require(sigV2Snap.GetProperty("schemaVersion").GetInt32() == 2, "SignalR V2 schemaVersion=2 değil.");
+    var sigV2Roster = sigV2Snap.GetProperty("roster");
+    Require(sigV2Roster.GetProperty("captureStatus").GetString() == "Complete" &&
+            sigV2Roster.GetProperty("entries").GetArrayLength() == 3 &&
+            sigV2Roster.GetProperty("capturedTotalCount").GetInt32() == 29 &&
+            sigV2Roster.GetProperty("capturedWoundedCount").GetInt32() == 4,
+        "SignalR V2 roster verisi bozuldu.");
+
+    // Fresh SignalR subscriber receives StateSynced with intact V2 roster
+    await using (var lateSubscriber = await SignalRTestClient.ConnectAsync(server.BaseUri))
+    {
+        var syncedV2 = await lateSubscriber.WaitForInvocationAsync(GameHub.StateSyncedEvent, TimeSpan.FromSeconds(5));
+        Require(syncedV2.GetProperty("snapshot").GetProperty("roster").GetProperty("entries").GetArrayLength() == 3,
+            "Yeni SignalR istemcisi StateSynced içinde V2 roster almadı.");
+    }
+
+    // 3. Invalid V2 payloads rejected & must NOT overwrite last valid V2 snapshot
+    var nowIso = clock.GetUtcNow().ToString("O");
+    var invalidV2Payloads = new (string Name, string Body)[]
+    {
+        ("Duplicate TroopStringId", $$$"""{"schemaVersion":2,"sessionId":"gb-v2-live","capturedAtUtc":"{{{nowIso}}}","source":"gameBridge","gameState":"campaign","troopCount":10,"roster":{"captureStatus":"Complete","entries":[{"troopStringId":"imperial_recruit","count":5,"woundedCount":0},{"troopStringId":"imperial_recruit","count":5,"woundedCount":0}],"capturedTotalCount":10,"capturedWoundedCount":0,"diagnosticCodes":[]}}"""),
+        ("Complete total mismatch", $$$"""{"schemaVersion":2,"sessionId":"gb-v2-live","capturedAtUtc":"{{{nowIso}}}","source":"gameBridge","gameState":"campaign","troopCount":12,"roster":{"captureStatus":"Complete","entries":[{"troopStringId":"imperial_recruit","count":10,"woundedCount":0}],"capturedTotalCount":10,"capturedWoundedCount":0,"diagnosticCodes":[]}}"""),
+        ("Partial missing diagnostics", $$$"""{"schemaVersion":2,"sessionId":"gb-v2-live","capturedAtUtc":"{{{nowIso}}}","source":"gameBridge","gameState":"campaign","troopCount":12,"roster":{"captureStatus":"Partial","entries":[{"troopStringId":"imperial_recruit","count":10,"woundedCount":0}],"capturedTotalCount":10,"capturedWoundedCount":0,"diagnosticCodes":[]}}"""),
+        ("Unsupported schemaVersion 3", $$$"""{"schemaVersion":3,"sessionId":"gb-v2-live","capturedAtUtc":"{{{nowIso}}}","source":"gameBridge","gameState":"campaign","troopCount":0,"roster":{"captureStatus":"Complete","entries":[],"capturedTotalCount":0,"capturedWoundedCount":0,"diagnosticCodes":[]}}""")
+    };
+
+    foreach (var (name, body) in invalidV2Payloads)
+    {
+        var resp = await PostJsonAsync(http, "/api/snapshots", body);
+        Require(resp.StatusCode == HttpStatusCode.BadRequest, $"Geçersiz V2 '{name}' için 400 bekleniyordu, alınan: {(int)resp.StatusCode}");
+    }
+
+    // Confirm last valid V2 snapshot is untouched
+    using (var latestV2Doc = JsonDocument.Parse(await http.GetStringAsync("/api/snapshot/latest")))
+    {
+        var snap = latestV2Doc.RootElement.GetProperty("snapshot");
+        Require(snap.GetProperty("schemaVersion").GetInt32() == 2 &&
+                snap.GetProperty("roster").GetProperty("entries").GetArrayLength() == 3 &&
+                snap.GetProperty("gold").GetInt32() == 250_000,
+            "Geçersiz V2 son geçerli V2 snapshot'ı bozdu.");
+    }
+
+    // 4. Stale detection preserves V2 roster
+    clock.Advance(TimeSpan.FromSeconds(11));
+    var staleV2 = await hubClient.WaitForInvocationAsync(GameHub.StaleStateChangedEvent, TimeSpan.FromSeconds(5));
+    Require(staleV2.GetProperty("connectionStatus").GetString() == ConnectionStatuses.Stale &&
+            staleV2.GetProperty("isStale").GetBoolean() &&
+            staleV2.GetProperty("snapshot").GetProperty("roster").GetProperty("entries").GetArrayLength() == 3,
+        "V2 stale geçişinde roster verisi korunmadı.");
+
+    // 5. Maximum valid V2 roster payload (256 entries x 128-char IDs + 16 x 64-char diagnostics) accepted
+    var maxEntries = Enumerable.Range(0, SnapshotConstants.MaxRosterEntries)
+        .Select(i => new PartyRosterEntry
+        {
+            TroopStringId = $"t_{i:D3}_" + new string('x', SnapshotConstants.MaxTroopStringIdLength - 6),
+            Count = 2,
+            WoundedCount = 1
+        })
+        .ToArray();
+    var maxDiags = Enumerable.Range(0, SnapshotConstants.MaxRosterDiagnosticCodes)
+        .Select(i => $"D_{i:D2}_" + new string('Z', SnapshotConstants.MaxDiagnosticCodeLength - 5))
+        .ToArray();
+    var maxV2 = new CampaignSnapshot
+    {
+        SchemaVersion = SnapshotConstants.SchemaVersionV2,
+        SessionId = "gb-v2-max",
+        CapturedAtUtc = clock.GetUtcNow(),
+        Source = SnapshotConstants.SourceGameBridge,
+        GameState = SnapshotConstants.GameStateCampaign,
+        PlayerName = "Geralt",
+        ClanName = "of Rivia",
+        Gold = 999,
+        TroopCount = maxEntries.Length * 2,
+        Roster = new PartyRosterSnapshot
+        {
+            CaptureStatus = PartyRosterCaptureStatus.Complete,
+            Entries = maxEntries,
+            CapturedTotalCount = maxEntries.Length * 2,
+            CapturedWoundedCount = maxEntries.Length,
+            DiagnosticCodes = maxDiags
+        }
+    };
+    var maxV2Json = CampaignSnapshotSerializer.Serialize(maxV2);
+    var postMaxV2 = await PostJsonAsync(http, "/api/snapshots", maxV2Json);
+    Require(postMaxV2.StatusCode == HttpStatusCode.OK, $"Maksimum geçerli V2 gövdesi ({Encoding.UTF8.GetByteCount(maxV2Json)} B) reddedildi: {(int)postMaxV2.StatusCode}");
+    var sigMaxV2 = await hubClient.WaitForInvocationAsync(GameHub.SnapshotUpdatedEvent, TimeSpan.FromSeconds(5));
+    Require(sigMaxV2.GetProperty("snapshot").GetProperty("roster").GetProperty("entries").GetArrayLength() == SnapshotConstants.MaxRosterEntries,
+        "Maksimum V2 roster SignalR üzerinden tam iletilmedi.");
+
+    // 6. Oversized V2 payload (> 64 KiB) rejected with 413 Payload Too Large
+    var oversizedV2 = $$$"""{"schemaVersion":2,"sessionId":"gb-v2-big","capturedAtUtc":"{{{clock.GetUtcNow():O}}}","source":"gameBridge","gameState":"campaign","playerName":"{{{new string('Y', SnapshotConstants.MaxV2PayloadBytes + 1024)}}}","troopCount":0,"roster":{"captureStatus":"Complete","entries":[],"capturedTotalCount":0,"capturedWoundedCount":0,"diagnosticCodes":[]}}""";
+    var respTooLarge = await PostJsonAsync(http, "/api/snapshots", oversizedV2);
+    Require(respTooLarge.StatusCode == HttpStatusCode.RequestEntityTooLarge,
+        $"64 KiB aşan V2 isteği için 413 bekleniyordu, alınan: {(int)respTooLarge.StatusCode}");
+
+    // 7. V2 -> V1 replacement clears roster and omits "roster" property again
+    v1.CapturedAtUtc = clock.GetUtcNow();
+    v1.Gold = 7777;
+    var postV1Again = await PostJsonAsync(http, "/api/snapshots", CampaignSnapshotSerializer.Serialize(v1));
+    Require(postV1Again.StatusCode == HttpStatusCode.OK, "V2 -> V1 geçişi başarısız.");
+    await hubClient.WaitForInvocationAsync(GameHub.SnapshotUpdatedEvent, TimeSpan.FromSeconds(5));
+    using (var backToV1Doc = JsonDocument.Parse(await http.GetStringAsync("/api/snapshot/latest")))
+    {
+        var snap = backToV1Doc.RootElement.GetProperty("snapshot");
+        Require(snap.GetProperty("schemaVersion").GetInt32() == 1 &&
+                snap.GetProperty("gold").GetInt32() == 7777 &&
+                !snap.TryGetProperty("roster", out _),
+            "V2 -> V1 geçişinde eski roster temizlenmedi veya 'roster' alanı sızdı.");
+    }
+
+    // 8. V2 mainMenu clearing & explicit V2 disconnected behavior
+    v2.CapturedAtUtc = clock.GetUtcNow();
+    await PostJsonAsync(http, "/api/snapshots", CampaignSnapshotSerializer.Serialize(v2));
+    await hubClient.WaitForInvocationAsync(GameHub.SnapshotUpdatedEvent, TimeSpan.FromSeconds(5));
+
+    var v2MainMenu = new CampaignSnapshot
+    {
+        SchemaVersion = SnapshotConstants.SchemaVersionV2,
+        SessionId = "gb-v2-live",
+        CapturedAtUtc = clock.GetUtcNow(),
+        Source = SnapshotConstants.SourceGameBridge,
+        GameState = SnapshotConstants.GameStateMainMenu,
+        TroopCount = null,
+        Roster = new PartyRosterSnapshot
+        {
+            CaptureStatus = PartyRosterCaptureStatus.Unavailable,
+            Entries = Array.Empty<PartyRosterEntry>(),
+            CapturedTotalCount = 0,
+            CapturedWoundedCount = 0,
+            DiagnosticCodes = new[] { PartyRosterDiagnosticCodes.RosterCaptureUnavailable }
+        }
+    };
+    var respMenu = await PostJsonAsync(http, "/api/snapshots", CampaignSnapshotSerializer.Serialize(v2MainMenu));
+    Require(respMenu.StatusCode == HttpStatusCode.OK, "V2 mainMenu kabul edilmedi.");
+    var menuEv = await hubClient.WaitForInvocationAsync(GameHub.SnapshotUpdatedEvent, TimeSpan.FromSeconds(5));
+    Require(menuEv.GetProperty("connectionStatus").GetString() == ConnectionStatuses.Waiting &&
+            !menuEv.GetProperty("hasSnapshot").GetBoolean(),
+        "V2 mainMenu aktif oturumu waiting durumuna temizlemedi.");
+
+    var v2Disconnected = new CampaignSnapshot
+    {
+        SchemaVersion = SnapshotConstants.SchemaVersionV2,
+        SessionId = "gb-v2-live",
+        CapturedAtUtc = clock.GetUtcNow(),
+        Source = SnapshotConstants.SourceGameBridge,
+        GameState = SnapshotConstants.GameStateDisconnected,
+        TroopCount = null,
+        Roster = new PartyRosterSnapshot
+        {
+            CaptureStatus = PartyRosterCaptureStatus.Unavailable,
+            Entries = Array.Empty<PartyRosterEntry>(),
+            CapturedTotalCount = 0,
+            CapturedWoundedCount = 0,
+            DiagnosticCodes = new[] { PartyRosterDiagnosticCodes.RosterCaptureUnavailable }
+        }
+    };
+    var respDisc = await PostJsonAsync(http, "/api/snapshots", CampaignSnapshotSerializer.Serialize(v2Disconnected));
+    Require(respDisc.StatusCode == HttpStatusCode.OK, "V2 disconnected kabul edilmedi.");
+    var discEv = await hubClient.WaitForInvocationAsync(GameHub.SnapshotUpdatedEvent, TimeSpan.FromSeconds(5));
+    Require(discEv.GetProperty("connectionStatus").GetString() == ConnectionStatuses.Disconnected &&
+            !discEv.GetProperty("hasSnapshot").GetBoolean(),
+        "V2 disconnected durumu yayınlanmadı.");
 }
 
 static async Task CheckSignalRDisconnectAndReconnect(string contentRoot)
