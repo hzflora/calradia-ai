@@ -19,6 +19,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Geçerli demo snapshot, gerçek sıfır ve null alan koruması", () => CheckValidSnapshotsAndNullZeroSemantics(webContentRoot)),
     ("Geçersiz snapshot reddi, 16 KiB sınırı ve üzerine yazma koruması", () => CheckInvalidSnapshotsNeverOverwrite(webContentRoot)),
     ("SignalR canlı güncelleme, 10 sn güncellik geçişi ve oturum temizleme", () => CheckSignalRLiveUpdatesStaleAndDisconnect(webContentRoot)),
+    ("GameBridge canlı → stale (veri koruması) → mainMenu (temizleme) geçişleri", () => CheckGameBridgeLiveStaleAndMainMenuTransitions(webContentRoot)),
     ("Sunucu yeniden başlatmada SignalR kopma ve yeniden bağlanma", () => CheckSignalRDisconnectAndReconnect(webContentRoot)),
     ("Yerel olmayan Host ve Origin başlıklarının reddedilmesi", () => CheckLoopbackHostAndOriginGuards(webContentRoot))
 };
@@ -56,16 +57,32 @@ static async Task CheckHealthAndDashboardAssets(string contentRoot)
 
     var html = await http.GetStringAsync("/");
     Require(html.Contains("Oyun bağlantısı bekleniyor.", StringComparison.Ordinal), "Türkçe başlangıç durumu HTML içinde yok.");
+    Require(html.Contains("BAĞLANTI BEKLENİYOR", StringComparison.Ordinal), "Başlangıç rozeti BAĞLANTI BEKLENİYOR değil.");
+    Require(!html.Contains("VERİ YOK", StringComparison.Ordinal), "Eski VERİ YOK metni HTML içinde kalmamalı.");
+    Require(!html.Contains("CANLI OYUN", StringComparison.Ordinal), "Başlangıç HTML'i sahte CANLI OYUN rozeti içermemeli.");
     Require(html.Contains("/lib/signalr/signalr.min.js", StringComparison.Ordinal), "Yerel SignalR istemcisi referansı yok.");
     Require(!html.Contains("https://", StringComparison.OrdinalIgnoreCase) &&
             !html.Contains("cdn.", StringComparison.OrdinalIgnoreCase), "HTML içinde harici CDN referansı bulundu.");
 
     var css = await http.GetStringAsync("/styles.css");
     Require(!css.Contains("https://", StringComparison.OrdinalIgnoreCase), "CSS içinde harici URL bulundu.");
+    Require(css.Contains("prefers-reduced-motion: reduce", StringComparison.Ordinal), "CSS erişilebilirlik için prefers-reduced-motion içermelidir.");
 
     var js = await http.GetStringAsync("/app.js");
     Require(js.Contains("/hubs/game", StringComparison.Ordinal), "app.js /hubs/game adresini kullanmıyor.");
     Require(js.Contains("withAutomaticReconnect", StringComparison.Ordinal), "app.js otomatik yeniden bağlanma içermiyor.");
+    Require(js.Contains("function resolveDashboardPresentation", StringComparison.Ordinal), "Merkezi resolveDashboardPresentation fonksiyonu bulunamadı.");
+    Require(!js.Contains("innerHTML", StringComparison.Ordinal), "app.js güvensiz innerHTML kullanmamalı.");
+    Require(js.Contains("CANLI OYUN", StringComparison.Ordinal) &&
+            js.Contains("BAĞLANTI BEKLENİYOR", StringComparison.Ordinal) &&
+            js.Contains("VERİ AKIŞI KESİLDİ", StringComparison.Ordinal) &&
+            js.Contains("Oyun bağlantısı kesildi. Son veriler gösteriliyor.", StringComparison.Ordinal) &&
+            js.Contains("BAĞLANTI KESİLDİ", StringComparison.Ordinal) &&
+            js.Contains("DEMO VERİSİ", StringComparison.Ordinal) &&
+            js.Contains("PANEL BAĞLANTISI KESİLDİ", StringComparison.Ordinal) &&
+            js.Contains("Son bilinen değer · güncel değil", StringComparison.Ordinal) &&
+            js.Contains("Geçerli oyun verisi bekleniyor.", StringComparison.Ordinal),
+        "app.js beklenen Web-2 durum metinlerinden birini içermiyor.");
     Require(!js.Contains("https://", StringComparison.OrdinalIgnoreCase), "JS içinde harici URL bulundu.");
 
     var signalrResponse = await http.GetAsync("/lib/signalr/signalr.min.js");
@@ -280,6 +297,91 @@ static async Task CheckSignalRLiveUpdatesStaleAndDisconnect(string contentRoot)
     Require(!clearedEvent.GetProperty("hasSnapshot").GetBoolean() &&
             clearedEvent.GetProperty("snapshot").ValueKind == JsonValueKind.Null,
         "Geçerli oturum yokken oyun durumu temizlenmedi.");
+}
+
+static async Task CheckGameBridgeLiveStaleAndMainMenuTransitions(string contentRoot)
+{
+    var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 16, 10, 0, 0, TimeSpan.Zero));
+    var options = new DashboardOptions
+    {
+        StaleAfter = TimeSpan.FromSeconds(10),
+        MonitorPollInterval = TimeSpan.FromSeconds(1)
+    };
+
+    await using var server = await RunningDashboard.StartAsync(contentRoot, clock, options);
+    using var http = server.CreateHttpClient();
+    await using var hubClient = await SignalRTestClient.ConnectAsync(server.BaseUri);
+
+    await hubClient.WaitForInvocationAsync(GameHub.StateSyncedEvent, TimeSpan.FromSeconds(5));
+
+    // 1. Live GameBridge campaign snapshot
+    var livePayload = JsonSerializer.Serialize(new
+    {
+        schemaVersion = 1,
+        sessionId = "gb-session-42",
+        capturedAtUtc = clock.GetUtcNow().ToString("O"),
+        source = "gameBridge",
+        gameState = "campaign",
+        playerName = "Geralt",
+        clanName = "of Rivia",
+        culture = (string?)null,
+        gold = 1_500_000_000,
+        troopCount = 29
+    });
+
+    var postLive = await PostJsonAsync(http, "/api/snapshots", livePayload);
+    Require(postLive.StatusCode == HttpStatusCode.OK, "Canlı GameBridge snapshot kabul edilmedi.");
+
+    var liveEvent = await hubClient.WaitForInvocationAsync(GameHub.SnapshotUpdatedEvent, TimeSpan.FromSeconds(5));
+    Require(liveEvent.GetProperty("connectionStatus").GetString() == ConnectionStatuses.Connected, "GameBridge durumu connected olmadı.");
+    Require(!liveEvent.GetProperty("isStale").GetBoolean(), "Canlı GameBridge verisi stale olmamalı.");
+    Require(liveEvent.GetProperty("snapshot").GetProperty("source").GetString() == "gameBridge", "Kaynak gameBridge korunmadı.");
+    Require(liveEvent.GetProperty("snapshot").GetProperty("gold").GetInt32() == 1_500_000_000, "Yüksek altın değeri korunmadı.");
+
+    // 2. Sudden process stop -> after 10s backend enters stale while preserving last GameBridge snapshot
+    clock.Advance(TimeSpan.FromSeconds(11));
+
+    var staleEvent = await hubClient.WaitForInvocationAsync(GameHub.StaleStateChangedEvent, TimeSpan.FromSeconds(5));
+    Require(staleEvent.GetProperty("connectionStatus").GetString() == ConnectionStatuses.Stale, "GameBridge 10 sn sonra stale olmadı.");
+    Require(staleEvent.GetProperty("isStale").GetBoolean(), "Stale durumunda isStale true olmalı.");
+    Require(staleEvent.GetProperty("hasSnapshot").GetBoolean(), "Stale durumunda son snapshot silinmemeli.");
+    var preserved = staleEvent.GetProperty("snapshot");
+    Require(preserved.GetProperty("source").GetString() == "gameBridge" &&
+            preserved.GetProperty("playerName").GetString() == "Geralt" &&
+            preserved.GetProperty("clanName").GetString() == "of Rivia" &&
+            preserved.GetProperty("gold").GetInt32() == 1_500_000_000 &&
+            preserved.GetProperty("troopCount").GetInt32() == 29,
+        "Stale geçişinde son bilinen GameBridge verileri korunmadı.");
+
+    using var staleLatestDoc = JsonDocument.Parse(await http.GetStringAsync("/api/snapshot/latest"));
+    Require(staleLatestDoc.RootElement.GetProperty("connectionStatus").GetString() == ConnectionStatuses.Stale &&
+            staleLatestDoc.RootElement.GetProperty("hasSnapshot").GetBoolean(),
+        "/api/snapshot/latest stale durumunda son snapshot'ı korumalı.");
+
+    // 3. Return to mainMenu -> clears snapshot and transitions to waiting
+    var mainMenuPayload = JsonSerializer.Serialize(new
+    {
+        schemaVersion = 1,
+        sessionId = "gb-session-42",
+        capturedAtUtc = clock.GetUtcNow().ToString("O"),
+        source = "gameBridge",
+        gameState = "mainMenu",
+        playerName = (string?)null,
+        clanName = (string?)null,
+        culture = (string?)null,
+        gold = (int?)null,
+        troopCount = (int?)null
+    });
+
+    var postMainMenu = await PostJsonAsync(http, "/api/snapshots", mainMenuPayload);
+    Require(postMainMenu.StatusCode == HttpStatusCode.OK, "mainMenu snapshot kabul edilmedi.");
+
+    var waitingEvent = await hubClient.WaitForInvocationAsync(GameHub.SnapshotUpdatedEvent, TimeSpan.FromSeconds(5));
+    Require(waitingEvent.GetProperty("connectionStatus").GetString() == ConnectionStatuses.Waiting, "mainMenu sonrası waiting durumuna geçilmedi.");
+    Require(!waitingEvent.GetProperty("isStale").GetBoolean(), "mainMenu sonrası isStale false olmalı.");
+    Require(!waitingEvent.GetProperty("hasSnapshot").GetBoolean() &&
+            waitingEvent.GetProperty("snapshot").ValueKind == JsonValueKind.Null,
+        "mainMenu sonrası eski kampanya snapshot'ı temizlenmedi.");
 }
 
 static async Task CheckSignalRDisconnectAndReconnect(string contentRoot)
