@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using CalradiaAI.GameData.Classification;
 using CalradiaAI.GameData.Models;
 using CalradiaAI.GameData.Pipeline;
+using CalradiaAI.GameData.Queries;
 using CalradiaAI.GameData.Storage;
 
 namespace CalradiaAI.GameData.Tests;
@@ -23,7 +25,13 @@ internal static class Program
             ("Unsupported game version rejected with fatal diagnostic", TestUnsupportedGameVersionRejected),
             ("Failed extraction preserves previous valid dataset atomically", TestFailedExtractionPreservesPreviousDataset),
             ("CLI runner dry-run and output reporting", TestCliRunner),
-            ("Live Bannerlord v1.4.8.119303 installation integration verification (read-only)", TestLiveInstallationWhenPresent)
+            ("TroopRepository direct StringId lookup, case sensitivity, and immutability", TestRepositoryDirectLookupAndImmutability),
+            ("TroopRepository TR/EN name lookup, fallback, and explicit ambiguity handling", TestRepositoryNameLookupAndAmbiguity),
+            ("TroopRepository indexed filter queries (Kind, Role, Culture, Tier, Capabilities) and deterministic sorting", TestRepositoryIndexedFiltersAndSorting),
+            ("UpgradeTreeService direct upgrades, multi-step/branching paths, shortest path, and requirement aggregation", TestUpgradeTreePathsAndRequirements),
+            ("UpgradeTreeService cycle protection, missing/unresolved IDs, depth limits, and result limits", TestUpgradeTreeSafetyAndLimits),
+            ("Live Bannerlord v1.4.8.119303 installation integration verification (read-only)", TestLiveInstallationWhenPresent),
+            ("Live Bannerlord v1.4.8.119303 repository, upgrade tree, and timing verification (read-only)", TestLiveRepositoryAndUpgradeTreeWhenPresent)
         };
 
         foreach (var (name, run) in tests)
@@ -452,6 +460,428 @@ internal static class Program
                 recruit.Skills.MergedValues["Riding"] == 0,
             "imperial_recruit upgrade tree / zero skill verification failed.");
     }
+
+    private static void TestRepositoryDirectLookupAndImmutability()
+    {
+        using var fixture = new SyntheticGameFixture();
+        var result = GameDataExtractor.Extract(new ExtractionOptions(fixture.RootDirectory, WriteOutput: false));
+        Require(result.Succeeded && result.Dataset is not null, "Synthetic extraction failed.");
+
+        var repo = new TroopRepository(result.Dataset!);
+        Require(repo.Count == result.Dataset!.Troops.Count, "Repository count mismatch.");
+        Require(repo.ContainsId("syn_recruit"), "Expected syn_recruit to exist.");
+        Require(!repo.ContainsId("SYN_RECRUIT"), "Canonical StringId lookup must be ordinal case-sensitive.");
+        Require(!repo.ContainsId(null) && !repo.ContainsId(string.Empty), "Null/empty StringId must not match.");
+        Require(repo.GetById(null) is null && repo.GetById("unknown_id") is null, "GetById must return null for missing/null.");
+        Require(repo.TryGetById("syn_cataphract", out var cata) && cata is not null && cata.StringId == "syn_cataphract",
+            "TryGetById failed for existing StringId.");
+        Require(!repo.TryGetById("nonexistent", out var missing) && missing is null, "TryGetById must return false for missing ID.");
+
+        // Immutability check: returned collections must reject mutation attempts
+        var all = repo.GetAll();
+        var threw = false;
+        try
+        {
+            ((IList<TroopDefinition>)all).Clear();
+        }
+        catch (NotSupportedException)
+        {
+            threw = true;
+        }
+        Require(threw, "Repository returned a mutable IList instead of a read-only collection.");
+
+        var byRole = repo.GetByRole(TroopRole.Infantry);
+        threw = false;
+        try
+        {
+            ((IList<TroopDefinition>)byRole).Add(cata!);
+        }
+        catch (NotSupportedException)
+        {
+            threw = true;
+        }
+        Require(threw, "GetByRole must return an immutable collection.");
+
+        // Null criteria must throw ArgumentNullException
+        var nullThrew = false;
+        try
+        {
+            repo.Query(null!);
+        }
+        catch (ArgumentNullException)
+        {
+            nullThrew = true;
+        }
+        Require(nullThrew, "Query(null) must throw ArgumentNullException.");
+    }
+
+    private static void TestRepositoryNameLookupAndAmbiguity()
+    {
+        using var fixture = new SyntheticGameFixture();
+        var result = GameDataExtractor.Extract(new ExtractionOptions(fixture.RootDirectory, WriteOutput: false));
+        var ds = result.Dataset!;
+
+        // Build an extended synthetic dataset with two troops sharing an identical display name
+        var dupTroopA = ds.FindTroop("syn_archer")!;
+        var dupTroopB = dupTroopA with
+        {
+            StringId = "syn_archer_clone",
+            FallbackNameEn = dupTroopA.FallbackNameEn
+        };
+        var extraLocs = ds.Localizations.Concat(new[]
+        {
+            new TroopLocalization("syn_archer_clone", dupTroopA.LocalizationKey, "en", "Imperial Archer", "SandBoxCore"),
+            new TroopLocalization("syn_archer_clone", dupTroopA.LocalizationKey, "tr", "İmparatorluk Okçusu", "SandBoxCore")
+        }).ToList();
+
+        var modifiedDs = ds with
+        {
+            Troops = ds.Troops.Concat(new[] { dupTroopB }).ToList(),
+            Localizations = extraLocs
+        };
+
+        var repo = new TroopRepository(modifiedDs);
+
+        // Unique TR and EN lookup
+        var trUnique = repo.FindByName("sentetik acemi", "tr");
+        Require(trUnique.IsUniqueMatch && trUnique.Matches[0].StringId == "syn_recruit",
+            "Case-insensitive TR lookup failed for 'sentetik acemi'.");
+
+        var enUnique = repo.FindByName("Synthetic Recruit", "en");
+        Require(enUnique.IsUniqueMatch && enUnique.Matches[0].StringId == "syn_recruit",
+            "EN lookup failed for 'Synthetic Recruit'.");
+
+        // Fallback lookup when TR is missing (syn_obsolete_unit has no TR entry -> falls back to EN 'Old Unit')
+        Require(repo.TryGetLocalizedName("syn_obsolete_unit", "tr") == "Old Unit",
+            "Missing TR localization must fall back to EN fallback name.");
+        var fallbackMatch = repo.FindByName("Old Unit", "tr");
+        Require(fallbackMatch.IsUniqueMatch && fallbackMatch.Matches[0].StringId == "syn_obsolete_unit",
+            "FindByName('Old Unit', 'tr') should match via localization fallback.");
+
+        // Ambiguous display name MUST return ALL matches and flag IsAmbiguous
+        var ambiguousTr = repo.FindByName("İmparatorluk Okçusu", "tr");
+        Require(ambiguousTr.IsAmbiguous && ambiguousTr.Matches.Count == 2,
+            $"Expected ambiguous TR match with 2 troops, got {ambiguousTr.Matches.Count}.");
+        Require(ambiguousTr.Matches[0].StringId == "syn_archer" && ambiguousTr.Matches[1].StringId == "syn_archer_clone",
+            "Ambiguous matches must be deterministically ordered by StringId tie-breaker.");
+
+        var ambiguousAny = repo.FindByName("Imperial Archer");
+        Require(ambiguousAny.IsAmbiguous && ambiguousAny.Matches.Count == 2,
+            "Language-agnostic FindByName must detect ambiguity.");
+
+        // Empty/unknown name lookup
+        Require(repo.FindByName("   ", "tr").IsNotFound, "Whitespace query must return IsNotFound.");
+        Require(repo.FindByName("Does Not Exist").IsNotFound, "Unknown name must return IsNotFound.");
+
+        // Substring search
+        var subMatches = repo.SearchByNameContains("Okçu", "tr");
+        Require(subMatches.Count == 2, $"Expected 2 substring matches for 'Okçu', got {subMatches.Count}.");
+    }
+
+    private static void TestRepositoryIndexedFiltersAndSorting()
+    {
+        using var fixture = new SyntheticGameFixture();
+        var result = GameDataExtractor.Extract(new ExtractionOptions(fixture.RootDirectory, WriteOutput: false));
+        var repo = new TroopRepository(result.Dataset!);
+
+        Require(repo.GetByKind(TroopKind.CombatTroop).Count == 10, "Expected 10 combat troops.");
+        Require(repo.GetByKind(TroopKind.Hero).Count == 2, "Expected 2 heroes.");
+        Require(repo.GetByKind(TroopKind.Obsolete).Count == 1, "Expected 1 obsolete character.");
+
+        Require(repo.GetByRole(TroopRole.MountedCrossbowman).Select(t => t.StringId).SequenceEqual(new[] { "syn_mounted_crossbow" }),
+            "Expected syn_mounted_crossbow for MountedCrossbowman role.");
+
+        Require(repo.GetByCulture("aserai").Select(t => t.StringId).SequenceEqual(new[] { "syn_camel_rider" }),
+            "Expected syn_camel_rider for culture 'aserai'.");
+        Require(repo.GetByCulture("unknown_culture").Count == 0, "Unknown culture must return empty.");
+
+        var tier5 = repo.GetByTier(5);
+        Require(tier5.Count == 3 &&
+                tier5.Any(t => t.StringId == "syn_shock_infantry") &&
+                tier5.Any(t => t.StringId == "syn_horse_archer") &&
+                tier5.Any(t => t.StringId == "syn_camel_rider"),
+            $"Unexpected Tier 5 troops: {string.Join(", ", tier5.Select(t => t.StringId))}");
+
+        // Capabilities: single & composite bitmask
+        var shielded = repo.GetByCapability(TroopCapabilityFilter.Shield);
+        Require(shielded.Count == 2, $"Expected 2 shielded troops, got {shielded.Count}.");
+
+        var shieldAndThrow = repo.GetByCapability(TroopCapabilityFilter.Shield | TroopCapabilityFilter.ThrowingWeapon);
+        Require(shieldAndThrow.Select(t => t.StringId).SequenceEqual(new[] { "syn_recruit" }),
+            "Expected syn_recruit for Shield + ThrowingWeapon.");
+
+        // Composite Query with IncludeObsolete=false vs true
+        var empireCombat = repo.Query(new TroopFilterCriteria(
+            Kind: TroopKind.CombatTroop,
+            CultureId: "empire"));
+        Require(empireCombat.Count == 8 && empireCombat.All(t => !t.IsObsolete),
+            $"Expected 8 active empire combat troops, got {empireCombat.Count}.");
+
+        var empireMountedShield = repo.Query(new TroopFilterCriteria(
+            Kind: TroopKind.CombatTroop,
+            CultureId: "empire",
+            RequiredCapabilities: TroopCapabilityFilter.Mount | TroopCapabilityFilter.Shield));
+        Require(empireMountedShield.Select(t => t.StringId).SequenceEqual(new[] { "syn_cataphract" }),
+            "Expected syn_cataphract for empire mounted+shield combat troop.");
+
+        // Verify deterministic sorting: localized TR name ascending, then StringId ordinal
+        var allNames = repo.GetAll().Select(t => (Name: repo.GetLocalizedName(t.StringId, "tr"), Id: t.StringId)).ToList();
+        for (var i = 1; i < allNames.Count; i++)
+        {
+            var cmp = StringComparer.OrdinalIgnoreCase.Compare(allNames[i - 1].Name, allNames[i].Name);
+            if (cmp == 0)
+            {
+                cmp = StringComparer.Ordinal.Compare(allNames[i - 1].Id, allNames[i].Id);
+            }
+            Require(cmp <= 0, $"Repository ordering not deterministic at index {i}: '{allNames[i - 1]}' before '{allNames[i]}'.");
+        }
+    }
+
+    private static void TestUpgradeTreePathsAndRequirements()
+    {
+        // Construct a clean branching diamond graph with distinct horse & war_horse requirements:
+        // t_root (T1) -> t_branch_a (T2, horse) -> t_elite (T4, war_horse)   [2 steps: horse=1, war_horse=1]
+        // t_root (T1) -> t_branch_b (T2) -> t_mid (T3, horse) -> t_elite (T4, war_horse) [3 steps: horse=1, war_horse=1]
+        // t_root (T1) -> t_leaf (T2)
+        var ds = BuildUpgradeGraphDataset(new[]
+        {
+            MakeGraphTroop("t_root", "Recruit", 1, TroopRole.Infantry, null, new (string, string?)[] { ("t_branch_a", "horse"), ("t_branch_b", null), ("t_leaf", null) }),
+            MakeGraphTroop("t_branch_a", "Light Rider", 2, TroopRole.Cavalry, "horse", new (string, string?)[] { ("t_elite", "war_horse") }),
+            MakeGraphTroop("t_branch_b", "Footman", 2, TroopRole.Infantry, null, new (string, string?)[] { ("t_mid", "horse") }),
+            MakeGraphTroop("t_mid", "Squire", 3, TroopRole.Cavalry, "horse", new (string, string?)[] { ("t_elite", "war_horse") }),
+            MakeGraphTroop("t_elite", "Banner Knight", 4, TroopRole.Cavalry, "war_horse", Array.Empty<(string, string?)>()),
+            MakeGraphTroop("t_leaf", "Archer", 2, TroopRole.Archer, null, Array.Empty<(string, string?)>())
+        });
+
+        var repo = new TroopRepository(ds, defaultSortLanguage: "en");
+        var tree = new UpgradeTreeService(repo);
+
+        // Direct upgrades
+        var direct = tree.GetDirectUpgrades("t_root", "en");
+        Require(direct.SourceExists && direct.Targets.Count == 3 && direct.Diagnostics.Count == 0,
+            "Direct upgrade count/diagnostics mismatch.");
+        var riderDirect = direct.Targets.Single(t => t.TargetStringId == "t_branch_a");
+        Require(riderDirect.RequiredItemCategory == "horse" && riderDirect.TargetTier == 2 && riderDirect.TargetRole == TroopRole.Cavalry,
+            "Direct upgrade metadata mismatch.");
+
+        // Shortest path via BFS -> must pick 2-step path t_root -> t_branch_a -> t_elite
+        var shortest = tree.FindShortestPath("t_root", "t_elite", new UpgradeTraversalOptions(LanguageCode: "en"));
+        Require(shortest.PathFound && shortest.Paths.Count == 1, "Shortest path not found.");
+        var sp = shortest.Paths[0];
+        Require(sp.StepCount == 2 &&
+                sp.Nodes.Select(n => n.StringId).SequenceEqual(new[] { "t_root", "t_branch_a", "t_elite" }),
+            $"Expected shortest 2-step path, got {string.Join("->", sp.Nodes.Select(n => n.StringId))}");
+        Require(sp.PerSoldierItemCategoryRequirements["horse"] == 1 &&
+                sp.PerSoldierItemCategoryRequirements["war_horse"] == 1 &&
+                sp.PerSoldierItemCategoryRequirements.Count == 2,
+            "Per-soldier requirements must preserve horse=1 and war_horse=1 distinctly.");
+
+        // Quantity-based requirement aggregation + checked overflow
+        var for15 = tree.AggregateRequirementsForQuantity(sp, 15);
+        Require(for15["horse"] == 15 && for15["war_horse"] == 15, "Quantity scaling for 15 soldiers failed.");
+        Require(tree.AggregateRequirementsForQuantity(sp, 0).Count == 0, "Quantity 0 must return empty requirements.");
+
+        // Full branching path enumeration -> both 2-step and 3-step paths ordered deterministically
+        var allPaths = tree.FindAllPaths("t_root", "t_elite", new UpgradeTraversalOptions(LanguageCode: "en"));
+        Require(allPaths.Paths.Count == 2, $"Expected 2 paths in diamond graph, got {allPaths.Paths.Count}.");
+        Require(allPaths.Paths[0].StepCount == 2 && allPaths.Paths[1].StepCount == 3,
+            "AllPaths must be deterministically ordered by step count then node IDs.");
+
+        // Reachable troops
+        var reachable = tree.GetReachableTroops("t_root", new UpgradeTraversalOptions(LanguageCode: "en"));
+        Require(reachable.SourceExists && reachable.ReachableTroops.Count == 5,
+            $"Expected 5 reachable troops, got {reachable.ReachableTroops.Count}.");
+        var eliteReach = reachable.ReachableTroops.Single(r => r.Troop.StringId == "t_elite");
+        Require(eliteReach.MinDepth == 2, $"Expected min depth 2 for t_elite, got {eliteReach.MinDepth}.");
+    }
+
+    private static void TestUpgradeTreeSafetyAndLimits()
+    {
+        // Graph with cycle (c_a -> c_b -> c_a), unresolved edge (c_b -> missing_unit), and deep chain (c_a -> c_c -> c_d -> c_e)
+        var ds = BuildUpgradeGraphDataset(new[]
+        {
+            MakeGraphTroop("c_a", "Node A", 1, TroopRole.Infantry, null, new[] { ("c_b", (string?)null), ("c_c", (string?)null) }),
+            MakeGraphTroop("c_b", "Node B", 2, TroopRole.Infantry, null, new[] { ("c_a", (string?)null), ("missing_unit", "horse"), ("c_e", (string?)null) }),
+            MakeGraphTroop("c_c", "Node C", 2, TroopRole.Infantry, null, new[] { ("c_d", (string?)null) }),
+            MakeGraphTroop("c_d", "Node D", 3, TroopRole.Infantry, null, new[] { ("c_e", (string?)null) }),
+            MakeGraphTroop("c_e", "Node E", 4, TroopRole.Infantry, null, Array.Empty<(string, string?)>())
+        });
+
+        var repo = new TroopRepository(ds, defaultSortLanguage: "en");
+        var tree = new UpgradeTreeService(repo);
+
+        // Missing source/target IDs
+        var missingDirect = tree.GetDirectUpgrades("does_not_exist");
+        Require(!missingDirect.SourceExists && missingDirect.Diagnostics.Any(d => d.Code == "SourceTroopNotFound"),
+            "Missing source troop must emit SourceTroopNotFound.");
+
+        var missingTarget = tree.FindShortestPath("c_a", "does_not_exist");
+        Require(missingTarget.SourceExists && !missingTarget.TargetExists && !missingTarget.PathFound &&
+                missingTarget.Diagnostics.Any(d => d.Code == "TargetTroopNotFound"),
+            "Missing target troop must emit TargetTroopNotFound.");
+
+        // Unresolved target edge surfaced in GetDirectUpgrades
+        var bDirect = tree.GetDirectUpgrades("c_b", "en");
+        Require(bDirect.Targets.Any(t => t.TargetStringId == "missing_unit" && !t.IsResolved) &&
+                bDirect.Diagnostics.Any(d => d.Code == "UnresolvedUpgradeTargetReference"),
+            "Unresolved target edge must be reported cleanly.");
+
+        // Cycle protection + unresolved diagnostics during FindAllPaths
+        var allToE = tree.FindAllPaths("c_a", "c_e", new UpgradeTraversalOptions(MaxDepth: 10, MaxResults: 10, LanguageCode: "en"));
+        Require(allToE.Paths.Count == 2, $"Expected 2 valid cycle-free paths from c_a to c_e, got {allToE.Paths.Count}.");
+        Require(allToE.CycleDetected && allToE.Diagnostics.Any(d => d.Code == "UpgradeCycleDetected"),
+            "Cycle c_a -> c_b -> c_a must be detected and reported.");
+        Require(allToE.Diagnostics.Any(d => d.Code == "UnresolvedUpgradeTargetReference"),
+            "Unresolved target edge during traversal must be reported.");
+
+        // Depth limit enforcement
+        var shallow = tree.FindAllPaths("c_a", "c_e", new UpgradeTraversalOptions(MaxDepth: 2, MaxResults: 10, LanguageCode: "en"));
+        Require(shallow.Paths.Count == 1 && shallow.DepthLimitReached,
+            "MaxDepth=2 must find only 2-step path and set DepthLimitReached=true.");
+
+        // Result limit enforcement
+        var capped = tree.FindAllPaths("c_a", "c_e", new UpgradeTraversalOptions(MaxDepth: 10, MaxResults: 1, LanguageCode: "en"));
+        Require(capped.Paths.Count == 1 && capped.ResultLimitReached,
+            "MaxResults=1 must cap results and set ResultLimitReached=true.");
+
+        // Reachable troops with cycle + depth limit
+        var reachable = tree.GetReachableTroops("c_a", new UpgradeTraversalOptions(MaxDepth: 2, MaxResults: 10, LanguageCode: "en"));
+        Require(reachable.CycleDetected && reachable.DepthLimitReached,
+            "GetReachableTroops must surface both cycle and depth-limit flags.");
+    }
+
+    private static void TestLiveRepositoryAndUpgradeTreeWhenPresent()
+    {
+        var datasetPath = GameDataStore.GetDatasetFilePath(
+            GameDataStore.GetDefaultOutputDirectory(GameDataSchema.SupportedGameVersion));
+        if (!File.Exists(datasetPath))
+        {
+            Console.WriteLine("INFO  Generated v1.4.8.119303 gamedata.json not found in LocalAppData; skipping live repository check.");
+            return;
+        }
+
+        var swLoad = Stopwatch.StartNew();
+        var dataset = GameDataStore.Load(datasetPath);
+        swLoad.Stop();
+
+        var swIndex = Stopwatch.StartNew();
+        var repo = new TroopRepository(dataset);
+        var tree = new UpgradeTreeService(repo);
+        swIndex.Stop();
+
+        var swQueries = Stopwatch.StartNew();
+        var imperialCombat = repo.Query(new TroopFilterCriteria(Kind: TroopKind.CombatTroop, CultureId: "empire"));
+        var battanianArchers = repo.Query(new TroopFilterCriteria(Kind: TroopKind.CombatTroop, Role: TroopRole.Archer, CultureId: "battania"));
+        var mountedXbow = repo.GetByRole(TroopRole.MountedCrossbowman);
+        var tier5Combat = repo.Query(new TroopFilterCriteria(Kind: TroopKind.CombatTroop, Tier: 5));
+        var trFian = repo.FindByName("Batanya Fian Şampiyonu", "tr");
+        var cataPath = tree.FindShortestPath("imperial_vigla_recruit", "imperial_elite_cataphract");
+        var bucPath = tree.FindShortestPath("imperial_recruit", "bucellarii");
+        var banditKhanPath = tree.FindShortestPath("steppe_bandits_raider", "khuzait_khans_guard");
+        var recruitReachable = tree.GetReachableTroops("imperial_recruit");
+        swQueries.Stop();
+
+        Require(imperialCombat.Count > 0, "Expected imperial combat troops.");
+        Require(battanianArchers.Any(t => t.StringId == "battanian_fian_champion"), "Expected battanian_fian_champion in Battanian archers.");
+        Require(mountedXbow.Count == 2, $"Expected 2 mounted crossbowmen, got {mountedXbow.Count}.");
+        Require(tier5Combat.Count > 0, "Expected Tier 5 combat troops.");
+        Require(trFian.IsUniqueMatch && trFian.Matches[0].StringId == "battanian_fian_champion", "Live TR lookup for Fian Champion failed.");
+
+        Require(cataPath.PathFound &&
+                cataPath.Paths[0].StepCount == 4 &&
+                cataPath.Paths[0].PerSoldierItemCategoryRequirements["horse"] == 1 &&
+                cataPath.Paths[0].PerSoldierItemCategoryRequirements["war_horse"] == 1,
+            "imperial_vigla_recruit -> imperial_elite_cataphract path or mount requirements mismatch.");
+
+        Require(bucPath.PathFound &&
+                bucPath.Paths[0].StepCount == 4 &&
+                bucPath.Paths[0].PerSoldierItemCategoryRequirements["war_horse"] == 1,
+            "imperial_recruit -> bucellarii path or war_horse requirement mismatch.");
+
+        Require(banditKhanPath.PathFound &&
+                banditKhanPath.Paths[0].StepCount == 3 &&
+                banditKhanPath.Paths[0].PerSoldierItemCategoryRequirements["war_horse"] == 1,
+            "steppe_bandits_raider -> khuzait_khans_guard cross-module path mismatch.");
+
+        Require(recruitReachable.ReachableTroops.Count >= 12,
+            $"Expected >= 12 troops reachable from imperial_recruit, got {recruitReachable.ReachableTroops.Count}.");
+
+        Console.WriteLine(
+            $"PERF  Live GameData (1583 troops): Load={swLoad.ElapsedMilliseconds} ms | Index={swIndex.ElapsedMilliseconds} ms | 9 Queries={swQueries.Elapsed.TotalMilliseconds:F2} ms");
+    }
+
+    private static GameDataDataset BuildUpgradeGraphDataset(IReadOnlyList<TroopDefinition> troops)
+    {
+        var manifest = new GameDataManifest(
+            SchemaVersion: GameDataSchema.CurrentVersion,
+            GameVersion: GameDataSchema.SupportedGameVersion,
+            CompileChangeset: GameDataSchema.SupportedCompileChangeset,
+            GeneratedAtUtc: new DateTimeOffset(2026, 12, 16, 0, 0, 0, TimeSpan.Zero),
+            ContentHashSha256: "SYNTHETIC_UPGRADE_GRAPH_HASH",
+            IncludesCustomBattle: false,
+            Modules: Array.Empty<SourceModuleInfo>(),
+            Statistics: new ExtractionStatistics(
+                troops.Count, troops.Count, 0, 0, troops.Count, 0, 0, 0, 1, 0, 0, 0, troops.Count, 0, 0, 0, 0, 0, 0,
+                new Dictionary<string, int>()),
+            Diagnostics: Array.Empty<DataDiagnostic>());
+
+        var locs = troops.Select(t => new TroopLocalization(t.StringId, null, "en", t.FallbackNameEn, "Synthetic")).ToList();
+        var cultures = new[] { new CultureDefinition("empire", "Synthetic", "spcultures.xml", "Empire", null, "Empire", true, false, null, null, null, null) };
+
+        return new GameDataDataset(
+            manifest,
+            cultures,
+            Array.Empty<ItemDefinition>(),
+            Array.Empty<EquipmentRosterDefinition>(),
+            Array.Empty<SkillSetDefinition>(),
+            troops,
+            locs);
+    }
+
+    private static TroopDefinition MakeGraphTroop(
+        string id,
+        string nameEn,
+        int tier,
+        TroopRole role,
+        string? upgradeRequires,
+        IEnumerable<(string TargetId, string? Req)> targets) =>
+        new(
+            StringId: id,
+            SourceModule: "Synthetic",
+            SourceFile: "synthetic.xml",
+            GameScope: "Singleplayer",
+            RawName: nameEn,
+            LocalizationKey: null,
+            FallbackNameEn: nameEn,
+            CultureId: "empire",
+            Occupation: "Soldier",
+            DefaultFormationGroup: role.ToString(),
+            TroopKind: TroopKind.CombatTroop,
+            TroopRole: role,
+            ClassificationNote: null,
+            Level: (tier * 5) + 1,
+            DerivedBaseTier: tier,
+            IsHero: false,
+            IsTemplate: false,
+            IsBasicTroop: tier == 1,
+            IsFemale: false,
+            IsObsolete: false,
+            IsMercenary: false,
+            IsHiddenInEncyclopedia: false,
+            UpgradeRequiresItemCategory: upgradeRequires,
+            Capabilities: new TroopCapabilities(
+                HasMount: role is TroopRole.Cavalry or TroopRole.HorseArcher or TroopRole.MountedCrossbowman,
+                MountKind: role is TroopRole.Cavalry or TroopRole.HorseArcher or TroopRole.MountedCrossbowman ? "Horse" : null,
+                HasBow: role is TroopRole.Archer or TroopRole.HorseArcher,
+                HasCrossbow: role is TroopRole.Crossbowman or TroopRole.MountedCrossbowman,
+                HasShield: role is TroopRole.Infantry or TroopRole.Cavalry,
+                HasPolearm: role == TroopRole.Cavalry,
+                HasTwoHandedWeapon: false,
+                HasThrowingWeapon: false,
+                BattleRosterCount: 1),
+            Skills: new TroopSkills(null, new Dictionary<string, int>(), new Dictionary<string, int>(), new Dictionary<string, int>()),
+            EquipmentSets: Array.Empty<TroopEquipmentSet>(),
+            UpgradeTargets: targets.Select(t => new TroopUpgradeTarget(t.TargetId, t.Req)).ToList());
 
     private static void Require(bool condition, string message)
     {
