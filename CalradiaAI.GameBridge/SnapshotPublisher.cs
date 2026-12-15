@@ -35,6 +35,7 @@ namespace CalradiaAI.GameBridge
         private bool _firstSnapshotSent;
         private bool _backendUnavailable;
         private int _consecutiveFailures;
+        private int _consecutiveRejections;
         private int _disposed;
 
         public long ReplacedSnapshotCount => Interlocked.Read(ref _replacedCount);
@@ -254,6 +255,7 @@ namespace CalradiaAI.GameBridge
                 var wasUnavailable = _backendUnavailable;
                 _backendUnavailable = false;
                 _consecutiveFailures = 0;
+                _consecutiveRejections = 0;
                 nextAllowedAttemptUtc = DateTimeOffset.MinValue;
 
                 if (!_firstSnapshotSent)
@@ -285,9 +287,23 @@ namespace CalradiaAI.GameBridge
             if (result.Status == SnapshotSendStatus.Rejected)
             {
                 // Do not retry a 4xx rejected payload endlessly; wait for the next fresh snapshot.
-                _logger?.Warn(
-                    FormattableString.Invariant($"Web API snapshot'ı reddetti ({result.Detail ?? "HTTP 4xx"})."),
-                    snapshot.SessionId);
+                // Log only the first rejection in a contiguous streak as WARN (RGL + file),
+                // and keep subsequent rejections in the same streak as DEBUG (dedicated log only).
+                _consecutiveRejections++;
+                var detail = result.Detail ?? FormattableString.Invariant($"HTTP {result.HttpStatusCode?.ToString(CultureInfo.InvariantCulture) ?? "4xx"}");
+                if (_consecutiveRejections == 1)
+                {
+                    _logger?.Warn(
+                        FormattableString.Invariant($"Web API snapshot'ı reddetti ({detail}). Aynı hata serisindeki sonraki redler yalnızca özel loga DEBUG olarak yazılacak."),
+                        snapshot.SessionId);
+                }
+                else
+                {
+                    _logger?.Debug(
+                        FormattableString.Invariant($"Web API snapshot'ı yine reddetti (red #{_consecutiveRejections}, {detail})."),
+                        snapshot.SessionId);
+                }
+
                 return;
             }
 

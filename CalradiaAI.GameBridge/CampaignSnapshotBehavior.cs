@@ -69,18 +69,22 @@ namespace CalradiaAI.GameBridge
             }
         }
 
+        /// <summary>
+        /// Called during module/game shutdown. Intentionally does NOT enqueue a 'disconnected' HTTP snapshot
+        /// because ShutdownResources() cancels the background publisher immediately without blocking Bannerlord's
+        /// main thread; the Web backend's 10-second stale-data monitor handles transition to stale automatically.
+        /// Normal return to the main menu continues to publish 'mainMenu' via OnGameEnd -> OnSessionEnded().
+        /// </summary>
         public void OnModuleUnloading()
         {
             var wasReady = _isReadyForLivePublish;
             Deactivate();
 
-            if (wasReady && _publisher != null)
+            if (wasReady)
             {
-                var disconnected = CampaignSnapshotFactory.CreateSessionEndedSnapshot(
-                    _sessionId,
-                    DateTimeOffset.UtcNow,
-                    SnapshotConstants.GameStateDisconnected);
-                _publisher.Enqueue(disconnected);
+                _logger?.Debug(
+                    "Modül kapanışı sırasında behavior devre dışı bırakıldı; garanti edilemeyen disconnected HTTP gönderimi yapılmıyor (Web tarafı 10 sn stale mekanizmasına geçer).",
+                    _sessionId);
             }
         }
 

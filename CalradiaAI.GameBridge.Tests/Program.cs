@@ -15,11 +15,12 @@ var tests = new (string Name, Action Run)[]
     ("Log dizini erişim hatasında çökmez ve RGL'ye tek uyarı yazar", CheckDirectoryFailureResilience),
     ("Hatalı RGL sink veya dosya hatasında sonsuz döngü oluşmaz", CheckNoInfiniteRecursion),
     ("CampaignSnapshotFactory geçerli Contracts v1 DTO üretir (gerçek 0 ve null korunur)", CheckSnapshotFactory),
+    ("Altın sınır değerleri (0..int.MaxValue) factory, validator, JSON ve Web parser boyunca kayıpsız korunur", CheckGoldRangeLosslessRoundTrip),
     ("SnapshotJsonSerializer çıktısı Web API SnapshotJsonParser ile tam uyumludur", CheckJsonCompatibilityWithWebParser),
     ("LoopbackHttpSnapshotTransport yalnızca yerel loopback uç noktalarını kabul eder", CheckTransportEndpointGuard),
     ("Publisher kapasite-1 kuyruğu latest-snapshot-wins davranışı uygular", CheckLatestSnapshotWins),
     ("Başarılı HTTP gönderimleri RGL'yi doldurmaz (ilk başarı INFO, sonrakiler DEBUG)", CheckSuccessAndNonSpammyLogging),
-    ("HTTP 4xx reddi sonsuz yeniden denemeye girmez", CheckHttp4xxNoRetry),
+    ("HTTP 4xx reddi sonsuz retry yapmaz, RGL'de tek WARN yazar ve başarı sonrası seriyi sıfırlar", CheckHttp4xxStreakDeduplicationAndNoRetry),
     ("Timeout ve geçici ağ hatasında kontrollü retry ve otomatik toparlanma çalışır", CheckRetryAndRecovery),
     ("Publisher Dispose sırasında bekleyen isteği iptal eder ve kaynakları temizler", CheckCleanShutdownAndCancellation),
     ("LoopbackHttpSnapshotTransport gerçek CalradiaAI.Web /api/snapshots ile uçtan uca çalışır", CheckEndToEndLoopbackWithWebApi)
@@ -277,6 +278,57 @@ static void CheckSnapshotFactory()
         "Oturum sonu snapshot alanları null olmalı.");
 }
 
+static void CheckGoldRangeLosslessRoundTrip()
+{
+    Require(SnapshotConstants.MaxGold == int.MaxValue,
+        $"SnapshotConstants.MaxGold int.MaxValue olmalı, bulunan: {SnapshotConstants.MaxGold}");
+
+    var nowUtc = new DateTimeOffset(2026, 12, 15, 20, 45, 0, TimeSpan.Zero);
+    var values = new[] { 0, 999_999_999, 1_000_000_000, 1_500_000_000, int.MaxValue };
+
+    foreach (var gold in values)
+    {
+        var snapshot = CampaignSnapshotFactory.CreateActiveSnapshot(
+            sessionId: "gold-check",
+            capturedAtUtc: nowUtc,
+            gameState: SnapshotConstants.GameStateCampaign,
+            playerName: "Geralt",
+            clanName: "of Rivia",
+            culture: null,
+            gold: gold,
+            troopCount: 29);
+
+        Require(snapshot.Gold == gold, $"Factory altın değerini değiştirdi: beklenen={gold}, alınan={snapshot.Gold}");
+
+        var validation = SnapshotValidator.Validate(snapshot, nowUtc);
+        Require(validation.IsValid, $"Validator {gold} altını reddetti: " + string.Join("; ", validation.Errors));
+
+        var json = SnapshotJsonSerializer.Serialize(snapshot);
+        var parsed = SnapshotJsonParser.ParseAndValidate(Encoding.UTF8.GetBytes(json), nowUtc.AddSeconds(1));
+        Require(parsed.IsValid && parsed.Snapshot != null,
+            $"Web SnapshotJsonParser {gold} altını reddetti: " + string.Join("; ", parsed.Errors));
+        Require(parsed.Snapshot.Gold == gold,
+            $"Web SnapshotJsonParser altın değerini koruyamadı: beklenen={gold}, alınan={parsed.Snapshot.Gold}");
+    }
+
+    // Negative gold must still be treated as unavailable (null) by factory and rejected by validator.
+    var negFromFactory = CampaignSnapshotFactory.CreateActiveSnapshot(
+        "gold-check", nowUtc, SnapshotConstants.GameStateCampaign, "Geralt", "of Rivia", null, -5, 29);
+    Require(negFromFactory.Gold == null, "Negatif altın factory'de null'a çevrilmeliydi.");
+
+    var invalidNegative = new CampaignSnapshot
+    {
+        SchemaVersion = 1,
+        SessionId = "gold-check",
+        CapturedAtUtc = nowUtc,
+        Source = SnapshotConstants.SourceGameBridge,
+        GameState = SnapshotConstants.GameStateCampaign,
+        Gold = -1,
+        TroopCount = 29
+    };
+    Require(!SnapshotValidator.Validate(invalidNegative, nowUtc).IsValid, "Validator negatif altını reddetmeliydi.");
+}
+
 static void CheckJsonCompatibilityWithWebParser()
 {
     var nowUtc = new DateTimeOffset(2026, 12, 15, 20, 15, 30, 123, TimeSpan.Zero);
@@ -411,38 +463,86 @@ static void CheckSuccessAndNonSpammyLogging()
         "Rutin başarılı HTTP yanıtları özel loga DEBUG olarak yazılmalıydı.");
 }
 
-static void CheckHttp4xxNoRetry()
+static void CheckHttp4xxStreakDeduplicationAndNoRetry()
 {
     using var temp = new TempDir();
     var nowUtc = new DateTimeOffset(2026, 12, 15, 20, 30, 0, TimeSpan.Zero);
-    using var logger = new GameBridgeLogger(temp.Path, _ => { }, () => nowUtc, 3003);
+    var rgl = new ConcurrentQueue<string>();
+    string logPath;
 
     var attempts = 0;
-    using var transport = new FakeSnapshotTransport((_, __) =>
+    using (var logger = new GameBridgeLogger(temp.Path, rgl.Enqueue, () => nowUtc, 3003))
     {
-        var n = Interlocked.Increment(ref attempts);
-        return Task.FromResult(n == 1
-            ? new SnapshotSendResult(SnapshotSendStatus.Rejected, 400, "HTTP 400: Bad Request")
-            : new SnapshotSendResult(SnapshotSendStatus.Success, 200, "OK"));
-    });
+        logPath = logger.LogFilePath;
+        using var transport = new FakeSnapshotTransport((_, __) =>
+        {
+            var n = Interlocked.Increment(ref attempts);
+            // Streak 1: attempts 1, 2, 3 -> HTTP 400
+            // Recovery: attempt 4 -> HTTP 200
+            // Streak 2: attempt 5 -> HTTP 400 (must warn RGL again), attempt 6 -> HTTP 400 (DEBUG only)
+            // Final recovery: attempt 7 -> HTTP 200
+            return Task.FromResult(n switch
+            {
+                1 => new SnapshotSendResult(SnapshotSendStatus.Rejected, 400, "HTTP 400: Bad Request #1"),
+                2 => new SnapshotSendResult(SnapshotSendStatus.Rejected, 400, "HTTP 400: Bad Request #2"),
+                3 => new SnapshotSendResult(SnapshotSendStatus.Rejected, 400, "HTTP 400: Bad Request #3"),
+                4 => new SnapshotSendResult(SnapshotSendStatus.Success, 200, "OK"),
+                5 => new SnapshotSendResult(SnapshotSendStatus.Rejected, 400, "HTTP 400: New Streak #1"),
+                6 => new SnapshotSendResult(SnapshotSendStatus.Rejected, 400, "HTTP 400: New Streak #2"),
+                _ => new SnapshotSendResult(SnapshotSendStatus.Success, 200, "OK")
+            });
+        });
 
-    var options = new SnapshotPublisherOptions
-    {
-        InitialRetryDelay = TimeSpan.FromMilliseconds(30),
-        MaxRetryDelay = TimeSpan.FromMilliseconds(100)
-    };
+        var options = new SnapshotPublisherOptions
+        {
+            InitialRetryDelay = TimeSpan.FromMilliseconds(25),
+            MaxRetryDelay = TimeSpan.FromMilliseconds(80)
+        };
 
-    using var publisher = new SnapshotPublisher(transport, logger, options, () => nowUtc);
-    publisher.Enqueue(MakeSnapshot("s-400", nowUtc, gold: 10));
-    WaitUntil(() => Volatile.Read(ref attempts) == 1, TimeSpan.FromSeconds(2), "İlk istek yapılmadı.");
+        using var publisher = new SnapshotPublisher(transport, logger, options, () => nowUtc);
 
-    // Give enough time to verify 400 is NOT retried.
-    Thread.Sleep(150);
-    Require(Volatile.Read(ref attempts) == 1, $"HTTP 400 yeniden denenmemeliydi, deneme sayısı: {attempts}");
+        // 1st 400 -> must NOT be retried automatically.
+        publisher.Enqueue(MakeSnapshot("s-400", nowUtc, gold: 10));
+        WaitUntil(() => Volatile.Read(ref attempts) == 1, TimeSpan.FromSeconds(2), "1. 400 isteği yapılmadı.");
+        Thread.Sleep(120);
+        Require(Volatile.Read(ref attempts) == 1, $"HTTP 400 otomatik yeniden denenmemeliydi, deneme sayısı: {attempts}");
 
-    // Next fresh snapshot should still succeed normally.
-    publisher.Enqueue(MakeSnapshot("s-400", nowUtc, gold: 20));
-    WaitUntil(() => publisher.SentSuccessCount == 1, TimeSpan.FromSeconds(2), "400 sonrası yeni snapshot gönderilmedi.");
+        // 2nd and 3rd 400 in the same streak -> still no retry, no extra RGL WARN.
+        publisher.Enqueue(MakeSnapshot("s-400", nowUtc, gold: 20));
+        WaitUntil(() => Volatile.Read(ref attempts) == 2, TimeSpan.FromSeconds(2), "2. 400 isteği yapılmadı.");
+        publisher.Enqueue(MakeSnapshot("s-400", nowUtc, gold: 30));
+        WaitUntil(() => Volatile.Read(ref attempts) == 3, TimeSpan.FromSeconds(2), "3. 400 isteği yapılmadı.");
+
+        // 4th attempt succeeds -> resets 4xx streak.
+        publisher.Enqueue(MakeSnapshot("s-400", nowUtc, gold: 40));
+        WaitUntil(() => publisher.SentSuccessCount == 1, TimeSpan.FromSeconds(2), "4xx serisi sonrası başarılı snapshot gönderilemedi.");
+
+        // 5th & 6th attempts -> new 400 streak (5th must write a new RGL WARN; 6th DEBUG only).
+        publisher.Enqueue(MakeSnapshot("s-400", nowUtc, gold: 50));
+        WaitUntil(() => Volatile.Read(ref attempts) == 5, TimeSpan.FromSeconds(2), "5. 400 isteği yapılmadı.");
+        publisher.Enqueue(MakeSnapshot("s-400", nowUtc, gold: 60));
+        WaitUntil(() => Volatile.Read(ref attempts) == 6, TimeSpan.FromSeconds(2), "6. 400 isteği yapılmadı.");
+
+        // 7th attempt succeeds cleanly.
+        publisher.Enqueue(MakeSnapshot("s-400", nowUtc, gold: 70));
+        WaitUntil(() => publisher.SentSuccessCount == 2, TimeSpan.FromSeconds(2), "İkinci 4xx serisi sonrası snapshot gönderilemedi.");
+
+        Require(logger.Flush(TimeSpan.FromSeconds(2)), "Logger flush başarısız.");
+    }
+
+    var rglRejectWarns = rgl.ToArray().Where(l => l.Contains("[WARN]", StringComparison.Ordinal) && l.Contains("reddetti", StringComparison.Ordinal)).ToArray();
+    Require(rglRejectWarns.Length == 2,
+        $"İki ayrı 4xx serisi için RGL'de tam 2 WARN bekleniyordu, bulunan: {rglRejectWarns.Length}");
+    Require(rglRejectWarns[0].Contains("Bad Request #1", StringComparison.Ordinal), "1. seri RGL WARN detayı eksik.");
+    Require(rglRejectWarns[1].Contains("New Streak #1", StringComparison.Ordinal), "2. seri RGL WARN detayı eksik.");
+
+    var fileText = File.ReadAllText(logPath, Encoding.UTF8);
+    Require(fileText.Contains("[DEBUG]", StringComparison.Ordinal) && fileText.Contains("red #2, HTTP 400: Bad Request #2", StringComparison.Ordinal),
+        "1. serideki 2. 400 özel logda DEBUG olarak bulunamadı.");
+    Require(fileText.Contains("red #3, HTTP 400: Bad Request #3", StringComparison.Ordinal),
+        "1. serideki 3. 400 özel logda DEBUG olarak bulunamadı.");
+    Require(fileText.Contains("red #2, HTTP 400: New Streak #2", StringComparison.Ordinal),
+        "2. serideki 2. 400 özel logda DEBUG olarak bulunamadı.");
 }
 
 static void CheckRetryAndRecovery()
@@ -551,11 +651,11 @@ static void CheckEndToEndLoopbackWithWebApi()
             sessionId: "live-e2e-1",
             capturedAtUtc: DateTimeOffset.UtcNow,
             gameState: SnapshotConstants.GameStateCampaign,
-            playerName: "Tunric",
-            clanName: "dey Corvand",
+            playerName: "Geralt",
+            clanName: "of Rivia",
             culture: null,
-            gold: 1000,
-            troopCount: 2);
+            gold: 1_500_000_000,
+            troopCount: 29);
 
         publisher.Enqueue(liveSnap);
         WaitUntil(() => publisher.SentSuccessCount == 1, TimeSpan.FromSeconds(4), "Gerçek Web API'ye live snapshot gönderilemedi.");
@@ -565,12 +665,25 @@ static void CheckEndToEndLoopbackWithWebApi()
         Require(state.ConnectionStatus == "connected" && state.HasSnapshot && state.Snapshot != null,
             "Web API canlı GameBridge snapshot'ını kabul etmedi.");
         Require(state.Snapshot.Source == "gameBridge", "Web API source=gameBridge olarak kaydetmedi.");
-        Require(state.Snapshot.PlayerName == "Tunric" && state.Snapshot.Gold == 1000 && state.Snapshot.TroopCount == 2,
-            "Web API snapshot değerleri uyuşmadı.");
+        Require(state.Snapshot.PlayerName == "Geralt" && state.Snapshot.Gold == 1_500_000_000 && state.Snapshot.TroopCount == 29,
+            "Web API 1.5 milyar altın snapshot değerini koruyamadı.");
+
+        var maxGoldSnap = CampaignSnapshotFactory.CreateActiveSnapshot(
+            sessionId: "live-e2e-1",
+            capturedAtUtc: DateTimeOffset.UtcNow,
+            gameState: SnapshotConstants.GameStateCampaign,
+            playerName: "Geralt",
+            clanName: "of Rivia",
+            culture: null,
+            gold: int.MaxValue,
+            troopCount: 29);
+        publisher.Enqueue(maxGoldSnap);
+        WaitUntil(() => publisher.SentSuccessCount == 2, TimeSpan.FromSeconds(4), "int.MaxValue altın snapshot gönderilemedi.");
+        Require(store.GetCurrentState().Snapshot?.Gold == int.MaxValue, "Web API int.MaxValue altın değerini koruyamadı.");
 
         var ended = CampaignSnapshotFactory.CreateSessionEndedSnapshot("live-e2e-1", DateTimeOffset.UtcNow, SnapshotConstants.GameStateMainMenu);
         publisher.Enqueue(ended);
-        WaitUntil(() => publisher.SentSuccessCount == 2, TimeSpan.FromSeconds(4), "MainMenu snapshot gönderilemedi.");
+        WaitUntil(() => publisher.SentSuccessCount == 3, TimeSpan.FromSeconds(4), "MainMenu snapshot gönderilemedi.");
 
         var clearedState = store.GetCurrentState();
         Require(clearedState.ConnectionStatus == "waiting" && !clearedState.HasSnapshot && clearedState.Snapshot == null,

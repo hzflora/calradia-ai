@@ -10,7 +10,8 @@ namespace CalradiaAI.Contracts
         public const int MaxSessionIdLength = 64;
         public const int MaxNameLength = 80;
         public const int MaxCultureLength = 64;
-        public const int MaxGold = 1_000_000_000;
+        // Bannerlord Hero.Gold is System.Int32; allow the full non-negative Int32 range without artificial capping.
+        public const int MaxGold = int.MaxValue;
         public const int MaxTroopCount = 100_000;
 
         public const string SourceDemo = "demo";

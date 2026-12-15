@@ -121,6 +121,28 @@ static async Task CheckValidSnapshotsAndNullZeroSemantics(string contentRoot)
         "Gerçek 0 altın korunmadı.");
     Require(snap.GetProperty("troopCount").ValueKind == JsonValueKind.Number && snap.GetProperty("troopCount").GetInt32() == 0,
         "Gerçek 0 birlik korunmadı.");
+
+    foreach (var highGold in new[] { 999_999_999, 1_000_000_000, 1_500_000_000, int.MaxValue })
+    {
+        var highPayload = JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1,
+            sessionId = "demo-high-gold",
+            capturedAtUtc = clock.GetUtcNow().ToString("O"),
+            source = "gameBridge",
+            gameState = "campaign",
+            playerName = "Geralt",
+            clanName = "of Rivia",
+            culture = (string?)null,
+            gold = highGold,
+            troopCount = 29
+        });
+        var postHigh = await PostJsonAsync(http, "/api/snapshots", highPayload);
+        Require(postHigh.StatusCode == HttpStatusCode.OK, $"Yüksek altın ({highGold}) reddedildi: {(int)postHigh.StatusCode}");
+        using var highDoc = JsonDocument.Parse(await http.GetStringAsync("/api/snapshot/latest"));
+        Require(highDoc.RootElement.GetProperty("snapshot").GetProperty("gold").GetInt32() == highGold,
+            $"Web API {highGold} altın değerini koruyamadı.");
+    }
 }
 
 static async Task CheckInvalidSnapshotsNeverOverwrite(string contentRoot)

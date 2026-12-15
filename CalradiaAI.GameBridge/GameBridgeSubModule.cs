@@ -125,6 +125,8 @@ namespace CalradiaAI.GameBridge
                     _processExitHandler = null;
                 }
 
+                // Only deactivate the active behavior on module unload (no racy disconnected HTTP enqueue;
+                // Web backend transitions to stale after 10s). Normal menu returns still emit mainMenu in OnGameEnd.
                 _activeBehavior?.OnModuleUnloading();
                 _activeBehavior = null;
 
