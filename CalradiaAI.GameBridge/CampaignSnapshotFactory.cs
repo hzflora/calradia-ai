@@ -1,0 +1,126 @@
+using System;
+using System.Text;
+using CalradiaAI.Contracts;
+
+namespace CalradiaAI.GameBridge
+{
+    internal static class CampaignSnapshotFactory
+    {
+        public static CampaignSnapshot CreateActiveSnapshot(
+            string sessionId,
+            DateTimeOffset capturedAtUtc,
+            string gameState,
+            string playerName,
+            string clanName,
+            string culture,
+            int? gold,
+            int? troopCount)
+        {
+            var effectiveState = SnapshotConstants.IsValidGameState(gameState)
+                ? gameState
+                : SnapshotConstants.GameStateCampaign;
+
+            return new CampaignSnapshot
+            {
+                SchemaVersion = SnapshotConstants.SupportedSchemaVersion,
+                SessionId = NormalizeSessionId(sessionId),
+                CapturedAtUtc = capturedAtUtc.ToUniversalTime(),
+                Source = SnapshotConstants.SourceGameBridge,
+                GameState = effectiveState,
+                PlayerName = NormalizeOptionalText(playerName, SnapshotConstants.MaxNameLength),
+                ClanName = NormalizeOptionalText(clanName, SnapshotConstants.MaxNameLength),
+                Culture = NormalizeOptionalText(culture, SnapshotConstants.MaxCultureLength),
+                Gold = NormalizeMetric(gold, SnapshotConstants.MaxGold),
+                TroopCount = NormalizeMetric(troopCount, SnapshotConstants.MaxTroopCount)
+            };
+        }
+
+        public static CampaignSnapshot CreateSessionEndedSnapshot(
+            string sessionId,
+            DateTimeOffset capturedAtUtc,
+            string gameState)
+        {
+            var effectiveState = string.Equals(gameState, SnapshotConstants.GameStateDisconnected, StringComparison.Ordinal)
+                ? SnapshotConstants.GameStateDisconnected
+                : SnapshotConstants.GameStateMainMenu;
+
+            return new CampaignSnapshot
+            {
+                SchemaVersion = SnapshotConstants.SupportedSchemaVersion,
+                SessionId = NormalizeSessionId(sessionId),
+                CapturedAtUtc = capturedAtUtc.ToUniversalTime(),
+                Source = SnapshotConstants.SourceGameBridge,
+                GameState = effectiveState,
+                PlayerName = null,
+                ClanName = null,
+                Culture = null,
+                Gold = null,
+                TroopCount = null
+            };
+        }
+
+        private static string NormalizeSessionId(string sessionId)
+        {
+            if (string.IsNullOrWhiteSpace(sessionId))
+            {
+                return Guid.NewGuid().ToString("N").Substring(0, 12);
+            }
+
+            var sb = new StringBuilder(Math.Min(sessionId.Length, SnapshotConstants.MaxSessionIdLength));
+            for (var i = 0; i < sessionId.Length && sb.Length < SnapshotConstants.MaxSessionIdLength; i++)
+            {
+                var c = sessionId[i];
+                var allowed = (c >= 'a' && c <= 'z') ||
+                              (c >= 'A' && c <= 'Z') ||
+                              (c >= '0' && c <= '9') ||
+                              c == '-' || c == '_' || c == '.';
+                if (allowed)
+                {
+                    sb.Append(c);
+                }
+            }
+
+            return sb.Length > 0 ? sb.ToString() : Guid.NewGuid().ToString("N").Substring(0, 12);
+        }
+
+        private static string NormalizeOptionalText(string value, int maxLength)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return null;
+            }
+
+            var sb = new StringBuilder(Math.Min(value.Length, maxLength));
+            for (var i = 0; i < value.Length && sb.Length < maxLength; i++)
+            {
+                var c = value[i];
+                if (char.IsControl(c))
+                {
+                    sb.Append(' ');
+                }
+                else
+                {
+                    sb.Append(c);
+                }
+            }
+
+            var cleaned = sb.ToString().Trim();
+            if (cleaned.Length == 0)
+            {
+                return null;
+            }
+
+            return cleaned.Length <= maxLength ? cleaned : cleaned.Substring(0, maxLength);
+        }
+
+        private static int? NormalizeMetric(int? value, int maxValue)
+        {
+            if (!value.HasValue || value.Value < 0)
+            {
+                return null;
+            }
+
+            return value.Value > maxValue ? maxValue : value.Value;
+        }
+    }
+}

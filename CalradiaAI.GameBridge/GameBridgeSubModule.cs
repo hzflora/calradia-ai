@@ -9,6 +9,8 @@ namespace CalradiaAI.GameBridge
     public sealed class GameBridgeSubModule : MBSubModuleBase
     {
         private GameBridgeLogger _logger;
+        private SnapshotPublisher _publisher;
+        private CampaignSnapshotBehavior _activeBehavior;
         private EventHandler _processExitHandler;
 
         protected override void OnSubModuleLoad()
@@ -18,7 +20,7 @@ namespace CalradiaAI.GameBridge
             try
             {
                 _logger = GameBridgeLogger.Create(line => TaleWorlds.Library.Debug.Print(line));
-                _processExitHandler = (_, __) => _logger?.Dispose();
+                _processExitHandler = (_, __) => ShutdownResources();
                 AppDomain.CurrentDomain.ProcessExit += _processExitHandler;
 
                 // Preserve existing RGL diagnostic line verbatim.
@@ -34,6 +36,8 @@ namespace CalradiaAI.GameBridge
                     _logger.Warn(FormattableString.Invariant(
                         $"Logger yalnızca RGL modunda başlatıldı. PID={_logger.ProcessId}"));
                 }
+
+                InitializePublisher();
             }
             catch (Exception ex)
             {
@@ -54,13 +58,20 @@ namespace CalradiaAI.GameBridge
 
             try
             {
+                // Guarantee only one active snapshot behavior exists at any time.
+                _activeBehavior?.Deactivate();
+                _activeBehavior = null;
+
                 if (game != null && game.GameType is Campaign campaign && gameStarter is CampaignGameStarter campaignStarter)
                 {
                     var sessionId = Guid.NewGuid().ToString("N").Substring(0, 8);
                     _logger?.Info(
                         FormattableString.Invariant($"Campaign oturumu algılandı. LoadingType={campaign.CampaignGameLoadingType}"),
                         sessionId);
-                    campaignStarter.AddBehavior(new CampaignSnapshotBehavior(game, campaign, sessionId, _logger));
+
+                    var behavior = new CampaignSnapshotBehavior(game, campaign, sessionId, _logger, _publisher);
+                    _activeBehavior = behavior;
+                    campaignStarter.AddBehavior(behavior);
                 }
                 else
                 {
@@ -74,6 +85,36 @@ namespace CalradiaAI.GameBridge
             }
         }
 
+        protected override void OnApplicationTick(float dt)
+        {
+            base.OnApplicationTick(dt);
+
+            var behavior = _activeBehavior;
+            if (behavior != null)
+            {
+                behavior.OnMainThreadTick();
+            }
+        }
+
+        public override void OnGameEnd(Game game)
+        {
+            try
+            {
+                var behavior = _activeBehavior;
+                if (behavior != null && behavior.MatchesGame(game))
+                {
+                    behavior.OnSessionEnded();
+                    _activeBehavior = null;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.Error("OnGameEnd sırasında beklenmeyen hata oluştu.", ex);
+            }
+
+            base.OnGameEnd(game);
+        }
+
         protected override void OnSubModuleUnloaded()
         {
             try
@@ -84,9 +125,11 @@ namespace CalradiaAI.GameBridge
                     _processExitHandler = null;
                 }
 
+                _activeBehavior?.OnModuleUnloading();
+                _activeBehavior = null;
+
                 _logger?.Info("GameBridge modülü kaldırılıyor.");
-                _logger?.Dispose();
-                _logger = null;
+                ShutdownResources();
             }
             catch
             {
@@ -94,6 +137,41 @@ namespace CalradiaAI.GameBridge
             }
 
             base.OnSubModuleUnloaded();
+        }
+
+        private void InitializePublisher()
+        {
+            if (_publisher != null)
+            {
+                return;
+            }
+
+            try
+            {
+                var transport = new LoopbackHttpSnapshotTransport();
+                _publisher = new SnapshotPublisher(transport, _logger);
+            }
+            catch (Exception ex)
+            {
+                _logger?.Error("Snapshot publisher başlatılamadı; yalnızca loglama modunda devam ediliyor.", ex);
+            }
+        }
+
+        private void ShutdownResources()
+        {
+            var publisher = _publisher;
+            _publisher = null;
+            if (publisher != null)
+            {
+                try { publisher.Dispose(); } catch { }
+            }
+
+            var logger = _logger;
+            _logger = null;
+            if (logger != null)
+            {
+                try { logger.Dispose(); } catch { }
+            }
         }
     }
 }

@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using CalradiaAI.Contracts;
 using TaleWorlds.CampaignSystem;
 using TaleWorlds.CampaignSystem.Roster;
 using TaleWorlds.Core;
@@ -11,18 +13,110 @@ namespace CalradiaAI.GameBridge
 {
     internal sealed class CampaignSnapshotBehavior : CampaignBehaviorBase
     {
+        /// <summary>
+        /// Periodic live snapshot interval (kept well below the Web dashboard's 10-second stale threshold).
+        /// </summary>
+        internal static readonly TimeSpan PeriodicPublishInterval = TimeSpan.FromSeconds(4);
+        private static readonly long PeriodicPublishIntervalTicks =
+            (long)(PeriodicPublishInterval.TotalSeconds * Stopwatch.Frequency);
+
         private readonly Game _game;
         private readonly Campaign _campaign;
         private readonly string _sessionId;
         private readonly GameBridgeLogger _logger;
-        private bool _logged;
+        private readonly SnapshotPublisher _publisher;
 
-        public CampaignSnapshotBehavior(Game game, Campaign campaign, string sessionId, GameBridgeLogger logger)
+        private bool _logged;
+        private bool _isActive = true;
+        private bool _isReadyForLivePublish;
+        private long _nextPeriodicPublishTick;
+
+        public CampaignSnapshotBehavior(
+            Game game,
+            Campaign campaign,
+            string sessionId,
+            GameBridgeLogger logger,
+            SnapshotPublisher publisher)
         {
             _game = game;
             _campaign = campaign;
             _sessionId = sessionId;
             _logger = logger;
+            _publisher = publisher;
+        }
+
+        public bool MatchesGame(Game game) => ReferenceEquals(_game, game);
+
+        public void Deactivate()
+        {
+            _isActive = false;
+            _isReadyForLivePublish = false;
+        }
+
+        public void OnSessionEnded()
+        {
+            var wasReady = _isReadyForLivePublish;
+            Deactivate();
+
+            if (wasReady && _publisher != null)
+            {
+                _logger?.Info("Campaign oturumu sona erdi; ana menü durumu yayımlanıyor.", _sessionId);
+                var cleared = CampaignSnapshotFactory.CreateSessionEndedSnapshot(
+                    _sessionId,
+                    DateTimeOffset.UtcNow,
+                    SnapshotConstants.GameStateMainMenu);
+                _publisher.Enqueue(cleared);
+            }
+        }
+
+        public void OnModuleUnloading()
+        {
+            var wasReady = _isReadyForLivePublish;
+            Deactivate();
+
+            if (wasReady && _publisher != null)
+            {
+                var disconnected = CampaignSnapshotFactory.CreateSessionEndedSnapshot(
+                    _sessionId,
+                    DateTimeOffset.UtcNow,
+                    SnapshotConstants.GameStateDisconnected);
+                _publisher.Enqueue(disconnected);
+            }
+        }
+
+        /// <summary>
+        /// Called on Bannerlord's main thread from MBSubModuleBase.OnApplicationTick.
+        /// Reads TaleWorlds state strictly on the main thread and hands an immutable DTO to the background publisher.
+        /// </summary>
+        public void OnMainThreadTick()
+        {
+            if (!_isActive || !_isReadyForLivePublish || _publisher == null)
+            {
+                return;
+            }
+
+            var nowTick = Stopwatch.GetTimestamp();
+            if (nowTick < _nextPeriodicPublishTick)
+            {
+                return;
+            }
+
+            _nextPeriodicPublishTick = nowTick + PeriodicPublishIntervalTicks;
+
+            try
+            {
+                if (Game.Current != _game || Campaign.Current != _campaign)
+                {
+                    return;
+                }
+
+                var snapshot = BuildCurrentSnapshotOnMainThread(logMissingWarnings: false, out _);
+                _publisher.Enqueue(snapshot);
+            }
+            catch (Exception ex)
+            {
+                _logger?.Error("Periyodik canlı snapshot okunurken beklenmeyen hata oluştu.", ex, _sessionId);
+            }
         }
 
         public override void RegisterEvents()
@@ -61,22 +155,27 @@ namespace CalradiaAI.GameBridge
         private void OnCharacterCreationOver()
         {
             _logger?.Info("Karakter oluşturma tamamlandı.", _sessionId);
-            LogSnapshot("OnCharacterCreationIsOverEvent");
+            LogAndPublishInitialSnapshot("OnCharacterCreationIsOverEvent");
         }
 
         private void OnSavedCampaignLoaded()
         {
             _logger?.Info("Kayıt yükleme tamamlandı.", _sessionId);
-            LogSnapshot("OnGameLoadFinishedEvent");
+            LogAndPublishInitialSnapshot("OnGameLoadFinishedEvent");
         }
 
-        private void LogSnapshot(string triggerEvent)
+        private void LogAndPublishInitialSnapshot(string triggerEvent)
         {
             try
             {
+                if (!_isActive)
+                {
+                    return;
+                }
+
                 if (_logged)
                 {
-                    _logger?.Debug("Bu oturum için snapshot zaten alındı; tekrarlanan tetikleme atlandı (" + triggerEvent + ").", _sessionId);
+                    _logger?.Debug("Bu oturum için başlangıç snapshot'ı zaten alındı; tekrarlanan tetikleme atlandı (" + triggerEvent + ").", _sessionId);
                     return;
                 }
 
@@ -88,51 +187,22 @@ namespace CalradiaAI.GameBridge
 
                 _logger?.Debug("Snapshot hazırlanıyor. Tetikleyici=" + triggerEvent, _sessionId);
 
-                var playerTroop = _game.PlayerTroop as CharacterObject;
-                var hero = playerTroop?.HeroObject;
-                var playerClan = Clan.PlayerClan;
-                var mainParty = _campaign.MainParty;
-                var memberRoster = mainParty?.Party?.MemberRoster;
+                var snapshot = BuildCurrentSnapshotOnMainThread(logMissingWarnings: true, out var memberRoster);
 
-                var missingFields = new List<string>();
-                if (hero == null) missingFields.Add("Hero");
-                if (string.IsNullOrWhiteSpace(hero?.Name?.ToString())) missingFields.Add("PlayerName");
-                if (playerClan == null || string.IsNullOrWhiteSpace(playerClan.Name?.ToString())) missingFields.Add("ClanName");
-                if (mainParty == null) missingFields.Add("MainParty");
-                if (memberRoster == null) missingFields.Add("MemberRoster");
-
-                if (missingFields.Count > 0)
-                {
-                    _logger?.Warn("Snapshot alınırken eksik oyun verisi tespit edildi: " + string.Join(", ", missingFields), _sessionId);
-                }
-
-                var rawGold = hero?.Gold;
-                var rawTroopCount = memberRoster?.TotalManCount;
-
-                if (rawGold.HasValue && rawGold.Value < 0)
-                {
-                    _logger?.Warn(FormattableString.Invariant($"Beklenmeyen negatif altın değeri okundu: {rawGold.Value}"), _sessionId);
-                }
-
-                if (rawTroopCount.HasValue && rawTroopCount.Value < 0)
-                {
-                    _logger?.Warn(FormattableString.Invariant($"Beklenmeyen negatif birlik sayısı okundu: {rawTroopCount.Value}"), _sessionId);
-                }
-
-                var playerName = FormatName(hero?.Name);
-                var clanName = FormatName(playerClan?.Name);
-                var gold = FormatNumber(rawGold);
-                var troopCount = FormatNumber(rawTroopCount);
+                var playerDisplay = snapshot.PlayerName ?? "mevcut değil";
+                var clanDisplay = snapshot.ClanName ?? "mevcut değil";
+                var goldDisplay = FormatNumber(snapshot.Gold);
+                var troopDisplay = FormatNumber(snapshot.TroopCount);
 
                 _logger?.Debug(
-                    FormattableString.Invariant($"Snapshot alanları oluşturuldu: Player={playerName}, Clan={clanName}, Gold={gold}, Troops={troopCount}"),
+                    FormattableString.Invariant($"Snapshot alanları oluşturuldu: Player={playerDisplay}, Clan={clanDisplay}, Gold={goldDisplay}, Troops={troopDisplay}"),
                     _sessionId);
 
                 LogRosterDiagnostics(memberRoster);
 
                 _logged = true;
                 var summaryLine = FormattableString.Invariant(
-                    $"[CalradiaAI.GameBridge] Kampanya özeti | utc={DateTimeOffset.UtcNow:O} | karakter={playerName} | klan={clanName} | altın={gold} | birlik={troopCount}");
+                    $"[CalradiaAI.GameBridge] Kampanya özeti | utc={snapshot.CapturedAtUtc:O} | karakter={FormatForLog(snapshot.PlayerName)} | klan={FormatForLog(snapshot.ClanName)} | altın={goldDisplay} | birlik={troopDisplay}");
 
                 // Written verbatim to both native RGL log and dedicated GameBridge log.
                 if (_logger != null)
@@ -143,11 +213,65 @@ namespace CalradiaAI.GameBridge
                 {
                     TaleWorlds.Library.Debug.Print(summaryLine);
                 }
+
+                // Enable periodic live publishing and enqueue the initial snapshot immediately.
+                _isReadyForLivePublish = true;
+                _nextPeriodicPublishTick = Stopwatch.GetTimestamp() + PeriodicPublishIntervalTicks;
+                _publisher?.Enqueue(snapshot);
             }
             catch (Exception ex)
             {
                 _logger?.Error("Kampanya snapshot alınırken beklenmeyen hata oluştu.", ex, _sessionId);
             }
+        }
+
+        private CampaignSnapshot BuildCurrentSnapshotOnMainThread(bool logMissingWarnings, out TroopRoster memberRoster)
+        {
+            var playerTroop = _game.PlayerTroop as CharacterObject;
+            var hero = playerTroop?.HeroObject;
+            var playerClan = Clan.PlayerClan;
+            var mainParty = _campaign.MainParty;
+            memberRoster = mainParty?.Party?.MemberRoster;
+
+            var rawPlayerName = hero?.Name?.ToString();
+            var rawClanName = playerClan?.Name?.ToString();
+            var rawGold = hero?.Gold;
+            var rawTroopCount = memberRoster?.TotalManCount;
+
+            if (logMissingWarnings)
+            {
+                var missingFields = new List<string>();
+                if (hero == null) missingFields.Add("Hero");
+                if (string.IsNullOrWhiteSpace(rawPlayerName)) missingFields.Add("PlayerName");
+                if (playerClan == null || string.IsNullOrWhiteSpace(rawClanName)) missingFields.Add("ClanName");
+                if (mainParty == null) missingFields.Add("MainParty");
+                if (memberRoster == null) missingFields.Add("MemberRoster");
+
+                if (missingFields.Count > 0)
+                {
+                    _logger?.Warn("Snapshot alınırken eksik oyun verisi tespit edildi: " + string.Join(", ", missingFields), _sessionId);
+                }
+
+                if (rawGold.HasValue && rawGold.Value < 0)
+                {
+                    _logger?.Warn(FormattableString.Invariant($"Beklenmeyen negatif altın değeri okundu: {rawGold.Value}"), _sessionId);
+                }
+
+                if (rawTroopCount.HasValue && rawTroopCount.Value < 0)
+                {
+                    _logger?.Warn(FormattableString.Invariant($"Beklenmeyen negatif birlik sayısı okundu: {rawTroopCount.Value}"), _sessionId);
+                }
+            }
+
+            return CampaignSnapshotFactory.CreateActiveSnapshot(
+                sessionId: _sessionId,
+                capturedAtUtc: DateTimeOffset.UtcNow,
+                gameState: SnapshotConstants.GameStateCampaign,
+                playerName: rawPlayerName,
+                clanName: rawClanName,
+                culture: null,
+                gold: rawGold,
+                troopCount: rawTroopCount);
         }
 
         private void LogRosterDiagnostics(TroopRoster memberRoster)
@@ -191,7 +315,7 @@ namespace CalradiaAI.GameBridge
                     var character = element.Character;
                     var isHero = character != null && character.IsHero;
                     var isPlayer = character != null && character.IsPlayerCharacter;
-                    var name = FormatName(character?.Name);
+                    var name = FormatTextObject(character?.Name);
                     var stringId = string.IsNullOrWhiteSpace(character?.StringId) ? "-" : character.StringId;
 
                     if (isHero)
@@ -226,9 +350,11 @@ namespace CalradiaAI.GameBridge
             }
         }
 
-        private static string FormatName(TextObject name)
+        private static string FormatTextObject(TextObject name) =>
+            FormatForLog(name?.ToString());
+
+        private static string FormatForLog(string value)
         {
-            var value = name?.ToString();
             return string.IsNullOrWhiteSpace(value)
                 ? "mevcut değil"
                 : value.Replace('\r', ' ').Replace('\n', ' ').Replace('|', '/');

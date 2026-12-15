@@ -1,4 +1,4 @@
-[CmdletBinding(SupportsShouldProcess)]
+﻿[CmdletBinding(SupportsShouldProcess)]
 param(
     [Parameter(Mandatory)]
     [string]$GameDirectory
@@ -29,20 +29,28 @@ if ($modulesDirectory.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
 }
 
 $manifest = Join-Path $PSScriptRoot 'SubModule.xml'
-$assembly = Join-Path $PSScriptRoot 'bin\Release\netstandard2.0\CalradiaAI.GameBridge.dll'
+$releaseDir = Join-Path $PSScriptRoot 'bin\Release\netstandard2.0'
+$assembly = Join-Path $releaseDir 'CalradiaAI.GameBridge.dll'
+$contractsAssembly = Join-Path $releaseDir 'CalradiaAI.Contracts.dll'
 $destination = Join-Path $modulesDirectory.FullName 'CalradiaAI.GameBridge'
+
 if (-not (Test-Path -LiteralPath $manifest -PathType Leaf) -or
     -not (Test-Path -LiteralPath $assembly -PathType Leaf)) {
     throw 'Önce CalradiaAI.GameBridge projesini Release yapılandırmasında derle.'
+}
+
+if (-not (Test-Path -LiteralPath $contractsAssembly -PathType Leaf)) {
+    throw "Eksik bağımlılık: $contractsAssembly. Önce CalradiaAI.GameBridge projesini Release yapılandırmasında derle."
 }
 
 if (Test-Path -LiteralPath $destination) {
     throw "Hedef zaten var: $destination. Kurulum mevcut dosyaların üzerine yazmaz."
 }
 
-if ($PSCmdlet.ShouldProcess($destination, 'GameBridge DLL ve SubModule.xml dosyalarını kur')) {
+if ($PSCmdlet.ShouldProcess($destination, 'GameBridge DLL, Contracts DLL ve SubModule.xml dosyalarını kur')) {
     $dllDirectory = Join-Path $destination 'bin\Win64_Shipping_Client'
     New-Item -ItemType Directory -Path $dllDirectory | Out-Null
     Copy-Item -LiteralPath $assembly -Destination $dllDirectory
+    Copy-Item -LiteralPath $contractsAssembly -Destination $dllDirectory
     Copy-Item -LiteralPath $manifest -Destination $destination
 }

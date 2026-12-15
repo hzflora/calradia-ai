@@ -1,5 +1,8 @@
+using System.Collections.Concurrent;
 using System.Text;
+using CalradiaAI.Contracts;
 using CalradiaAI.GameBridge;
+using CalradiaAI.Web.Services;
 
 var tests = new (string Name, Action Run)[]
 {
@@ -10,7 +13,16 @@ var tests = new (string Name, Action Run)[]
     ("Unicode Türkçe karakterler UTF-8 olarak korunur", CheckTurkishUnicode),
     ("Exception mesajı ve stack trace özel loga yazılır, RGL kısa tutulur", CheckExceptionLogging),
     ("Log dizini erişim hatasında çökmez ve RGL'ye tek uyarı yazar", CheckDirectoryFailureResilience),
-    ("Hatalı RGL sink veya dosya hatasında sonsuz döngü oluşmaz", CheckNoInfiniteRecursion)
+    ("Hatalı RGL sink veya dosya hatasında sonsuz döngü oluşmaz", CheckNoInfiniteRecursion),
+    ("CampaignSnapshotFactory geçerli Contracts v1 DTO üretir (gerçek 0 ve null korunur)", CheckSnapshotFactory),
+    ("SnapshotJsonSerializer çıktısı Web API SnapshotJsonParser ile tam uyumludur", CheckJsonCompatibilityWithWebParser),
+    ("LoopbackHttpSnapshotTransport yalnızca yerel loopback uç noktalarını kabul eder", CheckTransportEndpointGuard),
+    ("Publisher kapasite-1 kuyruğu latest-snapshot-wins davranışı uygular", CheckLatestSnapshotWins),
+    ("Başarılı HTTP gönderimleri RGL'yi doldurmaz (ilk başarı INFO, sonrakiler DEBUG)", CheckSuccessAndNonSpammyLogging),
+    ("HTTP 4xx reddi sonsuz yeniden denemeye girmez", CheckHttp4xxNoRetry),
+    ("Timeout ve geçici ağ hatasında kontrollü retry ve otomatik toparlanma çalışır", CheckRetryAndRecovery),
+    ("Publisher Dispose sırasında bekleyen isteği iptal eder ve kaynakları temizler", CheckCleanShutdownAndCancellation),
+    ("LoopbackHttpSnapshotTransport gerçek CalradiaAI.Web /api/snapshots ile uçtan uca çalışır", CheckEndToEndLoopbackWithWebApi)
 };
 
 foreach (var test in tests)
@@ -191,7 +203,6 @@ static void CheckExceptionLogging()
 static void CheckDirectoryFailureResilience()
 {
     using var temp = new TempDir();
-    // Create a regular file where the logger expects a directory -> Directory.CreateDirectory must fail safely.
     var blockingFile = Path.Combine(temp.Path, "not-a-directory");
     File.WriteAllText(blockingFile, "blocker", Encoding.UTF8);
 
@@ -202,7 +213,6 @@ static void CheckDirectoryFailureResilience()
     Require(rgl.Count == 1 && rgl[0].Contains("Özel log dosyası başlatılamadı", StringComparison.Ordinal),
         "Başlatma hatası RGL'ye bildirilmedi.");
 
-    // Subsequent calls must still not throw and must continue forwarding INFO/WARN/ERROR to RGL.
     logger.Info("RGL üzerinden devam.", "s1");
     logger.Debug("Sessizce atlanmalı.", "s1");
     Require(rgl.Count == 2 && rgl[1] == "[CalradiaAI.GameBridge] RGL üzerinden devam.",
@@ -222,7 +232,6 @@ static void CheckNoInfiniteRecursion()
         throw new InvalidOperationException("RGL sink hatası");
     };
 
-    // Even when BOTH directory creation and RGL sink throw, logger must never crash or recurse infinitely.
     using var logger = new GameBridgeLogger(blockingFile, throwingSink, () => DateTimeOffset.Now, 8888);
     logger.Info("Test");
     logger.Warn("Uyarı");
@@ -230,6 +239,378 @@ static void CheckNoInfiniteRecursion()
     logger.Debug("Debug");
 
     Require(rglCalls == 4, $"Beklenen RGL çağrı sayısı 4 (1 başlatma uyarısı + 3 log), alınan: {rglCalls}");
+}
+
+static void CheckSnapshotFactory()
+{
+    var localTime = new DateTimeOffset(2026, 12, 15, 23, 10, 0, TimeSpan.FromHours(3));
+    var active = CampaignSnapshotFactory.CreateActiveSnapshot(
+        sessionId: "sess-abc123",
+        capturedAtUtc: localTime,
+        gameState: SnapshotConstants.GameStateCampaign,
+        playerName: "  Tunric\n",
+        clanName: "   ",
+        culture: null,
+        gold: 0,
+        troopCount: 0);
+
+    Require(active.SchemaVersion == 1, "SchemaVersion 1 olmalı.");
+    Require(active.SessionId == "sess-abc123", "SessionId korunmadı.");
+    Require(active.CapturedAtUtc.Offset == TimeSpan.Zero, "CapturedAtUtc UTC'ye çevrilmedi.");
+    Require(active.Source == SnapshotConstants.SourceGameBridge, "Source gameBridge olmalı.");
+    Require(active.GameState == SnapshotConstants.GameStateCampaign, "GameState campaign olmalı.");
+    Require(active.PlayerName == "Tunric", "PlayerName temizlenmedi.");
+    Require(active.ClanName == null, "Boşluklu klan null olmalı.");
+    Require(active.Culture == null, "Culture null kalmalı.");
+    Require(active.Gold == 0, "Gerçek 0 altın korunmalı.");
+    Require(active.TroopCount == 0, "Gerçek 0 birlik korunmalı.");
+
+    var validation = SnapshotValidator.Validate(active, localTime.ToUniversalTime());
+    Require(validation.IsValid, "Factory çıktısı validator'dan geçemedi: " + string.Join("; ", validation.Errors));
+
+    var cleared = CampaignSnapshotFactory.CreateSessionEndedSnapshot(
+        sessionId: "sess-abc123",
+        capturedAtUtc: localTime,
+        gameState: SnapshotConstants.GameStateMainMenu);
+    Require(cleared.GameState == SnapshotConstants.GameStateMainMenu, "Cleared state mainMenu olmalı.");
+    Require(cleared.PlayerName == null && cleared.Gold == null && cleared.TroopCount == null,
+        "Oturum sonu snapshot alanları null olmalı.");
+}
+
+static void CheckJsonCompatibilityWithWebParser()
+{
+    var nowUtc = new DateTimeOffset(2026, 12, 15, 20, 15, 30, 123, TimeSpan.Zero);
+    var snapshot = CampaignSnapshotFactory.CreateActiveSnapshot(
+        sessionId: "gb-session-42",
+        capturedAtUtc: nowUtc,
+        gameState: SnapshotConstants.GameStateCampaign,
+        playerName: "Börü \"Kılıç\" \\ Şahin",
+        clanName: "dey Corvand",
+        culture: null,
+        gold: 0,
+        troopCount: 2);
+
+    var json = SnapshotJsonSerializer.Serialize(snapshot);
+    var parsed = SnapshotJsonParser.ParseAndValidate(Encoding.UTF8.GetBytes(json), nowUtc.AddSeconds(1));
+
+    Require(parsed.IsValid && parsed.Snapshot != null,
+        "GameBridge JSON çıktısı Web SnapshotJsonParser'dan geçemedi: " + string.Join("; ", parsed.Errors));
+    Require(parsed.Snapshot.SchemaVersion == 1, "SchemaVersion eşleşmedi.");
+    Require(parsed.Snapshot.SessionId == "gb-session-42", "SessionId eşleşmedi.");
+    Require(parsed.Snapshot.Source == "gameBridge", "Source eşleşmedi.");
+    Require(parsed.Snapshot.GameState == "campaign", "GameState eşleşmedi.");
+    Require(parsed.Snapshot.PlayerName == "Börü \"Kılıç\" \\ Şahin", "Özel karakterli ad bozuldu.");
+    Require(parsed.Snapshot.ClanName == "dey Corvand", "Klan adı eşleşmedi.");
+    Require(parsed.Snapshot.Culture == null, "Null kültür bozuldu.");
+    Require(parsed.Snapshot.Gold == 0, "Gerçek 0 altın bozuldu.");
+    Require(parsed.Snapshot.TroopCount == 2, "Birlik sayısı eşleşmedi.");
+
+    var ended = CampaignSnapshotFactory.CreateSessionEndedSnapshot("gb-session-42", nowUtc, SnapshotConstants.GameStateDisconnected);
+    var endedJson = SnapshotJsonSerializer.Serialize(ended);
+    var endedParsed = SnapshotJsonParser.ParseAndValidate(Encoding.UTF8.GetBytes(endedJson), nowUtc.AddSeconds(1));
+    Require(endedParsed.IsValid && endedParsed.Snapshot.GameState == "disconnected" && endedParsed.Snapshot.Gold == null,
+        "Disconnected JSON Web parser'dan geçemedi.");
+}
+
+static void CheckTransportEndpointGuard()
+{
+    using (var local1 = new LoopbackHttpSnapshotTransport("http://127.0.0.1:5187/api/snapshots"))
+    using (var local2 = new LoopbackHttpSnapshotTransport("http://localhost:5187/api/snapshots"))
+    {
+        Require(local1.Endpoint.Host == "127.0.0.1", "Loopback IP reddedildi.");
+        Require(local2.Endpoint.Host == "localhost", "Localhost reddedildi.");
+    }
+
+    ExpectThrows<ArgumentException>(() => new LoopbackHttpSnapshotTransport("https://example.com/api/snapshots"));
+    ExpectThrows<ArgumentException>(() => new LoopbackHttpSnapshotTransport("http://192.168.1.10:5187/api/snapshots"));
+}
+
+static void CheckLatestSnapshotWins()
+{
+    using var temp = new TempDir();
+    var nowUtc = new DateTimeOffset(2026, 12, 15, 20, 20, 0, TimeSpan.Zero);
+    using var logger = new GameBridgeLogger(temp.Path, _ => { }, () => nowUtc, 3001);
+
+    var firstEntered = new ManualResetEventSlim(false);
+    var releaseFirst = new ManualResetEventSlim(false);
+    var sentPayloads = new ConcurrentQueue<string>();
+    var callNumber = 0;
+
+    using var transport = new FakeSnapshotTransport((json, ct) =>
+    {
+        var n = Interlocked.Increment(ref callNumber);
+        sentPayloads.Enqueue(json);
+        if (n == 1)
+        {
+            firstEntered.Set();
+            releaseFirst.Wait(ct);
+        }
+
+        return Task.FromResult(new SnapshotSendResult(SnapshotSendStatus.Success, 200, "OK"));
+    });
+
+    using var publisher = new SnapshotPublisher(transport, logger, utcNowProvider: () => nowUtc);
+
+    // Enqueue #1 and wait until worker is blocked sending it.
+    publisher.Enqueue(MakeSnapshot("s-queue", nowUtc, gold: 100));
+    Require(firstEntered.Wait(TimeSpan.FromSeconds(3)), "İlk gönderim başlamadı.");
+
+    // While #1 is in flight, enqueue #2, #3, #4, #5 -> only #5 should survive in the capacity-1 slot.
+    publisher.Enqueue(MakeSnapshot("s-queue", nowUtc, gold: 200));
+    publisher.Enqueue(MakeSnapshot("s-queue", nowUtc, gold: 300));
+    publisher.Enqueue(MakeSnapshot("s-queue", nowUtc, gold: 400));
+    publisher.Enqueue(MakeSnapshot("s-queue", nowUtc, gold: 500));
+
+    Require(publisher.ReplacedSnapshotCount == 3,
+        $"3 ara snapshot değiştirilmiş olmalıydı, gözlemlenen: {publisher.ReplacedSnapshotCount}");
+
+    releaseFirst.Set();
+    WaitUntil(() => publisher.SentSuccessCount == 2, TimeSpan.FromSeconds(3), "İkinci (en güncel) snapshot gönderilmedi.");
+
+    var payloads = sentPayloads.ToArray();
+    Require(payloads.Length == 2, $"Toplam 2 gönderim bekleniyordu, alınan: {payloads.Length}");
+    Require(payloads[0].Contains("\"gold\":100", StringComparison.Ordinal), "İlk gönderim 100 altın olmalıydı.");
+    Require(payloads[1].Contains("\"gold\":500", StringComparison.Ordinal), "İkinci gönderim en güncel 500 altın olmalıydı.");
+}
+
+static void CheckSuccessAndNonSpammyLogging()
+{
+    using var temp = new TempDir();
+    var nowUtc = new DateTimeOffset(2026, 12, 15, 20, 25, 0, TimeSpan.Zero);
+    var rgl = new ConcurrentQueue<string>();
+    string logPath;
+
+    using (var logger = new GameBridgeLogger(temp.Path, rgl.Enqueue, () => nowUtc, 3002))
+    {
+        logPath = logger.LogFilePath;
+        using var transport = new FakeSnapshotTransport((_, __) =>
+            Task.FromResult(new SnapshotSendResult(SnapshotSendStatus.Success, 200, "OK")));
+        using var publisher = new SnapshotPublisher(transport, logger, utcNowProvider: () => nowUtc);
+
+        publisher.Enqueue(MakeSnapshot("s-ok", nowUtc, gold: 1000));
+        WaitUntil(() => publisher.SentSuccessCount == 1, TimeSpan.FromSeconds(3), "1. snapshot gönderilmedi.");
+
+        publisher.Enqueue(MakeSnapshot("s-ok", nowUtc, gold: 1100));
+        WaitUntil(() => publisher.SentSuccessCount == 2, TimeSpan.FromSeconds(3), "2. snapshot gönderilmedi.");
+
+        publisher.Enqueue(MakeSnapshot("s-ok", nowUtc, gold: 1200));
+        WaitUntil(() => publisher.SentSuccessCount == 3, TimeSpan.FromSeconds(3), "3. snapshot gönderilmedi.");
+
+        Require(logger.Flush(TimeSpan.FromSeconds(2)), "Logger flush başarısız.");
+    }
+
+    var rglList = rgl.ToArray();
+    // RGL should have startup, first snapshot milestone, and shutdown — NOT routine 2nd/3rd HTTP 200 logs.
+    Require(rglList.Count(l => l.Contains("İlk canlı snapshot", StringComparison.Ordinal)) == 1,
+        "İlk canlı snapshot RGL'ye tam 1 kez yazılmalıydı.");
+    Require(!rglList.Any(l => l.Contains("gold=1100", StringComparison.Ordinal) || l.Contains("gold=1200", StringComparison.Ordinal)),
+        "Rutin başarılı HTTP yanıtları RGL'ye yazılmamalıydı.");
+
+    var fileText = File.ReadAllText(logPath, Encoding.UTF8);
+    Require(fileText.Contains("gold=1100", StringComparison.Ordinal) && fileText.Contains("gold=1200", StringComparison.Ordinal),
+        "Rutin başarılı HTTP yanıtları özel loga DEBUG olarak yazılmalıydı.");
+}
+
+static void CheckHttp4xxNoRetry()
+{
+    using var temp = new TempDir();
+    var nowUtc = new DateTimeOffset(2026, 12, 15, 20, 30, 0, TimeSpan.Zero);
+    using var logger = new GameBridgeLogger(temp.Path, _ => { }, () => nowUtc, 3003);
+
+    var attempts = 0;
+    using var transport = new FakeSnapshotTransport((_, __) =>
+    {
+        var n = Interlocked.Increment(ref attempts);
+        return Task.FromResult(n == 1
+            ? new SnapshotSendResult(SnapshotSendStatus.Rejected, 400, "HTTP 400: Bad Request")
+            : new SnapshotSendResult(SnapshotSendStatus.Success, 200, "OK"));
+    });
+
+    var options = new SnapshotPublisherOptions
+    {
+        InitialRetryDelay = TimeSpan.FromMilliseconds(30),
+        MaxRetryDelay = TimeSpan.FromMilliseconds(100)
+    };
+
+    using var publisher = new SnapshotPublisher(transport, logger, options, () => nowUtc);
+    publisher.Enqueue(MakeSnapshot("s-400", nowUtc, gold: 10));
+    WaitUntil(() => Volatile.Read(ref attempts) == 1, TimeSpan.FromSeconds(2), "İlk istek yapılmadı.");
+
+    // Give enough time to verify 400 is NOT retried.
+    Thread.Sleep(150);
+    Require(Volatile.Read(ref attempts) == 1, $"HTTP 400 yeniden denenmemeliydi, deneme sayısı: {attempts}");
+
+    // Next fresh snapshot should still succeed normally.
+    publisher.Enqueue(MakeSnapshot("s-400", nowUtc, gold: 20));
+    WaitUntil(() => publisher.SentSuccessCount == 1, TimeSpan.FromSeconds(2), "400 sonrası yeni snapshot gönderilmedi.");
+}
+
+static void CheckRetryAndRecovery()
+{
+    using var temp = new TempDir();
+    var rgl = new ConcurrentQueue<string>();
+    string logPath;
+    var attempts = 0;
+
+    using (var logger = new GameBridgeLogger(temp.Path, rgl.Enqueue, () => DateTimeOffset.Now, 3004))
+    {
+        logPath = logger.LogFilePath;
+        using var transport = new FakeSnapshotTransport((_, __) =>
+        {
+            var n = Interlocked.Increment(ref attempts);
+            if (n == 1) return Task.FromResult(new SnapshotSendResult(SnapshotSendStatus.Success, 200, "OK"));
+            if (n == 2) return Task.FromResult(new SnapshotSendResult(SnapshotSendStatus.Timeout, detail: "HTTP zaman aşımı"));
+            if (n == 3) return Task.FromResult(new SnapshotSendResult(SnapshotSendStatus.TransientFailure, detail: "Bağlantı reddedildi"));
+            return Task.FromResult(new SnapshotSendResult(SnapshotSendStatus.Success, 200, "OK"));
+        });
+
+        var options = new SnapshotPublisherOptions
+        {
+            InitialRetryDelay = TimeSpan.FromMilliseconds(40),
+            MaxRetryDelay = TimeSpan.FromMilliseconds(120)
+        };
+
+        using var publisher = new SnapshotPublisher(transport, logger, options);
+        publisher.Enqueue(MakeSnapshot("s-retry", DateTimeOffset.UtcNow, gold: 800));
+        WaitUntil(() => publisher.SentSuccessCount == 1, TimeSpan.FromSeconds(3), "İlk başarılı gönderim tamamlanmadı.");
+
+        publisher.Enqueue(MakeSnapshot("s-retry", DateTimeOffset.UtcNow, gold: 900));
+        WaitUntil(() => publisher.SentSuccessCount == 2, TimeSpan.FromSeconds(5),
+            "Timeout ve geçici hata sonrası retry toparlanmadı.");
+
+        Require(Volatile.Read(ref attempts) == 4, $"4 deneme (OK -> Timeout -> Fail -> OK) bekleniyordu, alınan: {attempts}");
+        Require(logger.Flush(TimeSpan.FromSeconds(2)), "Flush başarısız.");
+    }
+
+    var rglList = rgl.ToArray();
+    Require(rglList.Count(l => l.Contains("ulaşılamadı", StringComparison.Ordinal)) == 1,
+        "Tekrarlanan bağlantı hataları RGL'yi doldurmamalıydı.");
+    Require(rglList.Any(l => l.Contains("bağlantısı yeniden kuruldu", StringComparison.Ordinal)),
+        "Yeniden bağlanma olayı loglanmadı.");
+
+    var fileText = File.ReadAllText(logPath, Encoding.UTF8);
+    Require(fileText.Contains("Yeniden deneme başarısız (deneme #2", StringComparison.Ordinal),
+        "İkinci deneme hatası özel logda DEBUG olarak kaydedilmedi.");
+}
+
+static void CheckCleanShutdownAndCancellation()
+{
+    using var temp = new TempDir();
+    var nowUtc = new DateTimeOffset(2026, 12, 15, 20, 40, 0, TimeSpan.Zero);
+    using var logger = new GameBridgeLogger(temp.Path, _ => { }, () => nowUtc, 3005);
+
+    var sendStarted = new ManualResetEventSlim(false);
+    var cancelObserved = new ManualResetEventSlim(false);
+
+    var transport = new FakeSnapshotTransport(async (_, ct) =>
+    {
+        sendStarted.Set();
+        try
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            cancelObserved.Set();
+            throw;
+        }
+
+        return new SnapshotSendResult(SnapshotSendStatus.Success, 200, "OK");
+    });
+
+    var publisher = new SnapshotPublisher(transport, logger, utcNowProvider: () => nowUtc);
+    publisher.Enqueue(MakeSnapshot("s-cancel", nowUtc, gold: 50));
+    Require(sendStarted.Wait(TimeSpan.FromSeconds(3)), "Gönderim başlamadı.");
+
+    publisher.Dispose();
+
+    Require(cancelObserved.Wait(TimeSpan.FromSeconds(2)), "Dispose sırasında devam eden HTTP isteği iptal edilmedi.");
+    Require(transport.Disposed, "Dispose sırasında transport serbest bırakılmadı.");
+    Require(!publisher.Enqueue(MakeSnapshot("s-cancel", nowUtc, gold: 60)), "Kapanmış publisher yeni öğe kabul etmemeli.");
+}
+
+static void CheckEndToEndLoopbackWithWebApi()
+{
+    using var temp = new TempDir();
+    var app = WebDashboardApp.Create(
+        args: ["--logging:loglevel:default=Warning"],
+        portOverride: 0);
+
+    app.StartAsync().GetAwaiter().GetResult();
+    try
+    {
+        var server = (Microsoft.AspNetCore.Hosting.Server.IServer)app.Services.GetService(typeof(Microsoft.AspNetCore.Hosting.Server.IServer))!;
+        var address = server.Features.Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()!.Addresses.First();
+        var endpoint = address.TrimEnd('/') + "/api/snapshots";
+
+        using var logger = new GameBridgeLogger(temp.Path, _ => { }, () => DateTimeOffset.Now, 4040);
+        using var transport = new LoopbackHttpSnapshotTransport(endpoint, TimeSpan.FromSeconds(2));
+        using var publisher = new SnapshotPublisher(transport, logger);
+
+        var liveSnap = CampaignSnapshotFactory.CreateActiveSnapshot(
+            sessionId: "live-e2e-1",
+            capturedAtUtc: DateTimeOffset.UtcNow,
+            gameState: SnapshotConstants.GameStateCampaign,
+            playerName: "Tunric",
+            clanName: "dey Corvand",
+            culture: null,
+            gold: 1000,
+            troopCount: 2);
+
+        publisher.Enqueue(liveSnap);
+        WaitUntil(() => publisher.SentSuccessCount == 1, TimeSpan.FromSeconds(4), "Gerçek Web API'ye live snapshot gönderilemedi.");
+
+        var store = (SnapshotStore)app.Services.GetService(typeof(SnapshotStore))!;
+        var state = store.GetCurrentState();
+        Require(state.ConnectionStatus == "connected" && state.HasSnapshot && state.Snapshot != null,
+            "Web API canlı GameBridge snapshot'ını kabul etmedi.");
+        Require(state.Snapshot.Source == "gameBridge", "Web API source=gameBridge olarak kaydetmedi.");
+        Require(state.Snapshot.PlayerName == "Tunric" && state.Snapshot.Gold == 1000 && state.Snapshot.TroopCount == 2,
+            "Web API snapshot değerleri uyuşmadı.");
+
+        var ended = CampaignSnapshotFactory.CreateSessionEndedSnapshot("live-e2e-1", DateTimeOffset.UtcNow, SnapshotConstants.GameStateMainMenu);
+        publisher.Enqueue(ended);
+        WaitUntil(() => publisher.SentSuccessCount == 2, TimeSpan.FromSeconds(4), "MainMenu snapshot gönderilemedi.");
+
+        var clearedState = store.GetCurrentState();
+        Require(clearedState.ConnectionStatus == "waiting" && !clearedState.HasSnapshot && clearedState.Snapshot == null,
+            "MainMenu sonrası Web API durumu temizlenmedi.");
+    }
+    finally
+    {
+        app.StopAsync().GetAwaiter().GetResult();
+        app.DisposeAsync().AsTask().GetAwaiter().GetResult();
+    }
+}
+
+static CampaignSnapshot MakeSnapshot(string sessionId, DateTimeOffset utcNow, int gold) =>
+    CampaignSnapshotFactory.CreateActiveSnapshot(
+        sessionId: sessionId,
+        capturedAtUtc: utcNow,
+        gameState: SnapshotConstants.GameStateCampaign,
+        playerName: "Tunric",
+        clanName: "dey Corvand",
+        culture: null,
+        gold: gold,
+        troopCount: 1);
+
+static void WaitUntil(Func<bool> predicate, TimeSpan timeout, string failureMessage)
+{
+    var deadline = DateTime.UtcNow + timeout;
+    while (DateTime.UtcNow < deadline)
+    {
+        if (predicate()) return;
+        Thread.Sleep(15);
+    }
+
+    throw new InvalidOperationException(failureMessage);
+}
+
+static void ExpectThrows<TException>(Action action) where TException : Exception
+{
+    try { action(); }
+    catch (TException) { return; }
+    throw new InvalidOperationException($"Beklenen istisna oluşmadı: {typeof(TException).Name}");
 }
 
 static void Require(bool condition, string message)
@@ -240,9 +621,29 @@ static void Require(bool condition, string message)
     }
 }
 
+sealed class FakeSnapshotTransport : ISnapshotTransport
+{
+    private readonly Func<string, CancellationToken, Task<SnapshotSendResult>> _handler;
+    public Uri Endpoint { get; } = new Uri(LoopbackHttpSnapshotTransport.DefaultEndpointUrl);
+    public bool Disposed { get; private set; }
+
+    public FakeSnapshotTransport(Func<string, CancellationToken, Task<SnapshotSendResult>> handler)
+    {
+        _handler = handler;
+    }
+
+    public Task<SnapshotSendResult> SendAsync(string jsonPayload, CancellationToken cancellationToken) =>
+        _handler(jsonPayload, cancellationToken);
+
+    public void Dispose()
+    {
+        Disposed = true;
+    }
+}
+
 sealed class TempDir : IDisposable
 {
-    public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "calradia-gb-logtest-" + Guid.NewGuid().ToString("N"));
+    public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "calradia-gb-test-" + Guid.NewGuid().ToString("N"));
 
     public TempDir()
     {

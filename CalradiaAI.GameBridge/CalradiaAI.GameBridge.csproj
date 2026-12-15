@@ -6,6 +6,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\CalradiaAI.Contracts\CalradiaAI.Contracts.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Reference Include="TaleWorlds.MountAndBlade" HintPath="$(BannerlordClientDir)\TaleWorlds.MountAndBlade.dll" Private="false" />
     <Reference Include="TaleWorlds.Library" HintPath="$(BannerlordClientDir)\TaleWorlds.Library.dll" Private="false" />
     <Reference Include="TaleWorlds.Core" HintPath="$(BannerlordClientDir)\TaleWorlds.Core.dll" Private="false" />
