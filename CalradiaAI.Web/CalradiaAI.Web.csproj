@@ -8,5 +8,6 @@
   <ItemGroup>
     <InternalsVisibleTo Include="CalradiaAI.Web.Tests" />
     <ProjectReference Include="..\CalradiaAI.Contracts\CalradiaAI.Contracts.csproj" />
+    <ProjectReference Include="..\CalradiaAI.GameData\CalradiaAI.GameData.csproj" />
   </ItemGroup>
 </Project>

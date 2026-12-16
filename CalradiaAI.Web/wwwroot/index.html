@@ -95,19 +95,31 @@
         </div>
       </article>
 
-      <article class="card card--army">
-        <div class="card__header">
-          <span class="card__kicker">ANA BİRLİK</span>
-          <h2>Ordu</h2>
-        </div>
-        <div class="stat-hero">
-          <span class="stat-label">Toplam Birlik Sayısı</span>
-          <div class="stat-value-row">
-            <div id="troopValue" class="stat-number stat-number--silver is-muted">—</div>
-            <span id="troopUnit" class="stat-unit" hidden>Üye</span>
+      <article class="card card--army card--interactive">
+        <button
+          type="button"
+          id="armyCardButton"
+          class="card-action-surface"
+          aria-haspopup="dialog"
+          aria-controls="rosterModal"
+          aria-expanded="false"
+          aria-label="Birlik üyeleri, yaralılar ve esirler detaylarını aç">
+          <div class="card__header card__header--split">
+            <div>
+              <span class="card__kicker">ANA BİRLİK</span>
+              <h2>Birlik Üyeleri</h2>
+            </div>
+            <span class="card-action-cue" aria-hidden="true">Detaylar ›</span>
           </div>
-          <span id="troopHint" class="stat-sub">Geçerli oyun verisi bekleniyor.</span>
-        </div>
+          <div class="stat-hero">
+            <span class="stat-label">Toplam Birlik Sayısı</span>
+            <div class="stat-value-row">
+              <div id="troopValue" class="stat-number stat-number--silver is-muted">—</div>
+              <span id="troopUnit" class="stat-unit" hidden>Üye</span>
+            </div>
+            <span id="troopHint" class="stat-sub">Geçerli oyun verisi bekleniyor.</span>
+          </div>
+        </button>
       </article>
 
       <article class="card card--system">
@@ -156,6 +168,160 @@
       <span id="schemaFooter">Contracts v1</span>
     </footer>
   </main>
+
+  <div id="rosterModalBackdrop" class="roster-backdrop" hidden>
+    <div
+      id="rosterModal"
+      class="roster-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="rosterModalTitle"
+      aria-describedby="rosterModalSubtitle"
+      tabindex="-1">
+      <header class="roster-modal__header">
+        <div class="roster-modal__title-group">
+          <span class="card__kicker">ANA BİRLİK DETAYI</span>
+          <h2 id="rosterModalTitle">Birlik Üyeleri, Yaralılar ve Esirler</h2>
+          <p id="rosterModalSubtitle" class="roster-modal__subtitle">Aktif kampanya bağlantısı bekleniyor.</p>
+        </div>
+        <div class="roster-modal__header-actions">
+          <span id="rosterFreshnessBadge" class="badge badge--waiting">BEKLEMEDE</span>
+          <button
+            type="button"
+            id="rosterModalClose"
+            class="roster-close-btn"
+            aria-label="Birlik detay penceresini kapat">
+            <span aria-hidden="true">✕</span>
+            <span class="roster-close-btn__label">Kapat</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="roster-modal__body">
+        <section class="roster-summary" aria-label="Birlik özet metrikleri">
+          <div class="roster-summary-card">
+            <span class="roster-summary-card__label">Düzenli Birlikler</span>
+            <strong id="summaryRegularTotal" class="roster-summary-card__value is-muted">—</strong>
+            <span id="summaryRegularSub" class="roster-summary-card__sub">Veri bekleniyor</span>
+          </div>
+          <div class="roster-summary-card">
+            <span class="roster-summary-card__label">Yaralılar</span>
+            <strong id="summaryWoundedTotal" class="roster-summary-card__value is-muted">—</strong>
+            <span id="summaryWoundedSub" class="roster-summary-card__sub">Veri bekleniyor</span>
+          </div>
+          <div class="roster-summary-card">
+            <span class="roster-summary-card__label">Yaralı Olmayanlar</span>
+            <strong id="summaryNonWoundedTotal" class="roster-summary-card__value is-muted">—</strong>
+            <span id="summaryNonWoundedSub" class="roster-summary-card__sub">Sayı − Yaralı</span>
+          </div>
+          <div class="roster-summary-card roster-summary-card--prisoners">
+            <span class="roster-summary-card__label">Esirler</span>
+            <strong id="summaryPrisonerTotal" class="roster-summary-card__value is-muted">—</strong>
+            <span id="summaryPrisonerSub" class="roster-summary-card__sub">Veri bekleniyor</span>
+          </div>
+        </section>
+
+        <div id="rosterNotices" class="roster-notices" aria-live="polite" hidden></div>
+
+        <div class="roster-toolbar">
+          <div class="roster-tabs" role="tablist" aria-label="Birlik görünümü seçimi">
+            <button
+              type="button"
+              id="tabArmy"
+              class="roster-tab is-active"
+              role="tab"
+              aria-selected="true"
+              aria-controls="rosterTabPanel"
+              data-tab="army">
+              <span>Ordum</span>
+              <span id="tabArmyCount" class="roster-tab__count">—</span>
+            </button>
+            <button
+              type="button"
+              id="tabWounded"
+              class="roster-tab"
+              role="tab"
+              aria-selected="false"
+              aria-controls="rosterTabPanel"
+              tabindex="-1"
+              data-tab="wounded">
+              <span>Yaralılar</span>
+              <span id="tabWoundedCount" class="roster-tab__count">—</span>
+            </button>
+            <button
+              type="button"
+              id="tabPrisoners"
+              class="roster-tab"
+              role="tab"
+              aria-selected="false"
+              aria-controls="rosterTabPanel"
+              tabindex="-1"
+              data-tab="prisoners">
+              <span>Esirler</span>
+              <span id="tabPrisonersCount" class="roster-tab__count">—</span>
+            </button>
+          </div>
+
+          <div class="roster-capture-meta">
+            <span id="rosterCapturePill" class="telemetry-tag">Durum bekleniyor</span>
+          </div>
+        </div>
+
+        <div class="roster-controls">
+          <div class="roster-control roster-control--search">
+            <label for="rosterSearchInput" class="sr-only">Birlik, kimlik veya kültür ara</label>
+            <input
+              id="rosterSearchInput"
+              type="search"
+              class="roster-input"
+              placeholder="Birlik adı, StringId veya kültür ara…"
+              autocomplete="off" />
+          </div>
+
+          <div id="rosterRoleFilterWrap" class="roster-control">
+            <label for="rosterRoleFilter" class="roster-control__label">Rol</label>
+            <select id="rosterRoleFilter" class="roster-select">
+              <option value="all">Tüm roller</option>
+              <option value="Infantry">Piyade</option>
+              <option value="Archer">Okçu</option>
+              <option value="Crossbowman">Arbaletçi</option>
+              <option value="Cavalry">Süvari</option>
+              <option value="HorseArcher">Atlı Okçu</option>
+              <option value="MountedCrossbowman">Atlı Arbaletçi</option>
+              <option value="Special">Özel</option>
+              <option value="Unknown">Bilinmiyor</option>
+            </select>
+          </div>
+
+          <div class="roster-control">
+            <label for="rosterSortSelect" class="roster-control__label">Sırala</label>
+            <select id="rosterSortSelect" class="roster-select"></select>
+          </div>
+        </div>
+
+        <div class="roster-result-bar">
+          <span id="rosterTabContext" class="roster-result-bar__context">Düzenli birlik üyeleri (yaralılar dahil, esirler hariç)</span>
+          <span id="rosterResultMeta" class="roster-result-bar__count"></span>
+        </div>
+
+        <section
+          id="rosterTabPanel"
+          class="roster-panel"
+          role="tabpanel"
+          aria-labelledby="tabArmy"
+          tabindex="0">
+          <div id="rosterLoadingState" class="roster-empty" hidden>Birlik detayları yükleniyor…</div>
+          <div id="rosterEmptyState" class="roster-empty" hidden></div>
+          <div id="rosterTableWrap" class="roster-table-scroll" hidden>
+            <table class="roster-table">
+              <thead id="rosterTableHead"></thead>
+              <tbody id="rosterTableBody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
 
   <script src="/lib/signalr/signalr.min.js"></script>
   <script src="/app.js"></script>

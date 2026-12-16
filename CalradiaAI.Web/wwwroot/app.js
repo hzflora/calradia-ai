@@ -302,6 +302,1100 @@
     };
   }
 
+  const ROSTER_DIAGNOSTIC_LABELS = {
+    RosterEntryStringIdMissing: "Bazı birlik kayıtlarının kimlik bilgisi eksik olduğu için atlandı.",
+    RosterEntryCountInvalid: "Geçersiz sayı içeren bazı birlik kayıtları atlandı.",
+    RosterEntryAggregationOverflow: "Birlik toplamı hesaplanırken sayısal taşma oluştu.",
+    RosterEntrySkipped: "Bazı birlik kayıtları sözleşme sınırları nedeniyle listeye alınamadı.",
+    RosterCaptureIncomplete: "Yakalanan birlik sayısı ana grubun toplam sayısından düşük; liste kısmi.",
+    RosterCaptureUnavailable: "Ana birlik listesi oyun tarafından okunamadı.",
+    PrisonerEntryStringIdMissing: "Bazı esir kayıtlarının kimlik bilgisi eksik olduğu için atlandı.",
+    PrisonerEntryCountInvalid: "Geçersiz sayı içeren bazı esir kayıtları atlandı.",
+    PrisonerEntryAggregationOverflow: "Esir toplamı hesaplanırken sayısal taşma oluştu.",
+    PrisonerEntrySkipped: "Bazı esir kayıtları sözleşme sınırları nedeniyle listeye alınamadı.",
+    PrisonerCaptureIncomplete: "Yakalanan esir sayısı oyundaki toplam esir sayısından düşük; liste kısmi.",
+    PrisonerCaptureUnavailable: "Esir listesi oyun tarafından okunamadı."
+  };
+
+  const TAB_SORT_OPTIONS = {
+    army: [
+      { value: "count_desc", label: "Sayıya göre (azalan)" },
+      { value: "wounded_desc", label: "Yaralı sayısına göre (azalan)" },
+      { value: "name_asc", label: "Birlik adına göre (A–Z)" },
+      { value: "tier_desc", label: "Seviyeye göre (azalan)" }
+    ],
+    wounded: [
+      { value: "wounded_desc", label: "Yaralı sayısına göre (azalan)" },
+      { value: "count_desc", label: "Toplam sayıya göre (azalan)" },
+      { value: "name_asc", label: "Birlik adına göre (A–Z)" },
+      { value: "tier_desc", label: "Seviyeye göre (azalan)" }
+    ],
+    prisoners: [
+      { value: "count_desc", label: "Esir sayısına göre (azalan)" },
+      { value: "name_asc", label: "Birlik adına göre (A–Z)" },
+      { value: "tier_desc", label: "Seviyeye göre (azalan)" }
+    ]
+  };
+
+  function formatTurkishRole(role) {
+    switch (role) {
+      case "Infantry": return "Piyade";
+      case "Archer": return "Okçu";
+      case "Crossbowman": return "Arbaletçi";
+      case "Cavalry": return "Süvari";
+      case "HorseArcher": return "Atlı Okçu";
+      case "MountedCrossbowman": return "Atlı Arbaletçi";
+      case "Special": return "Özel";
+      case "Unknown": return "Bilinmiyor";
+      default: return EMPTY_PLACEHOLDER;
+    }
+  }
+
+  function formatTurkishKind(kind) {
+    switch (kind) {
+      case "CombatTroop": return "Savaşçı";
+      case "Hero": return "Kahraman";
+      case "Template": return "Şablon";
+      case "NonCombat": return "Sivil / Destek";
+      case "Obsolete": return "Eski Tanım";
+      default: return EMPTY_PLACEHOLDER;
+    }
+  }
+
+  function formatTurkishTier(tier) {
+    return typeof tier === "number" && Number.isFinite(tier)
+      ? numberFormatter.format(tier)
+      : EMPTY_PLACEHOLDER;
+  }
+
+  function formatTurkishDiagnostic(code) {
+    if (typeof code === "string" && Object.prototype.hasOwnProperty.call(ROSTER_DIAGNOSTIC_LABELS, code)) {
+      return ROSTER_DIAGNOSTIC_LABELS[code];
+    }
+    return "Bazı kayıtlar doğrulama sırasında kısmen işlendi veya atlandı.";
+  }
+
+  function formatTimestamp(iso) {
+    if (!iso) {
+      return EMPTY_PLACEHOLDER;
+    }
+    const dt = new Date(iso);
+    return Number.isNaN(dt.getTime()) ? EMPTY_PLACEHOLDER : dateTimeFormatter.format(dt);
+  }
+
+  function compareOrdinal(a, b) {
+    const left = typeof a === "string" ? a : "";
+    const right = typeof b === "string" ? b : "";
+    if (left < right) return -1;
+    if (left > right) return 1;
+    return 0;
+  }
+
+  function compareEntryTieBreak(a, b) {
+    const nameA = typeof a.displayName === "string" ? a.displayName : (a.troopStringId || "");
+    const nameB = typeof b.displayName === "string" ? b.displayName : (b.troopStringId || "");
+    const nameCmp = nameA.localeCompare(nameB, "tr", { sensitivity: "base" });
+    if (nameCmp !== 0) {
+      return nameCmp;
+    }
+    return compareOrdinal(a.troopStringId, b.troopStringId);
+  }
+
+  function compareNullableTierDesc(a, b) {
+    const hasA = typeof a.tier === "number" && Number.isFinite(a.tier);
+    const hasB = typeof b.tier === "number" && Number.isFinite(b.tier);
+    if (hasA && hasB) {
+      return b.tier - a.tier;
+    }
+    if (hasA) return -1;
+    if (hasB) return 1;
+    return 0;
+  }
+
+  function matchesRosterSearch(entry, normalizedQuery) {
+    if (!normalizedQuery) {
+      return true;
+    }
+    const fields = [entry.displayName, entry.troopStringId, entry.cultureDisplayName];
+    for (let i = 0; i < fields.length; i += 1) {
+      const value = fields[i];
+      if (typeof value === "string" && value.toLocaleLowerCase("tr-TR").includes(normalizedQuery)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function filterAndSortRegularEntries(entries, options) {
+    const list = Array.isArray(entries) ? entries : [];
+    const opts = options || {};
+    const query = typeof opts.search === "string" ? opts.search.trim().toLocaleLowerCase("tr-TR") : "";
+    const roleFilter = typeof opts.role === "string" && opts.role.length > 0 ? opts.role : "all";
+    const woundedOnly = Boolean(opts.woundedOnly);
+    const sortBy = typeof opts.sortBy === "string" ? opts.sortBy : (woundedOnly ? "wounded_desc" : "count_desc");
+
+    const filtered = [];
+    for (let i = 0; i < list.length; i += 1) {
+      const entry = list[i];
+      if (!entry) continue;
+      if (woundedOnly && !(typeof entry.woundedCount === "number" && entry.woundedCount > 0)) {
+        continue;
+      }
+      if (roleFilter !== "all") {
+        const effectiveRole = entry.troopRole || "Unknown";
+        if (effectiveRole !== roleFilter) {
+          continue;
+        }
+      }
+      if (!matchesRosterSearch(entry, query)) {
+        continue;
+      }
+      filtered.push(entry);
+    }
+
+    filtered.sort((a, b) => {
+      let cmp = 0;
+      if (sortBy === "wounded_desc") {
+        cmp = (b.woundedCount || 0) - (a.woundedCount || 0);
+      } else if (sortBy === "count_desc") {
+        cmp = (b.count || 0) - (a.count || 0);
+      } else if (sortBy === "tier_desc") {
+        cmp = compareNullableTierDesc(a, b);
+      } else if (sortBy === "name_asc") {
+        cmp = 0;
+      }
+      return cmp !== 0 ? cmp : compareEntryTieBreak(a, b);
+    });
+
+    return filtered;
+  }
+
+  function filterAndSortPrisonerEntries(entries, options) {
+    const list = Array.isArray(entries) ? entries : [];
+    const opts = options || {};
+    const query = typeof opts.search === "string" ? opts.search.trim().toLocaleLowerCase("tr-TR") : "";
+    const sortBy = typeof opts.sortBy === "string" ? opts.sortBy : "count_desc";
+
+    const filtered = [];
+    for (let i = 0; i < list.length; i += 1) {
+      const entry = list[i];
+      if (!entry) continue;
+      if (!matchesRosterSearch(entry, query)) {
+        continue;
+      }
+      filtered.push(entry);
+    }
+
+    filtered.sort((a, b) => {
+      let cmp = 0;
+      if (sortBy === "count_desc") {
+        cmp = (b.count || 0) - (a.count || 0);
+      } else if (sortBy === "tier_desc") {
+        cmp = compareNullableTierDesc(a, b);
+      } else if (sortBy === "name_asc") {
+        cmp = 0;
+      }
+      return cmp !== 0 ? cmp : compareEntryTieBreak(a, b);
+    });
+
+    return filtered;
+  }
+
+  function buildDiagnosticSummary(codes) {
+    if (!Array.isArray(codes) || codes.length === 0) {
+      return "";
+    }
+    const seen = new Set();
+    const parts = [];
+    for (let i = 0; i < codes.length; i += 1) {
+      const text = formatTurkishDiagnostic(codes[i]);
+      if (!seen.has(text)) {
+        seen.add(text);
+        parts.push(text);
+      }
+    }
+    return parts.join(" ");
+  }
+
+  function resolveTabState(details, activeTab) {
+    if (!details || !details.hasActiveCampaign) {
+      return {
+        canShowRows: false,
+        emptyMessage: "Aktif kampanya bulunmuyor",
+        captureTagText: "Aktif kampanya yok",
+        captureTagVariant: "waiting",
+        statusNotice: null,
+        contextText: "Bannerlord'da aktif bir kampanya yüklendiğinde birlik detayları burada görünür."
+      };
+    }
+
+    if (activeTab === "prisoners") {
+      const pr = details.prisonerRoster;
+      if (!pr || pr.dataAvailability === "notIncludedInSchema") {
+        return {
+          canShowRows: false,
+          emptyMessage: "Bu veri mevcut snapshot sürümünde bulunmuyor.",
+          captureTagText: `Şema v${details.schemaVersion || "?"} · Esir verisi yok`,
+          captureTagVariant: "waiting",
+          statusNotice: null,
+          contextText: "Esir verileri yalnızca Contracts v3 ve üzeri anlık görüntülerde yer alır."
+        };
+      }
+
+      if (pr.captureStatus === "Unavailable") {
+        const diagText = buildDiagnosticSummary(pr.diagnosticCodes);
+        return {
+          canShowRows: false,
+          emptyMessage: "Esir verileri şu anda alınamıyor",
+          captureTagText: "Esir verisi alınamıyor",
+          captureTagVariant: "disconnected",
+          statusNotice: diagText ? { variant: "error", text: diagText } : null,
+          contextText: "Ana gruptaki esir listesi bu anlık görüntüde okunamadı."
+        };
+      }
+
+      if (pr.captureStatus === "Partial") {
+        const diagText = buildDiagnosticSummary(pr.diagnosticCodes);
+        const partialNote = diagText
+          ? `Esir verileri kısmen yakalandı (${numberFormatter.format(pr.capturedTotalCount || 0)} esir). ${diagText}`
+          : `Esir verileri kısmen yakalandı (${numberFormatter.format(pr.capturedTotalCount || 0)} esir).`;
+        return {
+          canShowRows: Array.isArray(pr.entries) && pr.entries.length > 0,
+          emptyMessage: "Kısmi yakalamada geçerli esir kaydı bulunamadı.",
+          captureTagText: "Kısmi esir verisi",
+          captureTagVariant: "stale",
+          statusNotice: { variant: "warn", text: partialNote },
+          contextText: "Ana birlikte tutulan esirler (düzenli birlik toplamına dahil değildir)"
+        };
+      }
+
+      // Complete prisoner roster
+      const hasEntries = Array.isArray(pr.entries) && pr.entries.length > 0;
+      return {
+        canShowRows: hasEntries,
+        emptyMessage: "Esir bulunmuyor",
+        captureTagText: "Veriler eksiksiz alındı",
+        captureTagVariant: "connected",
+        statusNotice: null,
+        contextText: "Ana birlikte tutulan esirler (düzenli birlik toplamına dahil değildir)"
+      };
+    }
+
+    // Regular member tabs ("army" and "wounded")
+    const rr = details.regularRoster;
+    if (!rr || rr.dataAvailability === "notIncludedInSchema") {
+      return {
+        canShowRows: false,
+        emptyMessage: "Detaylı birlik listesi mevcut snapshot sürümünde bulunmuyor.",
+        captureTagText: `Şema v${details.schemaVersion || "?"} · Detaylı liste yok`,
+        captureTagVariant: "waiting",
+        statusNotice: null,
+        contextText: "Detaylı birlik listesi Contracts v2 ve üzeri anlık görüntülerde yer alır."
+      };
+    }
+
+    if (rr.captureStatus === "Unavailable") {
+      const diagText = buildDiagnosticSummary(rr.diagnosticCodes);
+      return {
+        canShowRows: false,
+        emptyMessage: activeTab === "wounded"
+          ? "Birlik verileri şu anda alınamıyor; yaralı durumu doğrulanamıyor."
+          : "Birlik verileri şu anda alınamıyor.",
+        captureTagText: "Birlik verisi alınamıyor",
+        captureTagVariant: "disconnected",
+        statusNotice: diagText ? { variant: "error", text: diagText } : null,
+        contextText: "Ana grup üye listesi bu anlık görüntüde okunamadı."
+      };
+    }
+
+    const isPartial = rr.captureStatus === "Partial";
+    let partialNotice = null;
+    if (isPartial) {
+      const diagText = buildDiagnosticSummary(rr.diagnosticCodes);
+      const parentText = typeof details.parentTroopCount === "number"
+        ? `Yakalanan ${numberFormatter.format(rr.capturedTotalCount || 0)} / Toplam ${numberFormatter.format(details.parentTroopCount)} üye.`
+        : `Yakalanan ${numberFormatter.format(rr.capturedTotalCount || 0)} üye.`;
+      partialNotice = {
+        variant: "warn",
+        text: diagText ? `Birlik verileri kısmen yakalandı. ${parentText} ${diagText}` : `Birlik verileri kısmen yakalandı. ${parentText}`
+      };
+    }
+
+    if (activeTab === "wounded") {
+      const woundedCount = typeof rr.capturedWoundedCount === "number" ? rr.capturedWoundedCount : 0;
+      const woundedTypes = typeof rr.woundedTroopTypeCount === "number" ? rr.woundedTroopTypeCount : 0;
+      const hasWoundedRows = Array.isArray(rr.entries) && rr.entries.some((e) => e && e.woundedCount > 0);
+      return {
+        canShowRows: hasWoundedRows,
+        emptyMessage: isPartial
+          ? "Yakalanan kayıtlarda yaralı birlik bulunmuyor; ancak liste kısmen alındığı için yaralı olmadığı kesinleştirilemez."
+          : "Yaralı birlik üyesi kaydı bulunmuyor.",
+        captureTagText: isPartial ? "Kısmi birlik verisi" : "Veriler eksiksiz alındı",
+        captureTagVariant: isPartial ? "stale" : "connected",
+        statusNotice: partialNotice,
+        contextText: hasWoundedRows
+          ? `${numberFormatter.format(woundedTypes)} türde toplam ${numberFormatter.format(woundedCount)} yaralı (toplam düzenli birlik: ${formatOptionalNumber(rr.capturedTotalCount)})`
+          : `Yalnızca yaralı sayısı 0'dan büyük düzenli birlikler gösterilir (esirler hariç)`
+      };
+    }
+
+    const hasArmyRows = Array.isArray(rr.entries) && rr.entries.length > 0;
+    return {
+      canShowRows: hasArmyRows,
+      emptyMessage: "Ana birlikte kayıtlı üye bulunmuyor.",
+      captureTagText: isPartial ? "Kısmi birlik verisi" : "Veriler eksiksiz alındı",
+      captureTagVariant: isPartial ? "stale" : "connected",
+      statusNotice: partialNotice,
+      contextText: "Düzenli birlik üyeleri (yaralılar dahil, esirler hariç)"
+    };
+  }
+
+  function computeSnapshotFingerprint(serverState) {
+    if (!serverState) {
+      return "none";
+    }
+    const snap = serverState.hasSnapshot && serverState.snapshot ? serverState.snapshot : null;
+    if (!snap) {
+      return `empty|${serverState.connectionStatus || ""}|${Boolean(serverState.isStale)}`;
+    }
+    return [
+      snap.sessionId || "",
+      snap.schemaVersion || "",
+      snap.capturedAtUtc || "",
+      serverState.receivedAtUtc || "",
+      serverState.connectionStatus || "",
+      Boolean(serverState.isStale)
+    ].join("|");
+  }
+
+  function createRosterViewer(deps) {
+    const doc = deps.doc;
+    const win = deps.win;
+    const fetchFn = deps.fetchFn;
+    const getTransportState = deps.getTransportState || (() => ({ status: "connected", awaitingStateSync: false }));
+
+    const els = {
+      trigger: doc.getElementById("armyCardButton"),
+      backdrop: doc.getElementById("rosterModalBackdrop"),
+      modal: doc.getElementById("rosterModal"),
+      closeBtn: doc.getElementById("rosterModalClose"),
+      subtitle: doc.getElementById("rosterModalSubtitle"),
+      freshnessBadge: doc.getElementById("rosterFreshnessBadge"),
+      summaryRegularTotal: doc.getElementById("summaryRegularTotal"),
+      summaryRegularSub: doc.getElementById("summaryRegularSub"),
+      summaryWoundedTotal: doc.getElementById("summaryWoundedTotal"),
+      summaryWoundedSub: doc.getElementById("summaryWoundedSub"),
+      summaryNonWoundedTotal: doc.getElementById("summaryNonWoundedTotal"),
+      summaryNonWoundedSub: doc.getElementById("summaryNonWoundedSub"),
+      summaryPrisonerTotal: doc.getElementById("summaryPrisonerTotal"),
+      summaryPrisonerSub: doc.getElementById("summaryPrisonerSub"),
+      notices: doc.getElementById("rosterNotices"),
+      tabArmy: doc.getElementById("tabArmy"),
+      tabWounded: doc.getElementById("tabWounded"),
+      tabPrisoners: doc.getElementById("tabPrisoners"),
+      tabArmyCount: doc.getElementById("tabArmyCount"),
+      tabWoundedCount: doc.getElementById("tabWoundedCount"),
+      tabPrisonersCount: doc.getElementById("tabPrisonersCount"),
+      capturePill: doc.getElementById("rosterCapturePill"),
+      searchInput: doc.getElementById("rosterSearchInput"),
+      roleFilterWrap: doc.getElementById("rosterRoleFilterWrap"),
+      roleFilter: doc.getElementById("rosterRoleFilter"),
+      sortSelect: doc.getElementById("rosterSortSelect"),
+      tabContext: doc.getElementById("rosterTabContext"),
+      resultMeta: doc.getElementById("rosterResultMeta"),
+      tabPanel: doc.getElementById("rosterTabPanel"),
+      loadingState: doc.getElementById("rosterLoadingState"),
+      emptyState: doc.getElementById("rosterEmptyState"),
+      tableWrap: doc.getElementById("rosterTableWrap"),
+      tableHead: doc.getElementById("rosterTableHead"),
+      tableBody: doc.getElementById("rosterTableBody")
+    };
+
+    if (!els.trigger || !els.backdrop || !els.modal) {
+      return null;
+    }
+
+    const tabs = [els.tabArmy, els.tabWounded, els.tabPrisoners].filter(Boolean);
+
+    let isOpen = false;
+    let activeTab = "army";
+    let searchQuery = "";
+    let roleFilter = "all";
+    const sortByTab = {
+      army: "count_desc",
+      wounded: "wounded_desc",
+      prisoners: "count_desc"
+    };
+
+    let currentDetails = null;
+    let loadError = null;
+    let isLoading = false;
+    let fetchInFlight = false;
+    let fetchQueued = false;
+    let lastFingerprint = null;
+
+    function getFocusableElements() {
+      if (!els.modal || typeof els.modal.querySelectorAll !== "function") {
+        return [];
+      }
+      const candidates = els.modal.querySelectorAll(
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      );
+      const visible = [];
+      for (let i = 0; i < candidates.length; i += 1) {
+        const el = candidates[i];
+        if (!el.hidden && (!el.closest || !el.closest("[hidden]"))) {
+          visible.push(el);
+        }
+      }
+      return visible;
+    }
+
+    function syncSortOptions() {
+      if (!els.sortSelect) return;
+      const options = TAB_SORT_OPTIONS[activeTab] || TAB_SORT_OPTIONS.army;
+      const selectedValue = sortByTab[activeTab] || options[0].value;
+      els.sortSelect.replaceChildren();
+      for (let i = 0; i < options.length; i += 1) {
+        const opt = doc.createElement("option");
+        opt.value = options[i].value;
+        opt.textContent = options[i].label;
+        if (options[i].value === selectedValue) {
+          opt.selected = true;
+        }
+        els.sortSelect.appendChild(opt);
+      }
+      els.sortSelect.value = selectedValue;
+    }
+
+    function syncTabsUi() {
+      const tabMap = {
+        army: els.tabArmy,
+        wounded: els.tabWounded,
+        prisoners: els.tabPrisoners
+      };
+      for (let i = 0; i < tabs.length; i += 1) {
+        const tabBtn = tabs[i];
+        const isActive = tabBtn.getAttribute("data-tab") === activeTab;
+        tabBtn.classList.toggle("is-active", isActive);
+        tabBtn.setAttribute("aria-selected", isActive ? "true" : "false");
+        tabBtn.setAttribute("tabindex", isActive ? "0" : "-1");
+      }
+
+      if (els.tabPanel && tabMap[activeTab]) {
+        els.tabPanel.setAttribute("aria-labelledby", tabMap[activeTab].id);
+      }
+
+      if (els.roleFilterWrap) {
+        els.roleFilterWrap.hidden = activeTab === "prisoners";
+      }
+
+      syncSortOptions();
+    }
+
+    function renderHeaderAndFreshness(details) {
+      const transport = getTransportState();
+      const transportDisconnected =
+        transport &&
+        (transport.status === "disconnected" ||
+          transport.status === "reconnecting" ||
+          transport.status === "unavailable");
+
+      if (transportDisconnected) {
+        els.freshnessBadge.className = "badge badge--disconnected";
+        els.freshnessBadge.textContent = "PANEL BAĞLANTISI KESİLDİ";
+        els.subtitle.textContent = details && details.capturedAtUtc
+          ? `Yerel sunucu bağlantısı kesildi · Son alınan veri: ${formatTimestamp(details.capturedAtUtc)}`
+          : "Yerel panel sunucusuyla bağlantı kesildi.";
+        return;
+      }
+
+      if (!details || !details.hasActiveCampaign) {
+        els.freshnessBadge.className = details && details.dataFreshness === "disconnected"
+          ? "badge badge--disconnected"
+          : "badge badge--waiting";
+        els.freshnessBadge.textContent = details && details.dataFreshness === "disconnected"
+          ? "BAĞLANTI KESİLDİ"
+          : "BAĞLANTI BEKLENİYOR";
+        els.subtitle.textContent = "Aktif kampanya bulunmuyor";
+        return;
+      }
+
+      const capturedText = formatTimestamp(details.capturedAtUtc);
+      if (details.isStale || details.dataFreshness === "stale") {
+        els.freshnessBadge.className = "badge badge--stale";
+        els.freshnessBadge.textContent = details.isDemo ? "DEMO · GÜNCEL DEĞİL" : "VERİ AKIŞI KESİLDİ";
+        els.subtitle.textContent = `Son alınan veri — güncel değil · ${capturedText}`;
+      } else if (details.isDemo || details.dataFreshness === "demo") {
+        els.freshnessBadge.className = "badge badge--demo";
+        els.freshnessBadge.textContent = "DEMO VERİSİ";
+        els.subtitle.textContent = `Sentetik demo verisi · Şema v${details.schemaVersion} · ${capturedText}`;
+      } else {
+        els.freshnessBadge.className = "badge badge--live";
+        els.freshnessBadge.textContent = "CANLI OYUN";
+        els.subtitle.textContent = `GameBridge canlı kampanya · Şema v${details.schemaVersion} · ${capturedText}`;
+      }
+    }
+
+    function renderSummaryMetrics(details) {
+      if (!details || !details.hasActiveCampaign) {
+        setSummary(els.summaryRegularTotal, els.summaryRegularSub, EMPTY_PLACEHOLDER, "Aktif kampanya yok", true);
+        setSummary(els.summaryWoundedTotal, els.summaryWoundedSub, EMPTY_PLACEHOLDER, "Aktif kampanya yok", true);
+        setSummary(els.summaryNonWoundedTotal, els.summaryNonWoundedSub, EMPTY_PLACEHOLDER, "Sayı − Yaralı", true);
+        setSummary(els.summaryPrisonerTotal, els.summaryPrisonerSub, EMPTY_PLACEHOLDER, "Aktif kampanya yok", true);
+        setTabCounts(EMPTY_PLACEHOLDER, EMPTY_PLACEHOLDER, EMPTY_PLACEHOLDER);
+        return;
+      }
+
+      const rr = details.regularRoster;
+      const pr = details.prisonerRoster;
+
+      // Regular members (strictly independent of prisoners)
+      if (!rr || rr.dataAvailability === "notIncludedInSchema") {
+        const parentStr = formatOptionalNumber(details.parentTroopCount);
+        setSummary(
+          els.summaryRegularTotal,
+          els.summaryRegularSub,
+          parentStr,
+          "Detaylı liste bu sürümde yok",
+          parentStr === EMPTY_PLACEHOLDER
+        );
+        setSummary(els.summaryWoundedTotal, els.summaryWoundedSub, EMPTY_PLACEHOLDER, "Mevcut sürümde yok", true);
+        setSummary(els.summaryNonWoundedTotal, els.summaryNonWoundedSub, EMPTY_PLACEHOLDER, "Mevcut sürümde yok", true);
+      } else if (rr.captureStatus === "Unavailable") {
+        const parentStr = formatOptionalNumber(details.parentTroopCount);
+        setSummary(
+          els.summaryRegularTotal,
+          els.summaryRegularSub,
+          EMPTY_PLACEHOLDER,
+          parentStr !== EMPTY_PLACEHOLDER ? `Üst toplam: ${parentStr} · Liste alınamıyor` : "Birlik listesi alınamıyor",
+          true
+        );
+        setSummary(els.summaryWoundedTotal, els.summaryWoundedSub, EMPTY_PLACEHOLDER, "Alınamıyor", true);
+        setSummary(els.summaryNonWoundedTotal, els.summaryNonWoundedSub, EMPTY_PLACEHOLDER, "Alınamıyor", true);
+      } else {
+        const regTotalText = formatOptionalNumber(rr.capturedTotalCount);
+        const regSub = rr.captureStatus === "Partial" && typeof details.parentTroopCount === "number"
+          ? `Yakalanan / Toplam: ${numberFormatter.format(details.parentTroopCount)} · ${numberFormatter.format(rr.distinctTroopTypeCount)} tür`
+          : `${numberFormatter.format(rr.distinctTroopTypeCount)} farklı birlik türü`;
+        setSummary(els.summaryRegularTotal, els.summaryRegularSub, regTotalText, regSub, regTotalText === EMPTY_PLACEHOLDER);
+
+        const woundedText = formatOptionalNumber(rr.capturedWoundedCount);
+        const woundedSub = rr.woundedTroopTypeCount > 0
+          ? `${numberFormatter.format(rr.woundedTroopTypeCount)} birlik türünde yaralı`
+          : (rr.captureStatus === "Partial" ? "Kısmi yakalama" : "Yaralı kaydı yok");
+        setSummary(els.summaryWoundedTotal, els.summaryWoundedSub, woundedText, woundedSub, woundedText === EMPTY_PLACEHOLDER);
+
+        const nonWoundedText = formatOptionalNumber(rr.capturedNonWoundedCount);
+        setSummary(els.summaryNonWoundedTotal, els.summaryNonWoundedSub, nonWoundedText, "Düzenli − Yaralı", nonWoundedText === EMPTY_PLACEHOLDER);
+      }
+
+      // Prisoners (strictly separate; never fabricate 0 for V1/V2 or Unavailable!)
+      let prisonerTabCount = EMPTY_PLACEHOLDER;
+      if (!pr || pr.dataAvailability === "notIncludedInSchema") {
+        setSummary(els.summaryPrisonerTotal, els.summaryPrisonerSub, EMPTY_PLACEHOLDER, "Mevcut sürümde yok", true);
+      } else if (pr.captureStatus === "Unavailable") {
+        setSummary(els.summaryPrisonerTotal, els.summaryPrisonerSub, EMPTY_PLACEHOLDER, "Şu anda alınamıyor", true);
+      } else {
+        const prTotalText = formatOptionalNumber(pr.capturedTotalCount);
+        prisonerTabCount = prTotalText;
+        let prSub;
+        if (pr.captureStatus === "Partial") {
+          prSub = `Kısmi · ${numberFormatter.format(pr.distinctPrisonerTypeCount)} esir türü`;
+        } else if (pr.capturedTotalCount === 0) {
+          prSub = "Esir bulunmuyor";
+        } else {
+          prSub = `${numberFormatter.format(pr.distinctPrisonerTypeCount)} farklı esir türü`;
+        }
+        setSummary(els.summaryPrisonerTotal, els.summaryPrisonerSub, prTotalText, prSub, prTotalText === EMPTY_PLACEHOLDER);
+      }
+
+      const armyTabCount = rr && rr.dataAvailability === "included" && rr.captureStatus !== "Unavailable"
+        ? formatOptionalNumber(rr.capturedTotalCount)
+        : EMPTY_PLACEHOLDER;
+      const woundedTabCount = rr && rr.dataAvailability === "included" && rr.captureStatus !== "Unavailable"
+        ? formatOptionalNumber(rr.capturedWoundedCount)
+        : EMPTY_PLACEHOLDER;
+
+      setTabCounts(armyTabCount, woundedTabCount, prisonerTabCount);
+    }
+
+    function setSummary(valueEl, subEl, valueText, subText, muted) {
+      if (valueEl) {
+        valueEl.textContent = valueText;
+        valueEl.classList.toggle("is-muted", Boolean(muted));
+      }
+      if (subEl) {
+        subEl.textContent = subText;
+      }
+    }
+
+    function setTabCounts(armyText, woundedText, prisonerText) {
+      if (els.tabArmyCount) els.tabArmyCount.textContent = armyText;
+      if (els.tabWoundedCount) els.tabWoundedCount.textContent = woundedText;
+      if (els.tabPrisonersCount) els.tabPrisonersCount.textContent = prisonerText;
+    }
+
+    function renderNotices(details, tabState) {
+      if (!els.notices) return;
+      const notices = [];
+
+      if (loadError) {
+        notices.push({ variant: "error", text: loadError });
+      }
+
+      if (details && details.hasActiveCampaign) {
+        if (details.isStale || details.dataFreshness === "stale") {
+          notices.push({
+            variant: "warn",
+            text: `Son alınan veri — güncel değil. Yakalama zamanı: ${formatTimestamp(details.capturedAtUtc)}`
+          });
+        }
+
+        if (details.isDemo || details.dataFreshness === "demo") {
+          notices.push({
+            variant: "info",
+            text: "Sentetik demo verisi görüntüleniyor; gerçek Bannerlord bağlantısı değildir."
+          });
+        }
+
+        if (details.metadataAvailable === false) {
+          notices.push({
+            variant: "info",
+            text: "Yerel oyun veri tabanı (GameData) yüklenemedi; birlikler ham kimlikleriyle (StringId) gösteriliyor."
+          });
+        }
+      }
+
+      if (tabState && tabState.statusNotice) {
+        notices.push(tabState.statusNotice);
+      }
+
+      els.notices.replaceChildren();
+      if (notices.length === 0) {
+        els.notices.hidden = true;
+        return;
+      }
+
+      for (let i = 0; i < notices.length; i += 1) {
+        const div = doc.createElement("div");
+        div.className = `roster-notice roster-notice--${notices[i].variant}`;
+        div.textContent = notices[i].text;
+        els.notices.appendChild(div);
+      }
+      els.notices.hidden = false;
+    }
+
+    function createCell(text, label, extraClass) {
+      const td = doc.createElement("td");
+      td.setAttribute("data-label", label);
+      if (extraClass) {
+        td.className = extraClass;
+      }
+      td.textContent = text;
+      return td;
+    }
+
+    function createTroopNameCell(entry, label) {
+      const td = doc.createElement("td");
+      td.setAttribute("data-label", label);
+      td.className = "is-primary-cell";
+
+      const wrap = doc.createElement("div");
+      wrap.className = "roster-troop-cell";
+
+      const nameSpan = doc.createElement("span");
+      nameSpan.className = "roster-troop-name";
+      nameSpan.textContent = entry.displayName || entry.troopStringId || EMPTY_PLACEHOLDER;
+      wrap.appendChild(nameSpan);
+
+      if (!entry.isMetadataResolved) {
+        const badge = doc.createElement("span");
+        badge.className = "roster-unresolved-pill";
+        badge.textContent = "Tanımlanamadı";
+        wrap.appendChild(badge);
+      }
+
+      td.appendChild(wrap);
+      return td;
+    }
+
+    function renderTableHeaders(columns) {
+      els.tableHead.replaceChildren();
+      const tr = doc.createElement("tr");
+      for (let i = 0; i < columns.length; i += 1) {
+        const th = doc.createElement("th");
+        th.setAttribute("scope", "col");
+        if (columns[i].numeric) {
+          th.className = "is-numeric";
+        }
+        th.textContent = columns[i].label;
+        tr.appendChild(th);
+      }
+      els.tableHead.appendChild(tr);
+    }
+
+    function renderActiveTable(details, tabState) {
+      if (els.capturePill) {
+        els.capturePill.className = `telemetry-tag telemetry-tag--${tabState.captureTagVariant}`;
+        els.capturePill.textContent = tabState.captureTagText;
+      }
+      if (els.tabContext) {
+        els.tabContext.textContent = tabState.contextText;
+      }
+
+      if (isLoading && !details) {
+        els.loadingState.hidden = false;
+        els.emptyState.hidden = true;
+        els.tableWrap.hidden = true;
+        if (els.resultMeta) els.resultMeta.textContent = "";
+        return;
+      }
+
+      els.loadingState.hidden = true;
+
+      if (!tabState.canShowRows) {
+        els.tableWrap.hidden = true;
+        els.emptyState.hidden = false;
+        els.emptyState.textContent = tabState.emptyMessage;
+        if (els.resultMeta) els.resultMeta.textContent = "";
+        return;
+      }
+
+      const sortValue = sortByTab[activeTab];
+      let sourceTotalTypes = 0;
+      let rows = [];
+
+      if (activeTab === "army") {
+        const allRegular = details.regularRoster.entries || [];
+        sourceTotalTypes = allRegular.length;
+        rows = filterAndSortRegularEntries(allRegular, {
+          search: searchQuery,
+          role: roleFilter,
+          sortBy: sortValue,
+          woundedOnly: false
+        });
+      } else if (activeTab === "wounded") {
+        const allWounded = (details.regularRoster.entries || []).filter((e) => e && e.woundedCount > 0);
+        sourceTotalTypes = allWounded.length;
+        rows = filterAndSortRegularEntries(details.regularRoster.entries || [], {
+          search: searchQuery,
+          role: roleFilter,
+          sortBy: sortValue,
+          woundedOnly: true
+        });
+      } else {
+        const allPrisoners = details.prisonerRoster.entries || [];
+        sourceTotalTypes = allPrisoners.length;
+        rows = filterAndSortPrisonerEntries(allPrisoners, {
+          search: searchQuery,
+          sortBy: sortValue
+        });
+      }
+
+      if (els.resultMeta) {
+        els.resultMeta.textContent = rows.length === sourceTotalTypes
+          ? `${numberFormatter.format(rows.length)} tür listeleniyor`
+          : `${numberFormatter.format(sourceTotalTypes)} türden ${numberFormatter.format(rows.length)} sonuç`;
+      }
+
+      if (rows.length === 0) {
+        els.tableWrap.hidden = true;
+        els.emptyState.hidden = false;
+        els.emptyState.textContent = "Arama veya filtre ölçütüne uyan birlik bulunamadı.";
+        return;
+      }
+
+      els.emptyState.hidden = true;
+      els.tableWrap.hidden = false;
+      els.tableBody.replaceChildren();
+
+      if (activeTab === "army") {
+        renderTableHeaders([
+          { label: "Birlik", numeric: false },
+          { label: "Rol", numeric: false },
+          { label: "Tür", numeric: false },
+          { label: "Kültür", numeric: false },
+          { label: "Seviye", numeric: true },
+          { label: "Sayı", numeric: true },
+          { label: "Yaralı", numeric: true },
+          { label: "Yaralı olmayan", numeric: true }
+        ]);
+
+        for (let i = 0; i < rows.length; i += 1) {
+          const entry = rows[i];
+          const tr = doc.createElement("tr");
+          tr.appendChild(createTroopNameCell(entry, "Birlik"));
+          tr.appendChild(createCell(formatTurkishRole(entry.troopRole), "Rol"));
+          tr.appendChild(createCell(formatTurkishKind(entry.troopKind), "Tür"));
+          tr.appendChild(createCell(formatOptionalText(entry.cultureDisplayName), "Kültür"));
+          tr.appendChild(createCell(formatTurkishTier(entry.tier), "Seviye", "is-numeric"));
+          tr.appendChild(createCell(formatOptionalNumber(entry.count), "Sayı", "is-numeric roster-num--total"));
+          tr.appendChild(
+            createCell(
+              formatOptionalNumber(entry.woundedCount),
+              "Yaralı",
+              entry.woundedCount > 0 ? "is-numeric roster-num--wounded" : "is-numeric is-muted"
+            )
+          );
+          tr.appendChild(createCell(formatOptionalNumber(entry.nonWoundedCount), "Yaralı olmayan", "is-numeric"));
+          els.tableBody.appendChild(tr);
+        }
+      } else if (activeTab === "wounded") {
+        renderTableHeaders([
+          { label: "Birlik", numeric: false },
+          { label: "Rol", numeric: false },
+          { label: "Kültür", numeric: false },
+          { label: "Seviye", numeric: true },
+          { label: "Toplam", numeric: true },
+          { label: "Yaralı", numeric: true },
+          { label: "Yaralı olmayan", numeric: true }
+        ]);
+
+        for (let i = 0; i < rows.length; i += 1) {
+          const entry = rows[i];
+          const tr = doc.createElement("tr");
+          tr.appendChild(createTroopNameCell(entry, "Birlik"));
+          tr.appendChild(createCell(formatTurkishRole(entry.troopRole), "Rol"));
+          tr.appendChild(createCell(formatOptionalText(entry.cultureDisplayName), "Kültür"));
+          tr.appendChild(createCell(formatTurkishTier(entry.tier), "Seviye", "is-numeric"));
+          tr.appendChild(createCell(formatOptionalNumber(entry.count), "Toplam", "is-numeric roster-num--total"));
+          tr.appendChild(createCell(formatOptionalNumber(entry.woundedCount), "Yaralı", "is-numeric roster-num--wounded"));
+          tr.appendChild(createCell(formatOptionalNumber(entry.nonWoundedCount), "Yaralı olmayan", "is-numeric"));
+          els.tableBody.appendChild(tr);
+        }
+      } else {
+        renderTableHeaders([
+          { label: "Esir", numeric: false },
+          { label: "Tür", numeric: false },
+          { label: "Rol", numeric: false },
+          { label: "Kültür", numeric: false },
+          { label: "Seviye", numeric: true },
+          { label: "Esir sayısı", numeric: true }
+        ]);
+
+        for (let i = 0; i < rows.length; i += 1) {
+          const entry = rows[i];
+          const tr = doc.createElement("tr");
+          tr.appendChild(createTroopNameCell(entry, "Esir"));
+          tr.appendChild(createCell(formatTurkishKind(entry.troopKind), "Tür"));
+          tr.appendChild(createCell(formatTurkishRole(entry.troopRole), "Rol"));
+          tr.appendChild(createCell(formatOptionalText(entry.cultureDisplayName), "Kültür"));
+          tr.appendChild(createCell(formatTurkishTier(entry.tier), "Seviye", "is-numeric"));
+          tr.appendChild(createCell(formatOptionalNumber(entry.count), "Esir sayısı", "is-numeric roster-num--prisoner"));
+          els.tableBody.appendChild(tr);
+        }
+      }
+    }
+
+    function renderViewer() {
+      if (!isOpen) return;
+      syncTabsUi();
+      renderHeaderAndFreshness(currentDetails);
+      renderSummaryMetrics(currentDetails);
+      const tabState = resolveTabState(currentDetails, activeTab);
+      renderNotices(currentDetails, tabState);
+      renderActiveTable(currentDetails, tabState);
+    }
+
+    async function refreshDetails() {
+      if (!isOpen) return;
+      if (fetchInFlight) {
+        fetchQueued = true;
+        return;
+      }
+
+      fetchInFlight = true;
+      isLoading = true;
+      loadError = null;
+      if (!currentDetails) {
+        renderViewer();
+      }
+
+      try {
+        const response = await fetchFn("/api/snapshot/latest/roster-details", { cache: "no-store" });
+        if (!response || !response.ok) {
+          loadError = "Birlik detayları yerel sunucudan alınamadı.";
+        } else {
+          currentDetails = await response.json();
+          loadError = null;
+        }
+      } catch {
+        loadError = "Yerel sunucuya erişilemedi; son bilinen birlik görünümü korunuyor.";
+      } finally {
+        fetchInFlight = false;
+        isLoading = false;
+        if (isOpen) {
+          renderViewer();
+        }
+        if (fetchQueued && isOpen) {
+          fetchQueued = false;
+          await refreshDetails();
+        } else {
+          fetchQueued = false;
+        }
+      }
+    }
+
+    function openModal() {
+      if (isOpen) return;
+      isOpen = true;
+      els.backdrop.hidden = false;
+      els.trigger.setAttribute("aria-expanded", "true");
+      if (doc.body && doc.body.classList) {
+        doc.body.classList.add("modal-open");
+      }
+      renderViewer();
+      if (els.closeBtn && typeof els.closeBtn.focus === "function") {
+        els.closeBtn.focus();
+      } else if (typeof els.modal.focus === "function") {
+        els.modal.focus();
+      }
+      void refreshDetails();
+    }
+
+    function closeModal() {
+      if (!isOpen) return;
+      isOpen = false;
+      fetchQueued = false;
+      els.backdrop.hidden = true;
+      els.trigger.setAttribute("aria-expanded", "false");
+      if (doc.body && doc.body.classList) {
+        doc.body.classList.remove("modal-open");
+      }
+      if (typeof els.trigger.focus === "function") {
+        els.trigger.focus();
+      }
+    }
+
+    function selectTab(nextTab, moveFocus) {
+      if (nextTab !== "army" && nextTab !== "wounded" && nextTab !== "prisoners") {
+        return;
+      }
+      activeTab = nextTab;
+      renderViewer();
+      if (moveFocus) {
+        const target = tabs.find((t) => t.getAttribute("data-tab") === nextTab);
+        if (target && typeof target.focus === "function") {
+          target.focus();
+        }
+      }
+    }
+
+    function handleKeydown(event) {
+      if (!isOpen) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeModal();
+        return;
+      }
+
+      if (event.key === "Tab") {
+        const focusables = getFocusableElements();
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (event.shiftKey) {
+          if (doc.activeElement === first || doc.activeElement === els.modal) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (doc.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    }
+
+    function handleTabKeydown(event) {
+      const idx = tabs.indexOf(event.currentTarget);
+      if (idx < 0) return;
+      let nextIdx = -1;
+      if (event.key === "ArrowRight") {
+        nextIdx = (idx + 1) % tabs.length;
+      } else if (event.key === "ArrowLeft") {
+        nextIdx = (idx - 1 + tabs.length) % tabs.length;
+      } else if (event.key === "Home") {
+        nextIdx = 0;
+      } else if (event.key === "End") {
+        nextIdx = tabs.length - 1;
+      }
+      if (nextIdx >= 0) {
+        event.preventDefault();
+        selectTab(tabs[nextIdx].getAttribute("data-tab"), true);
+      }
+    }
+
+    els.trigger.addEventListener("click", openModal);
+    if (els.closeBtn) {
+      els.closeBtn.addEventListener("click", closeModal);
+    }
+    els.backdrop.addEventListener("click", (event) => {
+      if (event.target === els.backdrop) {
+        closeModal();
+      }
+    });
+    doc.addEventListener("keydown", handleKeydown);
+
+    for (let i = 0; i < tabs.length; i += 1) {
+      tabs[i].addEventListener("click", (event) => {
+        selectTab(event.currentTarget.getAttribute("data-tab"), false);
+      });
+      tabs[i].addEventListener("keydown", handleTabKeydown);
+    }
+
+    if (els.searchInput) {
+      els.searchInput.addEventListener("input", (event) => {
+        searchQuery = event.target.value || "";
+        renderViewer();
+      });
+    }
+
+    if (els.roleFilter) {
+      els.roleFilter.addEventListener("change", (event) => {
+        roleFilter = event.target.value || "all";
+        renderViewer();
+      });
+    }
+
+    if (els.sortSelect) {
+      els.sortSelect.addEventListener("change", (event) => {
+        sortByTab[activeTab] = event.target.value;
+        renderViewer();
+      });
+    }
+
+    return {
+      open: openModal,
+      close: closeModal,
+      isOpen: () => isOpen,
+      getActiveTab: () => activeTab,
+      selectTab: (tab) => selectTab(tab, false),
+      setDetailsForRender: (details) => {
+        currentDetails = details;
+        loadError = null;
+        isLoading = false;
+        renderViewer();
+      },
+      notifyServerStateChanged: (serverState) => {
+        const nextFingerprint = computeSnapshotFingerprint(serverState);
+        const changed = nextFingerprint !== lastFingerprint;
+        lastFingerprint = nextFingerprint;
+        if (!isOpen) return;
+        if (changed) {
+          void refreshDetails();
+        } else {
+          renderHeaderAndFreshness(currentDetails);
+        }
+      },
+      notifyTransportChanged: () => {
+        if (isOpen) {
+          renderHeaderAndFreshness(currentDetails);
+        }
+      }
+    };
+  }
+
   const exportsApi = {
     EMPTY_PLACEHOLDER,
     formatOptionalText,
@@ -311,7 +1405,16 @@
     formatSourceKind,
     formatAgeText,
     resolveDashboardPresentation,
-    resolveMetricHints
+    resolveMetricHints,
+    formatTurkishRole,
+    formatTurkishKind,
+    formatTurkishTier,
+    formatTurkishDiagnostic,
+    filterAndSortRegularEntries,
+    filterAndSortPrisonerEntries,
+    resolveTabState,
+    computeSnapshotFingerprint,
+    createRosterViewer
   };
 
   if (typeof module !== "undefined" && module.exports) {
@@ -360,6 +1463,13 @@
   let latestServerState = null;
   let transportState = { status: "connecting", awaitingStateSync: true };
   let reconnectTimer = null;
+
+  const rosterViewer = createRosterViewer({
+    doc: document,
+    win: window,
+    fetchFn: window.fetch.bind(window),
+    getTransportState: () => transportState
+  });
 
   function renderPresentation(presentation) {
     ui.modeBadge.className = `badge badge--${presentation.modeBadgeVariant}`;
@@ -522,6 +1632,9 @@
     const presentation = resolveDashboardPresentation(latestServerState, transportState);
     renderPresentation(presentation);
     renderMetrics(presentation);
+    if (rosterViewer) {
+      rosterViewer.notifyTransportChanged();
+    }
   }
 
   function applyServerState(nextState) {
@@ -530,6 +1643,9 @@
       transportState = { status: "connected", awaitingStateSync: false };
     }
     render();
+    if (rosterViewer) {
+      rosterViewer.notifyServerStateChanged(nextState);
+    }
   }
 
   async function fetchLatestState() {

@@ -21,7 +21,8 @@ public static class WebDashboardApp
         DashboardOptions? options = null,
         TimeProvider? timeProvider = null,
         int? portOverride = null,
-        string? contentRootOverride = null)
+        string? contentRootOverride = null,
+        IGameDataMetadataProvider? metadataProviderOverride = null)
     {
         var webOptions = new WebApplicationOptions
         {
@@ -50,6 +51,15 @@ public static class WebDashboardApp
         builder.Services.AddSingleton(effectiveOptions);
         builder.Services.AddSingleton(effectiveTimeProvider);
         builder.Services.AddSingleton<SnapshotStore>();
+        if (metadataProviderOverride is not null)
+        {
+            builder.Services.AddSingleton(metadataProviderOverride);
+        }
+        else
+        {
+            builder.Services.AddSingleton<IGameDataMetadataProvider, GameDataMetadataProvider>();
+        }
+        builder.Services.AddSingleton<IPartyRosterPresentationService, PartyRosterPresentationService>();
         builder.Services.AddHostedService<StalenessMonitorService>();
         builder.Services.AddSignalR().AddJsonProtocol(protocol =>
         {
@@ -124,6 +134,12 @@ public static class WebDashboardApp
         app.MapGet("/api/snapshot/latest", (SnapshotStore store) =>
         {
             return Results.Ok(store.GetCurrentState());
+        });
+
+        app.MapGet("/api/snapshot/latest/roster-details", (HttpContext httpContext, IPartyRosterPresentationService presentationService) =>
+        {
+            httpContext.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(presentationService.GetLatestRosterDetails());
         });
 
         app.MapPost("/api/snapshots", async (

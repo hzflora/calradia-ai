@@ -5,6 +5,7 @@ using System.Text.Json;
 using CalradiaAI.Contracts;
 using CalradiaAI.Web.Hubs;
 using CalradiaAI.Web.Models;
+using CalradiaAI.Web.Services;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
@@ -22,6 +23,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("GameBridge canlı → stale (veri koruması) → mainMenu (temizleme) geçişleri", () => CheckGameBridgeLiveStaleAndMainMenuTransitions(webContentRoot)),
     ("V1 ve V2 ingestion, store, SignalR, V1↔V2 geçişi, stale, temizleme ve maksimum boyut testleri", () => CheckV2RosterIngestionStoreSignalRAndLimits(webContentRoot)),
     ("V3 prisonerRoster ingestion, store, SignalR, V2↔V3 geçişi, stale, mainMenu temizleme ve 128 KiB boyut testleri", () => CheckV3PrisonerRosterIngestionStoreSignalRAndLimits(webContentRoot)),
+    ("Web-4 roster-details sunum API'si, GameData metadata çözümleme, V1/V2/V3 uyumluluğu ve güvenlik kontrolleri", () => RosterPresentationTests.RunAllAsync(webContentRoot)),
     ("Sunucu yeniden başlatmada SignalR kopma ve yeniden bağlanma", () => CheckSignalRDisconnectAndReconnect(webContentRoot)),
     ("Yerel olmayan Host ve Origin başlıklarının reddedilmesi", () => CheckLoopbackHostAndOriginGuards(webContentRoot))
 };
@@ -990,14 +992,16 @@ sealed class RunningDashboard : IAsyncDisposable
         string contentRoot,
         TimeProvider timeProvider,
         DashboardOptions? options = null,
-        int portOverride = 0)
+        int portOverride = 0,
+        IGameDataMetadataProvider? metadataProviderOverride = null)
     {
         var app = WebDashboardApp.Create(
             args: ["--logging:loglevel:default=Warning"],
             options: options ?? new DashboardOptions(),
             timeProvider: timeProvider,
             portOverride: portOverride,
-            contentRootOverride: contentRoot);
+            contentRootOverride: contentRoot,
+            metadataProviderOverride: metadataProviderOverride);
 
         await app.StartAsync();
         var addresses = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses;

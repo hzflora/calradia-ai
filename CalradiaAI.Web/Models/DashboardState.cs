@@ -31,4 +31,5 @@ public sealed record DashboardOptions
 {
     public TimeSpan StaleAfter { get; init; } = TimeSpan.FromSeconds(10);
     public TimeSpan MonitorPollInterval { get; init; } = TimeSpan.FromMilliseconds(500);
+    public string? GameDataFilePath { get; init; }
 }

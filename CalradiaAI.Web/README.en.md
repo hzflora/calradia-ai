@@ -1,69 +1,48 @@
-# CalradiaAI.Web — Local Command Dashboard & Snapshot Receiver (English Counterpart)
+# CalradiaAI.Web — Local Command Dashboard & Interactive Party Roster Viewer (English Counterpart)
 
-> Note: This is the English technical counterpart to [README.md](README.md) (original Turkish Web-1 MVP README, preserved untouched). It documents current V1 + V2 snapshot ingestion behavior introduced in Contracts-2 & Web-3.
+> Note: This is the English technical counterpart to [README.md](README.md) (original Turkish Web-1 MVP README, preserved untouched). It documents current V1 + V2 + V3 snapshot ingestion and the **Web-4 Interactive Army, Wounded & Prisoner Viewer**.
 
 ## Overview & Technology Stack
 
 - **Backend:** ASP.NET Core 10 (`net10.0`), bound strictly to loopback `http://127.0.0.1:5187` with Host/Origin loopback guards.
-- **Contracts:** `CalradiaAI.Contracts` (`netstandard2.0`, zero external dependencies) supporting both **Schema V1** and **Schema V2**.
+- **Contracts:** `CalradiaAI.Contracts` (`netstandard2.0`, zero external dependencies) supporting **Schema V1**, **Schema V2**, and **Schema V3**.
+- **GameData Metadata:** Read-only reference to `CalradiaAI.GameData` (`net8.0`). `GameDataMetadataProvider` loads `%LOCALAPPDATA%\CalradiaAI\GameData\v1.4.8.119303\gamedata.json` **once** at startup into a singleton `ITroopRepository` (`TroopRepository`). Extraction is never invoked at startup, raw `gamedata.json` is never exposed statically, and missing/unreadable datasets degrade gracefully to canonical `StringId` fallback (`metadataAvailable: false`).
 - **Real-Time Hub:** SignalR (`/hubs/game`) broadcasting `StateSynced`, `SnapshotUpdated`, `ConnectionStateChanged`, and `StaleStateChanged`.
-- **Frontend:** Vanilla HTML/CSS/JavaScript (`wwwroot/`) with locally hosted `@microsoft/signalr` 8.0.7 (no external CDNs).
-- **Storage:** In-memory latest valid snapshot only (no database, no cloud services), with 10-second automatic staleness detection.
+- **Frontend:** Vanilla HTML/CSS/JavaScript (`wwwroot/`) with locally hosted `@microsoft/signalr` 8.0.7 (no frontend frameworks, no external CDNs, zero `innerHTML`).
+- **Storage:** Single in-memory `SnapshotStore` (latest valid snapshot only, no database, no cloud services) with 10-second automatic staleness detection.
 
 ## Endpoints
 
 | Endpoint | Method | Behavior |
 |---|---|---|
-| `/api/health` | `GET` | Returns service health, `supportedSchemaVersion` (`1`, backward-compatible), `latestSchemaVersion` (`2`), `supportedSchemaVersions` (`[1, 2]`), `maxV1PayloadBytes` (`16384`), `maxV2PayloadBytes` (`65536`), and current connection/stale state. |
-| `/api/snapshot/latest` | `GET` | Returns current `DashboardState` including the latest validated V1 or V2 snapshot. |
-| `/api/snapshots` | `POST` | Accepts both V1 and V2 JSON payloads, strictly validates schema and invariants, rejects invalid payloads without overwriting the last valid snapshot, updates `SnapshotStore`, and broadcasts over SignalR. |
+| `/api/health` | `GET` | Returns service health, `supportedSchemaVersion` (`1`), `latestSchemaVersion` (`3`), `supportedSchemaVersions` (`[1, 2, 3]`), `maxV1PayloadBytes` (`16384`), `maxV2PayloadBytes` (`65536`), `maxV3PayloadBytes` (`131072`), and current connection/stale state. |
+| `/api/snapshot/latest` | `GET` | Returns current `DashboardState` including the latest validated V1, V2, or V3 snapshot. |
+| `/api/snapshot/latest/roster-details` | `GET` | Read-only presentation endpoint (`Cache-Control: no-store`) returning localized regular-member and prisoner-roster DTOs resolved from `SnapshotStore` + singleton `ITroopRepository`. Never accepts client-supplied `StringId`s. |
+| `/api/snapshots` | `POST` | Accepts V1, V2, and V3 JSON payloads, strictly validates schema and invariants, rejects invalid payloads without overwriting the last valid snapshot, updates `SnapshotStore`, and broadcasts over SignalR. |
 | `/hubs/game` | SignalR | Pushes initial `StateSynced` on connect and live updates on snapshot/connection/stale transitions. |
 
-## V1 & V2 Ingestion, Serialization, and Backward Compatibility
+## Interactive Party Roster Viewer (Web-4)
 
-- **Single Endpoint Routing:** `POST /api/snapshots` dispatches validation based on `schemaVersion` (`1` or `2`). Unsupported versions (e.g., `0`, `3`) are rejected with HTTP `400 Bad Request`.
-- **Strict Property Whitelists:** Unknown or duplicate JSON properties are rejected at root, `roster`, and `roster.entries[]` levels. Sending `"roster"` on a `schemaVersion: 1` payload is rejected (V1 is never silently reinterpreted as V2).
-- **Version-Aware Output Serialization (`CampaignSnapshotJsonConverter`):** Registered on both ASP.NET Core HTTP JSON and SignalR JSON protocols:
-  - **V1 snapshots** emit the exact 10 V1 properties (preserving explicit `null` on nullable V1 fields) and **never** emit `"roster": null`.
-  - **V2 snapshots** emit all 10 summary fields plus the `"roster"` object (`captureStatus` as `"Complete"`, `"Partial"`, or `"Unavailable"`).
-- **Dashboard Compatibility:** Existing `wwwroot/app.js` consumes the preserved summary fields (`schemaVersion`, `source`, `gameState`, `playerName`, `clanName`, `culture`, `gold`, `troopCount`) and safely ignores the additional V2 `roster` property without UI regressions.
-- **State Transitions:** `SnapshotStore` deep-clones V2 rosters cleanly, preserves V2 rosters during 10-second `stale` transitions, supports seamless V1 ↔ V2 replacement, and clears active snapshots on `mainMenu` (`waiting`) or `disconnected` (`disconnected`).
-
-## Example V2 Snapshot Payload
-
-```json
-{
-  "schemaVersion": 2,
-  "sessionId": "gb-v2-session",
-  "capturedAtUtc": "2026-12-16T12:00:00Z",
-  "source": "gameBridge",
-  "gameState": "campaign",
-  "playerName": "Geralt",
-  "clanName": "of Rivia",
-  "culture": "empire",
-  "gold": 250000,
-  "troopCount": 29,
-  "roster": {
-    "captureStatus": "Complete",
-    "entries": [
-      { "troopStringId": "main_hero", "count": 1, "woundedCount": 0 },
-      { "troopStringId": "imperial_legionary", "count": 18, "woundedCount": 3 },
-      { "troopStringId": "battanian_fian_champion", "count": 10, "woundedCount": 1 }
-    ],
-    "capturedTotalCount": 29,
-    "capturedWoundedCount": 4,
-    "diagnosticCodes": []
-  }
-}
-```
+- Clicking (or activating via `Enter`/`Space`) the **Birlik Üyeleri** metric card opens a single responsive, accessible modal dialog (`role="dialog"`, `aria-modal="true"`, focus trap, `Escape` close, backdrop close, focus restoration, body scroll lock).
+- Contains three independent views switched via accessible tabs (`role="tablist"`, click + `ArrowLeft`/`ArrowRight`/`Home`/`End`):
+  1. **Ordum:** All captured regular party members (`Birlik`, `Rol`, `Tür`, `Kültür`, `Seviye`, `Sayı`, `Yaralı`, `Yaralı olmayan` where `NonWoundedCount = Count - WoundedCount`).
+  2. **Yaralılar:** Filtered view of regular party members with `WoundedCount > 0` (sorted by wounded count descending; strictly excludes prisoners).
+  3. **Esirler:** Separate V3 `PrisonerRoster` view (`Esir`, `Tür`, `Rol`, `Kültür`, `Seviye`, `Esir sayısı`; never shows wounded/non-wounded prisoner columns; never merged into regular `TroopCount`).
+- **Unavailable ≠ Zero:**
+  - V1/V2 snapshots report `prisonerRoster.dataAvailability = "notIncludedInSchema"` and `capturedTotalCount = null` (UI displays `"—"` and `"Bu veri mevcut snapshot sürümünde bulunmuyor."` — never false `0`).
+  - V3 `Unavailable` reports `capturedTotalCount = null` (UI displays `"Esir verileri şu anda alınamıyor"`).
+  - V3 `Complete` with empty `entries` displays genuine `0` (`"Esir bulunmuyor"`).
+- **Client-Side Search, Role Filter & Sorting:** Search (Turkish name, `StringId`, Turkish culture), `TroopRole` filter (`Ordum`/`Yaralılar` only), and deterministic sorting run strictly client-side with zero per-keystroke HTTP calls while keeping summary totals anchored to the full captured roster.
+- **Live Updates:** Reuses the existing SignalR connection to refresh `/api/snapshot/latest/roster-details` only when the modal is open and the snapshot fingerprint changes (coalesced, zero background polling when closed).
 
 ## Request Size Limits
 
 | Scope | Limit | Enforcement Layer |
 |---|---:|---|
-| Transport ceiling (all requests) | **64 KiB** (`65,536` bytes) | Kestrel `MaxRequestBodySize`, `ContentLength` check, and `ReadBoundedBodyAsync` (returns HTTP `413` with `Connection: close`). |
-| V1 schema payloads | **16 KiB** (`16,384` bytes) | `SnapshotJsonParser` enforces `SnapshotConstants.MaxPayloadBytes` for `schemaVersion: 1` (returns HTTP `413`). |
-| V2 schema payloads | **64 KiB** (`65,536` bytes) | Covers worst-case max-bound V2 payload (`256` entries × `128`-char StringIds + `16` diagnostics × `64`-char codes + max envelope fields = `47,005` bytes measured, ~`39%` safety margin). |
+| Transport ceiling (all requests) | **128 KiB** (`131,072` bytes) | Kestrel `MaxRequestBodySize`, `ContentLength` check, and `ReadBoundedBodyAsync` (returns HTTP `413` with `Connection: close`). |
+| V1 schema payloads | **16 KiB** (`16,384` bytes) | `SnapshotJsonParser` enforces `SnapshotConstants.MaxPayloadBytes` (HTTP `413`). |
+| V2 schema payloads | **64 KiB** (`65,536` bytes) | `SnapshotJsonParser` enforces `SnapshotConstants.MaxV2PayloadBytes` (HTTP `413`). |
+| V3 schema payloads | **128 KiB** (`131,072` bytes) | Covers worst-case bounded V3 dual-roster payload (`88,885` bytes measured, `> 41 KiB` safety margin). |
 
 ## Running & Testing
 
@@ -71,8 +50,11 @@
 # Run local server (http://127.0.0.1:5187)
 dotnet run --project .\CalradiaAI.Web\CalradiaAI.Web.csproj
 
-# Build and execute Web automated tests
+# Build and execute Web backend + integration tests
 dotnet restore .\CalradiaAI.Web.Tests\CalradiaAI.Web.Tests.csproj
 dotnet build .\CalradiaAI.Web.Tests\CalradiaAI.Web.Tests.csproj -c Release --no-restore
 dotnet .\CalradiaAI.Web.Tests\bin\Release\net10.0\CalradiaAI.Web.Tests.dll
+
+# Execute Web frontend automated unit/DOM tests (Node.js, zero npm packages)
+node .\CalradiaAI.Web.Tests\roster-viewer.test.cjs
 ```
