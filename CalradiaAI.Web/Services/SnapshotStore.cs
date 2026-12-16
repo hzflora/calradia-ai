@@ -137,7 +137,8 @@ public sealed class SnapshotStore
         Culture = source.Culture,
         Gold = source.Gold,
         TroopCount = source.TroopCount,
-        Roster = CloneRoster(source.Roster)
+        Roster = CloneRoster(source.Roster),
+        PrisonerRoster = ClonePrisonerRoster(source.PrisonerRoster)
     };
 
     private static PartyRosterSnapshot? CloneRoster(PartyRosterSnapshot? source)
@@ -166,6 +167,34 @@ public sealed class SnapshotStore
             Entries = clonedEntries,
             CapturedTotalCount = source.CapturedTotalCount,
             CapturedWoundedCount = source.CapturedWoundedCount,
+            DiagnosticCodes = clonedDiagnostics
+        };
+    }
+
+    private static PrisonerRosterSnapshot? ClonePrisonerRoster(PrisonerRosterSnapshot? source)
+    {
+        if (source is null)
+        {
+            return null;
+        }
+
+        var clonedEntries = source.Entries is { Count: > 0 }
+            ? Array.AsReadOnly(source.Entries.Select(e => new PrisonerRosterEntry
+            {
+                TroopStringId = e.TroopStringId,
+                Count = e.Count
+            }).ToArray())
+            : (IReadOnlyList<PrisonerRosterEntry>)Array.Empty<PrisonerRosterEntry>();
+
+        var clonedDiagnostics = source.DiagnosticCodes is { Count: > 0 }
+            ? Array.AsReadOnly(source.DiagnosticCodes.ToArray())
+            : (IReadOnlyList<string>)Array.Empty<string>();
+
+        return new PrisonerRosterSnapshot
+        {
+            CaptureStatus = source.CaptureStatus,
+            Entries = clonedEntries,
+            CapturedTotalCount = source.CapturedTotalCount,
             DiagnosticCodes = clonedDiagnostics
         };
     }

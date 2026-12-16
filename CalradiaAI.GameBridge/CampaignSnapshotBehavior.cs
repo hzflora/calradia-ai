@@ -31,6 +31,7 @@ namespace CalradiaAI.GameBridge
         private bool _isReadyForLivePublish;
         private long _nextPeriodicPublishTick;
         private string _lastRosterWarningSignature;
+        private string _lastPrisonerWarningSignature;
 
         public CampaignSnapshotBehavior(
             Game game,
@@ -115,8 +116,9 @@ namespace CalradiaAI.GameBridge
                     return;
                 }
 
-                var snapshot = BuildCurrentSnapshotOnMainThread(logMissingWarnings: false, out _, out var rosterResult);
+                var snapshot = BuildCurrentSnapshotOnMainThread(logMissingWarnings: false, out _, out var rosterResult, out var prisonerResult);
                 LogPeriodicRosterCaptureState(snapshot, rosterResult);
+                LogPeriodicPrisonerCaptureState(prisonerResult);
                 _publisher.Enqueue(snapshot);
             }
             catch (Exception ex)
@@ -193,7 +195,7 @@ namespace CalradiaAI.GameBridge
 
                 _logger?.Debug("Snapshot hazırlanıyor. Tetikleyici=" + triggerEvent, _sessionId);
 
-                var snapshot = BuildCurrentSnapshotOnMainThread(logMissingWarnings: true, out var memberRoster, out var rosterResult);
+                var snapshot = BuildCurrentSnapshotOnMainThread(logMissingWarnings: true, out var memberRoster, out var rosterResult, out var prisonerResult);
 
                 var playerDisplay = snapshot.PlayerName ?? "mevcut değil";
                 var clanDisplay = snapshot.ClanName ?? "mevcut değil";
@@ -205,6 +207,7 @@ namespace CalradiaAI.GameBridge
                     _sessionId);
 
                 LogInitialRosterCaptureState(snapshot, rosterResult);
+                LogInitialPrisonerCaptureState(prisonerResult);
                 LogRosterDiagnostics(memberRoster);
 
                 _logged = true;
@@ -235,18 +238,21 @@ namespace CalradiaAI.GameBridge
         private CampaignSnapshot BuildCurrentSnapshotOnMainThread(
             bool logMissingWarnings,
             out TroopRoster memberRoster,
-            out PartyRosterCollectionResult rosterResult)
+            out PartyRosterCollectionResult rosterResult,
+            out PrisonerRosterCollectionResult prisonerResult)
         {
             var playerTroop = _game.PlayerTroop as CharacterObject;
             var hero = playerTroop?.HeroObject;
             var playerClan = Clan.PlayerClan;
             var mainParty = _campaign.MainParty;
             memberRoster = mainParty?.Party?.MemberRoster;
+            var prisonRoster = mainParty?.Party?.PrisonRoster;
 
             var rawPlayerName = hero?.Name?.ToString();
             var rawClanName = playerClan?.Name?.ToString();
             var rawGold = hero?.Gold;
             var rawTroopCount = memberRoster?.TotalManCount;
+            var rawPrisonerCount = prisonRoster?.TotalManCount;
 
             if (logMissingWarnings)
             {
@@ -256,6 +262,7 @@ namespace CalradiaAI.GameBridge
                 if (playerClan == null || string.IsNullOrWhiteSpace(rawClanName)) missingFields.Add("ClanName");
                 if (mainParty == null) missingFields.Add("MainParty");
                 if (memberRoster == null) missingFields.Add("MemberRoster");
+                if (prisonRoster == null) missingFields.Add("PrisonRoster");
 
                 if (missingFields.Count > 0)
                 {
@@ -271,6 +278,11 @@ namespace CalradiaAI.GameBridge
                 {
                     _logger?.Warn(FormattableString.Invariant($"Beklenmeyen negatif birlik sayısı okundu: {rawTroopCount.Value}"), _sessionId);
                 }
+
+                if (rawPrisonerCount.HasValue && rawPrisonerCount.Value < 0)
+                {
+                    _logger?.Warn(FormattableString.Invariant($"Unexpected negative prisoner count read from PrisonRoster: {rawPrisonerCount.Value}"), _sessionId);
+                }
             }
 
             string rosterReadError;
@@ -281,7 +293,15 @@ namespace CalradiaAI.GameBridge
                 sourceRosterAvailable: rawElements != null && rosterReadError == null,
                 unavailableReason: rosterReadError);
 
-            return CampaignSnapshotFactory.CreateActiveV2Snapshot(
+            string prisonerReadError;
+            var rawPrisoners = BannerlordPrisonerRosterAdapter.ReadPrisonerRosterOnMainThread(prisonRoster, out prisonerReadError);
+            prisonerResult = PrisonerRosterCollector.BuildPrisonerRosterSnapshot(
+                rawElements: rawPrisoners,
+                expectedTotalPrisoners: rawPrisonerCount,
+                sourceRosterAvailable: rawPrisoners != null && prisonerReadError == null,
+                unavailableReason: prisonerReadError);
+
+            return CampaignSnapshotFactory.CreateActiveV3Snapshot(
                 sessionId: _sessionId,
                 capturedAtUtc: DateTimeOffset.UtcNow,
                 gameState: SnapshotConstants.GameStateCampaign,
@@ -290,7 +310,8 @@ namespace CalradiaAI.GameBridge
                 culture: null,
                 gold: rawGold,
                 troopCount: rawTroopCount,
-                roster: rosterResult.Roster);
+                roster: rosterResult.Roster,
+                prisonerRoster: prisonerResult.PrisonerRoster);
         }
 
         private void LogInitialRosterCaptureState(CampaignSnapshot snapshot, PartyRosterCollectionResult rosterResult)
@@ -374,7 +395,92 @@ namespace CalradiaAI.GameBridge
 
             for (var i = 0; i < rosterResult.DetailLogs.Count; i++)
             {
-                _logger.Debug("Roster detay: " + rosterResult.DetailLogs[i], _sessionId);
+                _logger.Debug("Roster detail: " + rosterResult.DetailLogs[i], _sessionId);
+            }
+        }
+
+        private void LogInitialPrisonerCaptureState(PrisonerRosterCollectionResult prisonerResult)
+        {
+            if (_logger == null || prisonerResult == null || prisonerResult.PrisonerRoster == null)
+            {
+                return;
+            }
+
+            var prisoners = prisonerResult.PrisonerRoster;
+            var statusName = PrisonerRosterCaptureStatuses.ToWireString(prisoners.CaptureStatus);
+            var codes = prisoners.DiagnosticCodes.Count > 0 ? string.Join(",", prisoners.DiagnosticCodes) : "-";
+
+            _logger.Debug(
+                FormattableString.Invariant(
+                    $"V3 prisoner roster captured | status={statusName} | types={prisoners.Entries.Count} | total={prisoners.CapturedTotalCount} | diagnostics={codes}"),
+                _sessionId);
+
+            LogPrisonerDetailLinesToDebug(prisonerResult);
+
+            if (prisonerResult.WarningSignature != null)
+            {
+                _lastPrisonerWarningSignature = prisonerResult.WarningSignature;
+                _logger.Warn(
+                    FormattableString.Invariant(
+                        $"V3 prisoner roster capture incomplete (status={statusName}, types={prisoners.Entries.Count}, total={prisoners.CapturedTotalCount}, diagnostics={codes}). Subsequent identical warnings will be logged to DEBUG only."),
+                    _sessionId);
+            }
+            else
+            {
+                _lastPrisonerWarningSignature = null;
+            }
+        }
+
+        private void LogPeriodicPrisonerCaptureState(PrisonerRosterCollectionResult prisonerResult)
+        {
+            if (_logger == null || prisonerResult == null || prisonerResult.PrisonerRoster == null)
+            {
+                return;
+            }
+
+            var prisoners = prisonerResult.PrisonerRoster;
+            if (prisonerResult.WarningSignature != null)
+            {
+                var statusName = PrisonerRosterCaptureStatuses.ToWireString(prisoners.CaptureStatus);
+                var codes = prisoners.DiagnosticCodes.Count > 0 ? string.Join(",", prisoners.DiagnosticCodes) : "-";
+
+                if (!string.Equals(_lastPrisonerWarningSignature, prisonerResult.WarningSignature, StringComparison.Ordinal))
+                {
+                    _lastPrisonerWarningSignature = prisonerResult.WarningSignature;
+                    _logger.Warn(
+                        FormattableString.Invariant(
+                            $"V3 prisoner roster warning (status={statusName}, types={prisoners.Entries.Count}, total={prisoners.CapturedTotalCount}, diagnostics={codes}). Subsequent identical warnings will be logged to DEBUG only."),
+                        _sessionId);
+                    LogPrisonerDetailLinesToDebug(prisonerResult);
+                }
+                else
+                {
+                    _logger.Debug(
+                        FormattableString.Invariant(
+                            $"V3 prisoner roster warning continues (status={statusName}, types={prisoners.Entries.Count}, total={prisoners.CapturedTotalCount}, diagnostics={codes})."),
+                        _sessionId);
+                }
+            }
+            else if (_lastPrisonerWarningSignature != null)
+            {
+                _lastPrisonerWarningSignature = null;
+                _logger.Info(
+                    FormattableString.Invariant(
+                        $"V3 prisoner roster capture recovered (Complete, types={prisoners.Entries.Count}, total={prisoners.CapturedTotalCount})."),
+                    _sessionId);
+            }
+        }
+
+        private void LogPrisonerDetailLinesToDebug(PrisonerRosterCollectionResult prisonerResult)
+        {
+            if (_logger == null || prisonerResult == null || prisonerResult.DetailLogs == null)
+            {
+                return;
+            }
+
+            for (var i = 0; i < prisonerResult.DetailLogs.Count; i++)
+            {
+                _logger.Debug("Prisoner roster detail: " + prisonerResult.DetailLogs[i], _sessionId);
             }
         }
 

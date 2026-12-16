@@ -6,7 +6,8 @@ namespace CalradiaAI.Contracts
 {
     /// <summary>
     /// Zero-dependency, version-aware RFC 8259 JSON serializer for <see cref="CampaignSnapshot"/>.
-    /// Guarantees V1 snapshots omit the <c>roster</c> property completely while V2 snapshots include it.
+    /// Guarantees V1 omits <c>roster</c> and <c>prisonerRoster</c>, V2 includes <c>roster</c> and omits <c>prisonerRoster</c>,
+    /// and V3 includes both <c>roster</c> and <c>prisonerRoster</c>.
     /// </summary>
     public static class CampaignSnapshotSerializer
     {
@@ -17,9 +18,16 @@ namespace CalradiaAI.Contracts
                 throw new ArgumentNullException(nameof(snapshot));
             }
 
-            var initialCapacity = snapshot.SchemaVersion >= SnapshotConstants.SchemaVersionV2 && snapshot.Roster is not null
-                ? 512 + ((snapshot.Roster.Entries?.Count ?? 0) * 80)
-                : 256;
+            var initialCapacity = 256;
+            if (snapshot.SchemaVersion >= SnapshotConstants.SchemaVersionV2 && snapshot.Roster is not null)
+            {
+                initialCapacity += 256 + ((snapshot.Roster.Entries?.Count ?? 0) * 80);
+            }
+
+            if (snapshot.SchemaVersion >= SnapshotConstants.SchemaVersionV3 && snapshot.PrisonerRoster is not null)
+            {
+                initialCapacity += 256 + ((snapshot.PrisonerRoster.Entries?.Count ?? 0) * 64);
+            }
 
             var sb = new StringBuilder(initialCapacity);
             sb.Append('{');
@@ -50,8 +58,88 @@ namespace CalradiaAI.Contracts
                 }
             }
 
+            if (snapshot.SchemaVersion >= SnapshotConstants.SchemaVersionV3)
+            {
+                sb.Append(',');
+                AppendJsonString(sb, "prisonerRoster");
+                sb.Append(':');
+                if (snapshot.PrisonerRoster is null)
+                {
+                    sb.Append("null");
+                }
+                else
+                {
+                    AppendPrisonerRoster(sb, snapshot.PrisonerRoster);
+                }
+            }
+
             sb.Append('}');
             return sb.ToString();
+        }
+
+        private static void AppendPrisonerRoster(StringBuilder sb, PrisonerRosterSnapshot prisonerRoster)
+        {
+            sb.Append('{');
+            AppendStringProperty(sb, "captureStatus", PrisonerRosterCaptureStatuses.ToWireString(prisonerRoster.CaptureStatus), first: true);
+
+            sb.Append(',');
+            AppendJsonString(sb, "entries");
+            sb.Append(':');
+            if (prisonerRoster.Entries is null)
+            {
+                sb.Append("null");
+            }
+            else
+            {
+                sb.Append('[');
+                for (var i = 0; i < prisonerRoster.Entries.Count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    var entry = prisonerRoster.Entries[i];
+                    if (entry is null)
+                    {
+                        sb.Append("null");
+                    }
+                    else
+                    {
+                        sb.Append('{');
+                        AppendStringProperty(sb, "troopStringId", entry.TroopStringId, first: true);
+                        AppendIntProperty(sb, "count", entry.Count);
+                        sb.Append('}');
+                    }
+                }
+                sb.Append(']');
+            }
+
+            AppendIntProperty(sb, "capturedTotalCount", prisonerRoster.CapturedTotalCount);
+
+            sb.Append(',');
+            AppendJsonString(sb, "diagnosticCodes");
+            sb.Append(':');
+            if (prisonerRoster.DiagnosticCodes is null)
+            {
+                sb.Append("null");
+            }
+            else
+            {
+                sb.Append('[');
+                for (var i = 0; i < prisonerRoster.DiagnosticCodes.Count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    var code = prisonerRoster.DiagnosticCodes[i];
+                    if (code is null)
+                    {
+                        sb.Append("null");
+                    }
+                    else
+                    {
+                        AppendJsonString(sb, code);
+                    }
+                }
+                sb.Append(']');
+            }
+
+            sb.Append('}');
         }
 
         private static void AppendRoster(StringBuilder sb, PartyRosterSnapshot roster)

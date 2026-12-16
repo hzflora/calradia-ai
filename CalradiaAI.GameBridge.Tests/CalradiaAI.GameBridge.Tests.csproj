@@ -14,6 +14,7 @@
   <ItemGroup>
     <Compile Include="..\CalradiaAI.GameBridge\GameBridgeLogger.cs" Link="GameBridgeLogger.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\PartyRosterCollector.cs" Link="PartyRosterCollector.cs" />
+    <Compile Include="..\CalradiaAI.GameBridge\PrisonerRosterCollector.cs" Link="PrisonerRosterCollector.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\CampaignSnapshotFactory.cs" Link="CampaignSnapshotFactory.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\SnapshotJsonSerializer.cs" Link="SnapshotJsonSerializer.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\SnapshotTransport.cs" Link="SnapshotTransport.cs" />

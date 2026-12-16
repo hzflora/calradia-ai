@@ -34,6 +34,11 @@ public static partial class SnapshotJsonParser
         "roster"
     };
 
+    private static readonly HashSet<string> AllowedV3Properties = new(AllowedV2Properties, StringComparer.Ordinal)
+    {
+        "prisonerRoster"
+    };
+
     private static readonly HashSet<string> AllowedRosterProperties = new(StringComparer.Ordinal)
     {
         "captureStatus",
@@ -48,6 +53,20 @@ public static partial class SnapshotJsonParser
         "troopStringId",
         "count",
         "woundedCount"
+    };
+
+    private static readonly HashSet<string> AllowedPrisonerRosterProperties = new(StringComparer.Ordinal)
+    {
+        "captureStatus",
+        "entries",
+        "capturedTotalCount",
+        "diagnosticCodes"
+    };
+
+    private static readonly HashSet<string> AllowedPrisonerRosterEntryProperties = new(StringComparer.Ordinal)
+    {
+        "troopStringId",
+        "count"
     };
 
     public static SnapshotParseResult ParseAndValidate(ReadOnlyMemory<byte> utf8Json, DateTimeOffset utcNow)
@@ -74,11 +93,11 @@ public static partial class SnapshotJsonParser
             return new SnapshotParseResult(null, ["Request body cannot be empty."]);
         }
 
-        if (utf8Json.Length > SnapshotConstants.MaxV2PayloadBytes)
+        if (utf8Json.Length > SnapshotConstants.MaxV3PayloadBytes)
         {
             return new SnapshotParseResult(
                 null,
-                [$"Request body cannot exceed {SnapshotConstants.MaxV2PayloadBytes} bytes."],
+                [$"Request body cannot exceed {SnapshotConstants.MaxV3PayloadBytes} bytes."],
                 PayloadTooLarge: true);
         }
 
@@ -126,7 +145,7 @@ public static partial class SnapshotJsonParser
             else if (!SnapshotConstants.IsSupportedSchemaVersion(schemaVersion))
             {
                 errors.Add(
-                    $"Unsupported schemaVersion: {schemaVersion}. Supported versions: {SnapshotConstants.SchemaVersionV1}, {SnapshotConstants.SchemaVersionV2}.");
+                    $"Unsupported schemaVersion: {schemaVersion}. Supported versions: {SnapshotConstants.SchemaVersionV1}, {SnapshotConstants.SchemaVersionV2}, {SnapshotConstants.SchemaVersionV3}.");
             }
             else
             {
@@ -140,9 +159,12 @@ public static partial class SnapshotJsonParser
                 }
             }
 
-            var allowedRoot = schemaVersion == SnapshotConstants.SchemaVersionV2
-                ? AllowedV2Properties
-                : AllowedV1Properties;
+            var allowedRoot = schemaVersion switch
+            {
+                SnapshotConstants.SchemaVersionV3 => AllowedV3Properties,
+                SnapshotConstants.SchemaVersionV2 => AllowedV2Properties,
+                _ => AllowedV1Properties
+            };
 
             foreach (var propName in properties.Keys)
             {
@@ -164,9 +186,16 @@ public static partial class SnapshotJsonParser
             TryReadOptionalInt(properties, "troopCount", errors, out var troopCount);
 
             PartyRosterSnapshot? roster = null;
-            if (schemaVersion == SnapshotConstants.SchemaVersionV2)
+            PrisonerRosterSnapshot? prisonerRoster = null;
+            if (schemaVersion == SnapshotConstants.SchemaVersionV2 ||
+                schemaVersion == SnapshotConstants.SchemaVersionV3)
             {
-                roster = ParseRoster(properties, errors);
+                roster = ParseRoster(properties, schemaVersion, errors);
+            }
+
+            if (schemaVersion == SnapshotConstants.SchemaVersionV3)
+            {
+                prisonerRoster = ParsePrisonerRoster(properties, errors);
             }
 
             if (errors.Count > 0)
@@ -186,7 +215,8 @@ public static partial class SnapshotJsonParser
                 Culture = culture,
                 Gold = gold,
                 TroopCount = troopCount,
-                Roster = roster
+                Roster = roster,
+                PrisonerRoster = prisonerRoster
             };
 
             return new SnapshotParseResult(snapshot, Array.Empty<string>());
@@ -195,11 +225,12 @@ public static partial class SnapshotJsonParser
 
     private static PartyRosterSnapshot? ParseRoster(
         Dictionary<string, JsonElement> rootProperties,
+        int schemaVersion,
         List<string> errors)
     {
         if (!rootProperties.TryGetValue("roster", out var rosterElement))
         {
-            errors.Add("roster property is required for schemaVersion 2.");
+            errors.Add($"roster property is required for schemaVersion {schemaVersion}.");
             return null;
         }
 
@@ -241,7 +272,7 @@ public static partial class SnapshotJsonParser
         TryReadRequiredInt(props, "capturedWoundedCount", errors, out var capturedWoundedCount);
 
         var entries = ParseRosterEntries(props, errors);
-        var diagnosticCodes = ParseDiagnosticCodes(props, errors);
+        var diagnosticCodes = ParseDiagnosticCodes(props, "roster.diagnosticCodes", SnapshotConstants.MaxRosterDiagnosticCodes, errors);
 
         return new PartyRosterSnapshot
         {
@@ -251,6 +282,136 @@ public static partial class SnapshotJsonParser
             CapturedWoundedCount = capturedWoundedCount,
             DiagnosticCodes = diagnosticCodes
         };
+    }
+
+    private static PrisonerRosterSnapshot? ParsePrisonerRoster(
+        Dictionary<string, JsonElement> rootProperties,
+        List<string> errors)
+    {
+        if (!rootProperties.TryGetValue("prisonerRoster", out var prisonerElement))
+        {
+            errors.Add("prisonerRoster property is required for schemaVersion 3.");
+            return null;
+        }
+
+        if (prisonerElement.ValueKind != JsonValueKind.Object)
+        {
+            errors.Add("prisonerRoster property must be a JSON object.");
+            return null;
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var props = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+
+        foreach (var prop in prisonerElement.EnumerateObject())
+        {
+            if (!seen.Add(prop.Name))
+            {
+                errors.Add($"Duplicate JSON property in prisonerRoster: '{prop.Name}'.");
+                continue;
+            }
+
+            if (!AllowedPrisonerRosterProperties.Contains(prop.Name))
+            {
+                errors.Add($"Unknown or unsupported JSON property in prisonerRoster: '{prop.Name}'.");
+                continue;
+            }
+
+            props[prop.Name] = prop.Value;
+        }
+
+        TryReadRequiredString(props, "captureStatus", errors, out var statusRaw, "prisonerRoster.captureStatus");
+        PrisonerRosterCaptureStatus captureStatus = default;
+        if (!string.IsNullOrEmpty(statusRaw) &&
+            !PrisonerRosterCaptureStatuses.TryParse(statusRaw, out captureStatus))
+        {
+            errors.Add($"Invalid prisonerRoster.captureStatus '{statusRaw}'. Expected 'Complete', 'Partial', or 'Unavailable'.");
+        }
+
+        TryReadRequiredInt(props, "capturedTotalCount", errors, out var capturedTotalCount, "prisonerRoster.capturedTotalCount");
+
+        var entries = ParsePrisonerRosterEntries(props, errors);
+        var diagnosticCodes = ParseDiagnosticCodes(props, "prisonerRoster.diagnosticCodes", SnapshotConstants.MaxPrisonerDiagnosticCodes, errors);
+
+        return new PrisonerRosterSnapshot
+        {
+            CaptureStatus = captureStatus,
+            Entries = entries,
+            CapturedTotalCount = capturedTotalCount,
+            DiagnosticCodes = diagnosticCodes
+        };
+    }
+
+    private static IReadOnlyList<PrisonerRosterEntry> ParsePrisonerRosterEntries(
+        Dictionary<string, JsonElement> prisonerProps,
+        List<string> errors)
+    {
+        if (!prisonerProps.TryGetValue("entries", out var entriesEl))
+        {
+            errors.Add("prisonerRoster.entries property is required.");
+            return Array.Empty<PrisonerRosterEntry>();
+        }
+
+        if (entriesEl.ValueKind != JsonValueKind.Array)
+        {
+            errors.Add("prisonerRoster.entries must be a JSON array.");
+            return Array.Empty<PrisonerRosterEntry>();
+        }
+
+        var count = entriesEl.GetArrayLength();
+        if (count > SnapshotConstants.MaxPrisonerRosterEntries)
+        {
+            errors.Add($"prisonerRoster.entries cannot exceed {SnapshotConstants.MaxPrisonerRosterEntries} entries.");
+            return Array.Empty<PrisonerRosterEntry>();
+        }
+
+        if (count == 0)
+        {
+            return Array.Empty<PrisonerRosterEntry>();
+        }
+
+        var list = new List<PrisonerRosterEntry>(count);
+        var idx = 0;
+        foreach (var itemEl in entriesEl.EnumerateArray())
+        {
+            if (itemEl.ValueKind != JsonValueKind.Object)
+            {
+                errors.Add($"prisonerRoster.entries[{idx}] must be a JSON object.");
+                idx++;
+                continue;
+            }
+
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var entryProps = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+            foreach (var prop in itemEl.EnumerateObject())
+            {
+                if (!seen.Add(prop.Name))
+                {
+                    errors.Add($"Duplicate JSON property in prisonerRoster.entries[{idx}]: '{prop.Name}'.");
+                    continue;
+                }
+
+                if (!AllowedPrisonerRosterEntryProperties.Contains(prop.Name))
+                {
+                    errors.Add($"Unknown or unsupported JSON property in prisonerRoster.entries[{idx}]: '{prop.Name}'.");
+                    continue;
+                }
+
+                entryProps[prop.Name] = prop.Value;
+            }
+
+            TryReadRequiredString(entryProps, "troopStringId", errors, out var troopStringId, $"prisonerRoster.entries[{idx}].troopStringId");
+            TryReadRequiredInt(entryProps, "count", errors, out var entryCount, $"prisonerRoster.entries[{idx}].count");
+
+            list.Add(new PrisonerRosterEntry
+            {
+                TroopStringId = troopStringId,
+                Count = entryCount
+            });
+            idx++;
+        }
+
+        return Array.AsReadOnly(list.ToArray());
     }
 
     private static IReadOnlyList<PartyRosterEntry> ParseRosterEntries(
@@ -329,24 +490,26 @@ public static partial class SnapshotJsonParser
 
     private static IReadOnlyList<string> ParseDiagnosticCodes(
         Dictionary<string, JsonElement> rosterProps,
+        string fieldPath,
+        int maxCodes,
         List<string> errors)
     {
         if (!rosterProps.TryGetValue("diagnosticCodes", out var codesEl))
         {
-            errors.Add("roster.diagnosticCodes property is required.");
+            errors.Add($"{fieldPath} property is required.");
             return Array.Empty<string>();
         }
 
         if (codesEl.ValueKind != JsonValueKind.Array)
         {
-            errors.Add("roster.diagnosticCodes must be a JSON array.");
+            errors.Add($"{fieldPath} must be a JSON array.");
             return Array.Empty<string>();
         }
 
         var count = codesEl.GetArrayLength();
-        if (count > SnapshotConstants.MaxRosterDiagnosticCodes)
+        if (count > maxCodes)
         {
-            errors.Add($"roster.diagnosticCodes cannot exceed {SnapshotConstants.MaxRosterDiagnosticCodes} codes.");
+            errors.Add($"{fieldPath} cannot exceed {maxCodes} codes.");
             return Array.Empty<string>();
         }
 
@@ -361,7 +524,7 @@ public static partial class SnapshotJsonParser
         {
             if (el.ValueKind != JsonValueKind.String)
             {
-                errors.Add($"roster.diagnosticCodes[{idx}] must be a string.");
+                errors.Add($"{fieldPath}[{idx}] must be a string.");
             }
             else
             {

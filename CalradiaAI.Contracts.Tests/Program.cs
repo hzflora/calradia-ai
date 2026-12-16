@@ -39,7 +39,9 @@ internal static class Program
             ("23. Too many roster entries rejected", TestTooManyEntries),
             ("24. Excessively long, malformed, duplicate, or excessive diagnostic codes rejected", TestInvalidDiagnosticCodes),
             ("25. Unknown JSON properties rejected at root, roster, and entry levels + payload size measurements", TestUnknownJsonPropertiesAndMeasureSizes)
-        };
+        }
+        .Concat(PrisonerRosterContractTests.GetTests())
+        .ToArray();
 
         foreach (var (name, run) in tests)
         {

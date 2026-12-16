@@ -26,6 +26,7 @@ var tests = new (string Name, Action Run)[]
     ("LoopbackHttpSnapshotTransport gerçek CalradiaAI.Web /api/snapshots ile uçtan uca çalışır", CheckEndToEndLoopbackWithWebApi)
 }
 .Concat(PartyRosterCollectorTests.GetTests())
+.Concat(PrisonerRosterCollectorTests.GetTests())
 .ToArray();
 
 foreach (var test in tests)

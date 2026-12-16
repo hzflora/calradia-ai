@@ -2,7 +2,7 @@
 
 Singleplayer read-only telemetry module for **Mount & Blade II: Bannerlord `v1.4.8.119303`** (Compile Changeset `119303`).
 
-> Existing Turkish documentation is preserved untouched in [`README.md`](README.md). This English technical guide reflects the current **GameBridge-5 (Detailed Party Roster Collector)** implementation.
+> Existing Turkish documentation is preserved untouched in [`README.md`](README.md). This English technical guide reflects the current **GameBridge-6 (Separate Prisoner Roster & V3 Snapshot Publisher)** implementation.
 
 ## Responsibilities & Boundaries
 
@@ -15,39 +15,46 @@ Singleplayer read-only telemetry module for **Mount & Blade II: Bannerlord `v1.4
 
 Verified against `D:\SteamLibrary\steamapps\common\Mount & Blade II Bannerlord\bin\Win64_Shipping_Client\TaleWorlds.CampaignSystem.dll` (IL inspection and isolated `TroopRoster.CreateDummyTroopRoster()` execution):
 
-- **Main party roster:** `Campaign.MainParty.Party.MemberRoster` (`TaleWorlds.CampaignSystem.Roster.TroopRoster`). Prisoners (`PrisonRoster`) and other parties are excluded.
-- **Main-thread enumeration:** `MemberRoster.Count` + `MemberRoster.GetElementCopyAtIndex(int)` (reads the internal array directly without allocating a cached `MBList<TroopRosterElement>` on periodic ticks).
-- **Canonical troop ID:** `TroopRosterElement.Character.StringId` (ordinal, case-sensitive `MBObjectBase.StringId`). Localized display names are intentionally omitted from the V2 contract.
-- **Count semantics (1:1 with Contracts V2):**
+- **Main party regular member roster:** `Campaign.MainParty.Party.MemberRoster` (`TaleWorlds.CampaignSystem.Roster.TroopRoster`). Prisoners and other parties are excluded.
+- **Main party prisoner roster:** `Campaign.MainParty.Party.PrisonRoster` (and `MobileParty.PrisonRoster`, which delegates to `PartyBase.PrisonRoster`), also typed as `TroopRoster`. Verified via IL that `PartyBase.NumberOfPrisoners` delegates directly to `PrisonRoster.TotalManCount` (`_totalRegulars + _totalHeroes`) and `MobileParty.AddPrisoner` → `PartyBase.AddPrisoner` → `PrisonRoster.AddToCounts` takes no prisoner-specific wounded count parameter.
+- **Main-thread enumeration:** Both rosters are read via `Count` + `GetElementCopyAtIndex(int)` on Bannerlord's main thread (avoiding cached `MBList<TroopRosterElement>` allocations on periodic ticks).
+- **Canonical troop ID:** `TroopRosterElement.Character.StringId` (ordinal, case-sensitive `MBObjectBase.StringId`). Localized display names are intentionally omitted from Contracts V2/V3.
+- **Regular member count semantics (1:1 with Contracts `Roster`):**
   - `TroopRosterElement.Number` = **total** members of that troop stack, **including wounded** → maps to `PartyRosterEntry.Count`.
   - `TroopRosterElement.WoundedNumber` = **wounded subset** of `Number` (for heroes, Bannerlord's getter inspects `Character.HeroObject.IsWounded` and returns `1` or `0`) → maps to `PartyRosterEntry.WoundedCount`.
   - `HealthyCount = Count - WoundedCount` (derived via `PartyRosterEntry.GetHealthyCount()`).
   - `MemberRoster.TotalManCount` equals `sum(Number)` (including heroes and wounded, excluding prisoners) → preserved verbatim in parent `CampaignSnapshot.TroopCount`.
+- **Prisoner count semantics (1:1 with Contracts V3 `PrisonerRoster`):**
+  - `TroopRosterElement.Number` = total prisoners of that troop type → maps to `PrisonerRosterEntry.Count`.
+  - `PrisonRoster.TotalManCount` (identical to `PartyBase.NumberOfPrisoners`) is used to reconcile `PrisonerRoster.CapturedTotalCount`.
+  - Prisoner counts are **never** merged into `Roster` and **never** added to `CampaignSnapshot.TroopCount`.
+  - Prisoner wounded counts are intentionally omitted (not exposed by Bannerlord's prisoner APIs).
 
 ## Snapshot Publication & Lifecycle
 
-- **Active campaign snapshots:** Published every **4 seconds** (and immediately on `OnCharacterCreationIsOverEvent` / `OnGameLoadFinishedEvent`) using **schema version 2** (`schemaVersion: 2`) with an attached `PartyRosterSnapshot` (`roster`).
-- **Session-end (`mainMenu`):** On `OnGameEnd`, publishes a **schema version 1** `mainMenu` clearing snapshot (`roster` omitted) so the local Web backend transitions to `waiting` and clears active campaign state.
+- **Active campaign snapshots:** Published every **4 seconds** (and immediately on `OnCharacterCreationIsOverEvent` / `OnGameLoadFinishedEvent`) using **schema version 3** (`schemaVersion: 3`) with two independent collections: `roster` (`PartyRosterSnapshot`) and `prisonerRoster` (`PrisonerRosterSnapshot`).
+- **Session-end (`mainMenu`):** On `OnGameEnd`, publishes a **schema version 1** `mainMenu` clearing snapshot (`roster` and `prisonerRoster` omitted) so the local Web backend transitions to `waiting` and clears active campaign state (including any previous campaign's prisoners).
 - **Module unload (`OnSubModuleUnloaded`):** Deactivates the behavior without enqueueing a racy `disconnected` HTTP request; the Web backend's 10-second stale monitor handles abrupt game shutdown.
-- **Loopback transport:** `POST http://127.0.0.1:5187/api/snapshots` only (loopback-guarded), serialized via `CalradiaAI.Contracts.CampaignSnapshotSerializer` with version-aware UTF-8 payload limits (**16 KiB** for V1, **64 KiB** for V2).
+- **Loopback transport:** `POST http://127.0.0.1:5187/api/snapshots` only (loopback-guarded), serialized via `CalradiaAI.Contracts.CampaignSnapshotSerializer` with version-aware UTF-8 payload limits (**16 KiB** for V1, **64 KiB** for V2, **128 KiB** for V3).
 - **Non-blocking publisher:** Single-slot (`latest-snapshot-wins`) background worker thread with local `SnapshotValidator.Validate` gate, bounded exponential retry backoff on transient errors, and no infinite retry on HTTP `4xx`.
 
 ## Roster Aggregation, Capture Status & Limits
 
-`PartyRosterCollector` is completely TaleWorlds-free and operates on detached `RawRosterElement` structs captured on Bannerlord's main thread:
+`PartyRosterCollector` (regular members) and `PrisonerRosterCollector` (prisoners) are completely TaleWorlds-free and operate on detached primitive structs (`RawRosterElement` and `RawPrisonerElement`) captured on Bannerlord's main thread:
 
-- **Duplicate merging:** Duplicate ordinal `StringId` stacks sum `Count` and `WoundedCount` using `checked` arithmetic. Case differences (`Imperial_Recruit` vs `imperial_recruit`) are preserved separately.
+- **Duplicate merging:** Duplicate ordinal `StringId` stacks sum counts using `checked` arithmetic. Case differences (`Imperial_Recruit` vs `imperial_recruit`) are preserved separately.
 - **Deterministic ordering:** Output `Entries` are sorted by `TroopStringId` using `StringComparer.Ordinal`.
-- **Zero-count slots:** Empty slots (`Number == 0 && WoundedNumber == 0`) are ignored and omitted without degrading `Complete`.
-- **256-entry cap:** If distinct troop types exceed `SnapshotConstants.MaxRosterEntries` (`256`), the first 256 ordinal entries are kept, status becomes `Partial`, and `RosterEntrySkipped` + `RosterCaptureIncomplete` are emitted.
-- **Capture status rules:**
-  - `Complete`: `CapturedTotalCount == parent TroopCount`, no skipped/invalid entries, empty `DiagnosticCodes`.
-  - `Partial`: One or more invalid/missing/truncated entries or `CapturedTotalCount < parent TroopCount`; `CapturedTotalCount <= parent TroopCount` and non-empty `DiagnosticCodes`. Parent `TroopCount` is **never** overwritten with `CapturedTotalCount`.
-  - `Unavailable`: Source roster unavailable/failed, missing/invalid parent `TroopCount`, aggregation overflow (`RosterEntryAggregationOverflow`), or contradictory `CapturedTotalCount > parent TroopCount`; `Entries` is empty, totals are `0`, and `DiagnosticCodes` is non-empty.
+- **Zero-count slots:** Empty slots (`Number == 0`) are ignored and omitted without degrading `Complete`.
+- **Empty prisoner roster:** When `PrisonRoster` is read successfully and the player has `0` prisoners, `PrisonerRoster` is emitted as `Complete` with empty `Entries`, `CapturedTotalCount = 0`, and empty `DiagnosticCodes` (never `Unavailable`).
+- **256-entry cap (per roster):** Each roster independently caps at `256` unique `StringId`s (`MaxRosterEntries` / `MaxPrisonerRosterEntries`). Exceeding 256 keeps the first 256 ordinal entries, marks that roster `Partial`, and emits `EntrySkipped` + `CaptureIncomplete` diagnostic codes.
+- **Capture status rules (independent per roster):**
+  - `Complete`: `CapturedTotalCount` matches the verified Bannerlord total (`MemberRoster.TotalManCount` for `Roster`, `PrisonRoster.TotalManCount` for `PrisonerRoster`), no skipped/invalid entries, empty `DiagnosticCodes`.
+  - `Partial`: One or more invalid/missing/truncated entries or `CapturedTotalCount < expectedTotal`; non-empty `DiagnosticCodes`. Parent `TroopCount` is **never** overwritten with `CapturedTotalCount` and **never** includes prisoners.
+  - `Unavailable`: Source roster unavailable/failed, missing/invalid expected total, aggregation overflow, or contradictory `CapturedTotalCount > expectedTotal`; `Entries` is empty, totals are `0`, and `DiagnosticCodes` is non-empty.
 
 ## Threading Boundary & Logging
 
-- **Main thread (`BannerlordPartyRosterAdapter` + `CampaignSnapshotBehavior`):** Reads `Hero`, `Clan`, `MobileParty`, and `TroopRoster` strictly on Bannerlord's main thread and immediately detaches primitive values into `RawRosterElement[]` and `CampaignSnapshot`.
+- **Main thread (`BannerlordPartyRosterAdapter`, `BannerlordPrisonerRosterAdapter`, `CampaignSnapshotBehavior`):** Reads `Hero`, `Clan`, `MobileParty`, `MemberRoster`, and `PrisonRoster` strictly on Bannerlord's main thread and immediately detaches primitive values into `RawRosterElement[]`, `RawPrisonerElement[]`, and `CampaignSnapshot`.
 - **Background thread (`SnapshotPublisher` + `LoopbackHttpSnapshotTransport`):** Holds zero TaleWorlds references; performs validation, JSON serialization, and loopback HTTP I/O off the game thread.
 - **Dual logging (`GameBridgeLogger`):**
   - Native RGL log (`C:\ProgramData\Mount and Blade II Bannerlord\logs\rgl_log_*.txt`): preserves the `[CalradiaAI.GameBridge] Kampanya özeti | ...` line verbatim; deduplicates non-`Complete` roster warnings so consecutive identical warnings are logged once to RGL and subsequently only to DEBUG.

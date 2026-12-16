@@ -8,8 +8,9 @@ namespace CalradiaAI.Web.Services;
 /// <summary>
 /// Version-aware <see cref="JsonConverter{T}"/> for <see cref="CampaignSnapshot"/> used by ASP.NET Core
 /// HTTP JSON responses and SignalR hub broadcasts.
-/// Guarantees V1 snapshots emit the exact 10 V1 properties without adding <c>"roster": null</c>,
-/// while V2 snapshots include the full <c>roster</c> object.
+/// Guarantees V1 snapshots emit the exact 10 V1 properties without adding <c>"roster"</c> or <c>"prisonerRoster"</c>,
+/// V2 snapshots include <c>roster</c> without <c>"prisonerRoster"</c>,
+/// and V3 snapshots include both <c>roster</c> and <c>prisonerRoster</c>.
 /// </summary>
 public sealed class CampaignSnapshotJsonConverter : JsonConverter<CampaignSnapshot>
 {
@@ -62,6 +63,69 @@ public sealed class CampaignSnapshotJsonConverter : JsonConverter<CampaignSnapsh
             {
                 WriteRoster(writer, value.Roster);
             }
+        }
+
+        if (value.SchemaVersion >= SnapshotConstants.SchemaVersionV3)
+        {
+            writer.WritePropertyName("prisonerRoster");
+            if (value.PrisonerRoster is null)
+            {
+                writer.WriteNullValue();
+            }
+            else
+            {
+                WritePrisonerRoster(writer, value.PrisonerRoster);
+            }
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void WritePrisonerRoster(Utf8JsonWriter writer, PrisonerRosterSnapshot prisonerRoster)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("captureStatus", PrisonerRosterCaptureStatuses.ToWireString(prisonerRoster.CaptureStatus));
+
+        writer.WritePropertyName("entries");
+        if (prisonerRoster.Entries is null)
+        {
+            writer.WriteNullValue();
+        }
+        else
+        {
+            writer.WriteStartArray();
+            for (var i = 0; i < prisonerRoster.Entries.Count; i++)
+            {
+                var entry = prisonerRoster.Entries[i];
+                if (entry is null)
+                {
+                    writer.WriteNullValue();
+                    continue;
+                }
+
+                writer.WriteStartObject();
+                writer.WriteString("troopStringId", entry.TroopStringId);
+                writer.WriteNumber("count", entry.Count);
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+        }
+
+        writer.WriteNumber("capturedTotalCount", prisonerRoster.CapturedTotalCount);
+
+        writer.WritePropertyName("diagnosticCodes");
+        if (prisonerRoster.DiagnosticCodes is null)
+        {
+            writer.WriteNullValue();
+        }
+        else
+        {
+            writer.WriteStartArray();
+            for (var i = 0; i < prisonerRoster.DiagnosticCodes.Count; i++)
+            {
+                writer.WriteStringValue(prisonerRoster.DiagnosticCodes[i]);
+            }
+            writer.WriteEndArray();
         }
 
         writer.WriteEndObject();

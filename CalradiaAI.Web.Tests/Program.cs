@@ -21,6 +21,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("SignalR canlı güncelleme, 10 sn güncellik geçişi ve oturum temizleme", () => CheckSignalRLiveUpdatesStaleAndDisconnect(webContentRoot)),
     ("GameBridge canlı → stale (veri koruması) → mainMenu (temizleme) geçişleri", () => CheckGameBridgeLiveStaleAndMainMenuTransitions(webContentRoot)),
     ("V1 ve V2 ingestion, store, SignalR, V1↔V2 geçişi, stale, temizleme ve maksimum boyut testleri", () => CheckV2RosterIngestionStoreSignalRAndLimits(webContentRoot)),
+    ("V3 prisonerRoster ingestion, store, SignalR, V2↔V3 geçişi, stale, mainMenu temizleme ve 128 KiB boyut testleri", () => CheckV3PrisonerRosterIngestionStoreSignalRAndLimits(webContentRoot)),
     ("Sunucu yeniden başlatmada SignalR kopma ve yeniden bağlanma", () => CheckSignalRDisconnectAndReconnect(webContentRoot)),
     ("Yerel olmayan Host ve Origin başlıklarının reddedilmesi", () => CheckLoopbackHostAndOriginGuards(webContentRoot))
 };
@@ -36,9 +37,10 @@ static Task CheckDefaults()
     var defaults = new DashboardOptions();
     Require(defaults.StaleAfter == TimeSpan.FromSeconds(10), "Varsayılan güncellik eşiği 10 saniye olmalıdır.");
     Require(SnapshotConstants.SupportedSchemaVersion == 1, "Varsayılan V1 uyumlu şema sürümü 1 olmalıdır.");
-    Require(SnapshotConstants.LatestSchemaVersion == 2, "En güncel şema sürümü 2 olmalıdır.");
+    Require(SnapshotConstants.LatestSchemaVersion == 3, "En güncel şema sürümü 3 olmalıdır.");
     Require(SnapshotConstants.MaxPayloadBytes == 16 * 1024, "V1 maksimum gövde boyutu 16 KiB olmalıdır.");
     Require(SnapshotConstants.MaxV2PayloadBytes == 64 * 1024, "V2 maksimum gövde boyutu 64 KiB olmalıdır.");
+    Require(SnapshotConstants.MaxV3PayloadBytes == 128 * 1024, "V3 maksimum gövde boyutu 128 KiB olmalıdır.");
     Require(WebDashboardApp.DefaultHost == "127.0.0.1" && WebDashboardApp.DefaultPort == 5187,
         "Varsayılan yerel adres 127.0.0.1:5187 olmalıdır.");
     return Task.CompletedTask;
@@ -55,9 +57,10 @@ static async Task CheckHealthAndDashboardAssets(string contentRoot)
     using var healthDoc = JsonDocument.Parse(await health.Content.ReadAsStringAsync());
     Require(healthDoc.RootElement.GetProperty("status").GetString() == "ok", "Health status ok değil.");
     Require(healthDoc.RootElement.GetProperty("supportedSchemaVersion").GetInt32() == 1, "Şema sürümü yanlış.");
-    Require(healthDoc.RootElement.GetProperty("latestSchemaVersion").GetInt32() == 2, "Latest şema sürümü 2 değil.");
+    Require(healthDoc.RootElement.GetProperty("latestSchemaVersion").GetInt32() == 3, "Latest şema sürümü 3 değil.");
     Require(healthDoc.RootElement.GetProperty("maxV1PayloadBytes").GetInt32() == 16 * 1024, "maxV1PayloadBytes yanlış.");
     Require(healthDoc.RootElement.GetProperty("maxV2PayloadBytes").GetInt32() == 64 * 1024, "maxV2PayloadBytes yanlış.");
+    Require(healthDoc.RootElement.GetProperty("maxV3PayloadBytes").GetInt32() == 128 * 1024, "maxV3PayloadBytes yanlış.");
     Require(healthDoc.RootElement.GetProperty("connectionStatus").GetString() == ConnectionStatuses.Waiting,
         "Başlangıç bağlantı durumu waiting olmalıdır.");
 
@@ -488,7 +491,7 @@ static async Task CheckV2RosterIngestionStoreSignalRAndLimits(string contentRoot
         ("Duplicate TroopStringId", $$$"""{"schemaVersion":2,"sessionId":"gb-v2-live","capturedAtUtc":"{{{nowIso}}}","source":"gameBridge","gameState":"campaign","troopCount":10,"roster":{"captureStatus":"Complete","entries":[{"troopStringId":"imperial_recruit","count":5,"woundedCount":0},{"troopStringId":"imperial_recruit","count":5,"woundedCount":0}],"capturedTotalCount":10,"capturedWoundedCount":0,"diagnosticCodes":[]}}"""),
         ("Complete total mismatch", $$$"""{"schemaVersion":2,"sessionId":"gb-v2-live","capturedAtUtc":"{{{nowIso}}}","source":"gameBridge","gameState":"campaign","troopCount":12,"roster":{"captureStatus":"Complete","entries":[{"troopStringId":"imperial_recruit","count":10,"woundedCount":0}],"capturedTotalCount":10,"capturedWoundedCount":0,"diagnosticCodes":[]}}"""),
         ("Partial missing diagnostics", $$$"""{"schemaVersion":2,"sessionId":"gb-v2-live","capturedAtUtc":"{{{nowIso}}}","source":"gameBridge","gameState":"campaign","troopCount":12,"roster":{"captureStatus":"Partial","entries":[{"troopStringId":"imperial_recruit","count":10,"woundedCount":0}],"capturedTotalCount":10,"capturedWoundedCount":0,"diagnosticCodes":[]}}"""),
-        ("Unsupported schemaVersion 3", $$$"""{"schemaVersion":3,"sessionId":"gb-v2-live","capturedAtUtc":"{{{nowIso}}}","source":"gameBridge","gameState":"campaign","troopCount":0,"roster":{"captureStatus":"Complete","entries":[],"capturedTotalCount":0,"capturedWoundedCount":0,"diagnosticCodes":[]}}""")
+        ("Unsupported schemaVersion 4", $$$"""{"schemaVersion":4,"sessionId":"gb-v2-live","capturedAtUtc":"{{{nowIso}}}","source":"gameBridge","gameState":"campaign","troopCount":0,"roster":{"captureStatus":"Complete","entries":[],"capturedTotalCount":0,"capturedWoundedCount":0,"diagnosticCodes":[]}}""")
     };
 
     foreach (var (name, body) in invalidV2Payloads)
@@ -627,6 +630,256 @@ static async Task CheckV2RosterIngestionStoreSignalRAndLimits(string contentRoot
     Require(discEv.GetProperty("connectionStatus").GetString() == ConnectionStatuses.Disconnected &&
             !discEv.GetProperty("hasSnapshot").GetBoolean(),
         "V2 disconnected durumu yayınlanmadı.");
+}
+
+static async Task CheckV3PrisonerRosterIngestionStoreSignalRAndLimits(string contentRoot)
+{
+    var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 16, 16, 0, 0, TimeSpan.Zero));
+    var options = new DashboardOptions
+    {
+        StaleAfter = TimeSpan.FromSeconds(10),
+        MonitorPollInterval = TimeSpan.FromSeconds(1)
+    };
+
+    await using var server = await RunningDashboard.StartAsync(contentRoot, clock, options);
+    using var http = server.CreateHttpClient();
+    await using var hubClient = await SignalRTestClient.ConnectAsync(server.BaseUri);
+
+    await hubClient.WaitForInvocationAsync(GameHub.StateSyncedEvent, TimeSpan.FromSeconds(5));
+
+    // 1. Start with V2 snapshot (must omit prisonerRoster)
+    var v2 = new CampaignSnapshot
+    {
+        SchemaVersion = SnapshotConstants.SchemaVersionV2,
+        SessionId = "gb-v2-start",
+        CapturedAtUtc = clock.GetUtcNow(),
+        Source = SnapshotConstants.SourceGameBridge,
+        GameState = SnapshotConstants.GameStateCampaign,
+        PlayerName = "Geralt",
+        ClanName = "of Rivia",
+        Gold = 100_000,
+        TroopCount = 29,
+        Roster = new PartyRosterSnapshot
+        {
+            CaptureStatus = PartyRosterCaptureStatus.Complete,
+            Entries = new[]
+            {
+                new PartyRosterEntry { TroopStringId = "main_hero", Count = 1, WoundedCount = 0 },
+                new PartyRosterEntry { TroopStringId = "imperial_legionary", Count = 28, WoundedCount = 4 }
+            },
+            CapturedTotalCount = 29,
+            CapturedWoundedCount = 4,
+            DiagnosticCodes = Array.Empty<string>()
+        }
+    };
+
+    var postV2 = await PostJsonAsync(http, "/api/snapshots", CampaignSnapshotSerializer.Serialize(v2));
+    Require(postV2.StatusCode == HttpStatusCode.OK, "Initial V2 POST failed.");
+    var sigV2 = await hubClient.WaitForInvocationAsync(GameHub.SnapshotUpdatedEvent, TimeSpan.FromSeconds(5));
+    Require(!sigV2.GetProperty("snapshot").TryGetProperty("prisonerRoster", out _), "V2 SignalR payload must omit prisonerRoster.");
+
+    // 2. V2 -> V3 replacement: V3 with separate regular roster + prisoner roster (overlapping TroopStringId kept independent!)
+    var v3 = new CampaignSnapshot
+    {
+        SchemaVersion = SnapshotConstants.SchemaVersionV3,
+        SessionId = "gb-v3-live",
+        CapturedAtUtc = clock.GetUtcNow(),
+        Source = SnapshotConstants.SourceGameBridge,
+        GameState = SnapshotConstants.GameStateCampaign,
+        PlayerName = "Geralt",
+        ClanName = "of Rivia",
+        Culture = "empire",
+        Gold = 1_500_000_000,
+        TroopCount = 29,
+        Roster = new PartyRosterSnapshot
+        {
+            CaptureStatus = PartyRosterCaptureStatus.Complete,
+            Entries = new[]
+            {
+                new PartyRosterEntry { TroopStringId = "main_hero", Count = 1, WoundedCount = 0 },
+                new PartyRosterEntry { TroopStringId = "imperial_legionary", Count = 28, WoundedCount = 4 }
+            },
+            CapturedTotalCount = 29,
+            CapturedWoundedCount = 4,
+            DiagnosticCodes = Array.Empty<string>()
+        },
+        PrisonerRoster = new PrisonerRosterSnapshot
+        {
+            CaptureStatus = PrisonerRosterCaptureStatus.Complete,
+            Entries = new[]
+            {
+                new PrisonerRosterEntry { TroopStringId = "imperial_legionary", Count = 6 },
+                new PrisonerRosterEntry { TroopStringId = "looter", Count = 14 }
+            },
+            CapturedTotalCount = 20,
+            DiagnosticCodes = Array.Empty<string>()
+        }
+    };
+
+    var postV3 = await PostJsonAsync(http, "/api/snapshots", CampaignSnapshotSerializer.Serialize(v3));
+    Require(postV3.StatusCode == HttpStatusCode.OK, $"V3 POST failed: {(int)postV3.StatusCode}");
+
+    // Verify SignalR SnapshotUpdated carries both rosters independently without merging
+    var sigV3 = await hubClient.WaitForInvocationAsync(GameHub.SnapshotUpdatedEvent, TimeSpan.FromSeconds(5));
+    var sigV3Snap = sigV3.GetProperty("snapshot");
+    Require(sigV3Snap.GetProperty("schemaVersion").GetInt32() == 3 &&
+            sigV3Snap.GetProperty("troopCount").GetInt32() == 29,
+        "SignalR V3 schemaVersion or regular TroopCount corrupted.");
+    Require(sigV3Snap.GetProperty("roster").GetProperty("capturedTotalCount").GetInt32() == 29 &&
+            sigV3Snap.GetProperty("roster").GetProperty("entries").GetArrayLength() == 2,
+        "SignalR V3 regular roster was altered or merged with prisoners.");
+    var sigV3Pris = sigV3Snap.GetProperty("prisonerRoster");
+    Require(sigV3Pris.GetProperty("captureStatus").GetString() == "Complete" &&
+            sigV3Pris.GetProperty("capturedTotalCount").GetInt32() == 20 &&
+            sigV3Pris.GetProperty("entries").GetArrayLength() == 2,
+        "SignalR V3 prisonerRoster not preserved.");
+
+    // Verify /api/snapshot/latest and late-subscriber StateSynced preserve PrisonerRoster
+    using (var latestV3Doc = JsonDocument.Parse(await http.GetStringAsync("/api/snapshot/latest")))
+    {
+        var snap = latestV3Doc.RootElement.GetProperty("snapshot");
+        Require(snap.GetProperty("troopCount").GetInt32() == 29 &&
+                snap.GetProperty("roster").GetProperty("capturedTotalCount").GetInt32() == 29 &&
+                snap.GetProperty("prisonerRoster").GetProperty("capturedTotalCount").GetInt32() == 20,
+            "/api/snapshot/latest did not preserve independent V3 regular and prisoner totals.");
+    }
+
+    await using (var lateSubscriber = await SignalRTestClient.ConnectAsync(server.BaseUri))
+    {
+        var syncedV3 = await lateSubscriber.WaitForInvocationAsync(GameHub.StateSyncedEvent, TimeSpan.FromSeconds(5));
+        Require(syncedV3.GetProperty("snapshot").GetProperty("prisonerRoster").GetProperty("capturedTotalCount").GetInt32() == 20,
+            "Late SignalR subscriber StateSynced did not receive V3 prisonerRoster.");
+    }
+
+    // 3. Invalid V3 payloads rejected and must NOT overwrite last valid V3 snapshot
+    var nowIso = clock.GetUtcNow().ToString("O");
+    var invalidV3Cases = new (string Label, string Body)[]
+    {
+        ("Missing prisonerRoster", $$$"""{"schemaVersion":3,"sessionId":"gb-v3-live","capturedAtUtc":"{{{nowIso}}}","source":"gameBridge","gameState":"campaign","troopCount":0,"roster":{"captureStatus":"Complete","entries":[],"capturedTotalCount":0,"capturedWoundedCount":0,"diagnosticCodes":[]}}"""),
+        ("Duplicate prisoner StringId", $$$"""{"schemaVersion":3,"sessionId":"gb-v3-live","capturedAtUtc":"{{{nowIso}}}","source":"gameBridge","gameState":"campaign","troopCount":0,"roster":{"captureStatus":"Complete","entries":[],"capturedTotalCount":0,"capturedWoundedCount":0,"diagnosticCodes":[]},"prisonerRoster":{"captureStatus":"Complete","entries":[{"troopStringId":"looter","count":2},{"troopStringId":"looter","count":3}],"capturedTotalCount":5,"diagnosticCodes":[]}}"""),
+        ("Partial prisoner missing diagnostics", $$$"""{"schemaVersion":3,"sessionId":"gb-v3-live","capturedAtUtc":"{{{nowIso}}}","source":"gameBridge","gameState":"campaign","troopCount":0,"roster":{"captureStatus":"Complete","entries":[],"capturedTotalCount":0,"capturedWoundedCount":0,"diagnosticCodes":[]},"prisonerRoster":{"captureStatus":"Partial","entries":[{"troopStringId":"looter","count":2}],"capturedTotalCount":2,"diagnosticCodes":[]}}"""),
+        ("Unknown field in prisoner entry", $$$"""{"schemaVersion":3,"sessionId":"gb-v3-live","capturedAtUtc":"{{{nowIso}}}","source":"gameBridge","gameState":"campaign","troopCount":0,"roster":{"captureStatus":"Complete","entries":[],"capturedTotalCount":0,"capturedWoundedCount":0,"diagnosticCodes":[]},"prisonerRoster":{"captureStatus":"Complete","entries":[{"troopStringId":"looter","count":2,"woundedCount":0}],"capturedTotalCount":2,"diagnosticCodes":[]}}"""),
+        ("V2 carrying prisonerRoster", $$$"""{"schemaVersion":2,"sessionId":"gb-v2-bad","capturedAtUtc":"{{{nowIso}}}","source":"gameBridge","gameState":"campaign","troopCount":0,"roster":{"captureStatus":"Complete","entries":[],"capturedTotalCount":0,"capturedWoundedCount":0,"diagnosticCodes":[]},"prisonerRoster":{"captureStatus":"Complete","entries":[],"capturedTotalCount":0,"diagnosticCodes":[]}}""")
+    };
+
+    foreach (var (label, body) in invalidV3Cases)
+    {
+        var resp = await PostJsonAsync(http, "/api/snapshots", body);
+        Require(resp.StatusCode == HttpStatusCode.BadRequest, $"Invalid V3 case '{label}' expected 400, got {(int)resp.StatusCode}.");
+    }
+
+    using (var afterInvalidDoc = JsonDocument.Parse(await http.GetStringAsync("/api/snapshot/latest")))
+    {
+        var snap = afterInvalidDoc.RootElement.GetProperty("snapshot");
+        Require(snap.GetProperty("schemaVersion").GetInt32() == 3 &&
+                snap.GetProperty("prisonerRoster").GetProperty("capturedTotalCount").GetInt32() == 20,
+            "Invalid V3 payload overwrote last valid V3 snapshot.");
+    }
+
+    // 4. Stale V3 preserves both regular roster and prisoner roster
+    clock.Advance(TimeSpan.FromSeconds(11));
+    var staleV3 = await hubClient.WaitForInvocationAsync(GameHub.StaleStateChangedEvent, TimeSpan.FromSeconds(5));
+    Require(staleV3.GetProperty("connectionStatus").GetString() == ConnectionStatuses.Stale &&
+            staleV3.GetProperty("isStale").GetBoolean() &&
+            staleV3.GetProperty("snapshot").GetProperty("roster").GetProperty("capturedTotalCount").GetInt32() == 29 &&
+            staleV3.GetProperty("snapshot").GetProperty("prisonerRoster").GetProperty("capturedTotalCount").GetInt32() == 20,
+        "Stale V3 transition failed to preserve regular and prisoner rosters.");
+
+    // 5. Maximum valid V3 dual-roster payload (256+256 x 128-char IDs + 16+16 x 64-char diagnostics, ~90 KiB) accepted
+    var maxRegEntries = Enumerable.Range(0, SnapshotConstants.MaxRosterEntries)
+        .Select(i => new PartyRosterEntry
+        {
+            TroopStringId = $"r_{i:D3}_" + new string('x', SnapshotConstants.MaxTroopStringIdLength - 6),
+            Count = 2,
+            WoundedCount = 1
+        }).ToArray();
+    var maxPrisEntries = Enumerable.Range(0, SnapshotConstants.MaxPrisonerRosterEntries)
+        .Select(i => new PrisonerRosterEntry
+        {
+            TroopStringId = $"p_{i:D3}_" + new string('y', SnapshotConstants.MaxTroopStringIdLength - 6),
+            Count = 3
+        }).ToArray();
+    var maxDiags = Enumerable.Range(0, SnapshotConstants.MaxRosterDiagnosticCodes)
+        .Select(i => $"D_{i:D2}_" + new string('Z', SnapshotConstants.MaxDiagnosticCodeLength - 5))
+        .ToArray();
+
+    var maxV3 = new CampaignSnapshot
+    {
+        SchemaVersion = SnapshotConstants.SchemaVersionV3,
+        SessionId = "gb-v3-max",
+        CapturedAtUtc = clock.GetUtcNow(),
+        Source = SnapshotConstants.SourceGameBridge,
+        GameState = SnapshotConstants.GameStateCampaign,
+        PlayerName = "Geralt",
+        ClanName = "of Rivia",
+        Gold = 500,
+        TroopCount = maxRegEntries.Length * 2,
+        Roster = new PartyRosterSnapshot
+        {
+            CaptureStatus = PartyRosterCaptureStatus.Complete,
+            Entries = maxRegEntries,
+            CapturedTotalCount = maxRegEntries.Length * 2,
+            CapturedWoundedCount = maxRegEntries.Length,
+            DiagnosticCodes = maxDiags
+        },
+        PrisonerRoster = new PrisonerRosterSnapshot
+        {
+            CaptureStatus = PrisonerRosterCaptureStatus.Complete,
+            Entries = maxPrisEntries,
+            CapturedTotalCount = maxPrisEntries.Length * 3,
+            DiagnosticCodes = maxDiags
+        }
+    };
+    var maxV3Json = CampaignSnapshotSerializer.Serialize(maxV3);
+    var postMaxV3 = await PostJsonAsync(http, "/api/snapshots", maxV3Json);
+    Require(postMaxV3.StatusCode == HttpStatusCode.OK,
+        $"Max valid V3 payload ({Encoding.UTF8.GetByteCount(maxV3Json)} B) rejected: {(int)postMaxV3.StatusCode}");
+    var sigMaxV3 = await hubClient.WaitForInvocationAsync(GameHub.SnapshotUpdatedEvent, TimeSpan.FromSeconds(5));
+    Require(sigMaxV3.GetProperty("snapshot").GetProperty("prisonerRoster").GetProperty("entries").GetArrayLength() == SnapshotConstants.MaxPrisonerRosterEntries,
+        "Max V3 prisonerRoster did not propagate over SignalR.");
+
+    // 6. Oversized V3 payload (> 128 KiB) rejected with 413 Payload Too Large
+    var oversizedV3 = $$$"""{"schemaVersion":3,"sessionId":"gb-v3-big","capturedAtUtc":"{{{clock.GetUtcNow():O}}}","source":"gameBridge","gameState":"campaign","playerName":"{{{new string('Y', SnapshotConstants.MaxV3PayloadBytes + 1024)}}}","troopCount":0,"roster":{"captureStatus":"Complete","entries":[],"capturedTotalCount":0,"capturedWoundedCount":0,"diagnosticCodes":[]},"prisonerRoster":{"captureStatus":"Complete","entries":[],"capturedTotalCount":0,"diagnosticCodes":[]}}""";
+    var respV3TooLarge = await PostJsonAsync(http, "/api/snapshots", oversizedV3);
+    Require(respV3TooLarge.StatusCode == HttpStatusCode.RequestEntityTooLarge,
+        $"V3 payload > 128 KiB expected 413, got {(int)respV3TooLarge.StatusCode}.");
+
+    // 7. V3 -> V2 replacement clears prisonerRoster and omits "prisonerRoster" from output JSON
+    v2.CapturedAtUtc = clock.GetUtcNow();
+    v2.Gold = 8888;
+    var postBackV2 = await PostJsonAsync(http, "/api/snapshots", CampaignSnapshotSerializer.Serialize(v2));
+    Require(postBackV2.StatusCode == HttpStatusCode.OK, "V3 -> V2 replacement failed.");
+    await hubClient.WaitForInvocationAsync(GameHub.SnapshotUpdatedEvent, TimeSpan.FromSeconds(5));
+    using (var backV2Doc = JsonDocument.Parse(await http.GetStringAsync("/api/snapshot/latest")))
+    {
+        var snap = backV2Doc.RootElement.GetProperty("snapshot");
+        Require(snap.GetProperty("schemaVersion").GetInt32() == 2 &&
+                snap.GetProperty("gold").GetInt32() == 8888 &&
+                snap.TryGetProperty("roster", out _) &&
+                !snap.TryGetProperty("prisonerRoster", out _),
+            "V3 -> V2 replacement leaked prisonerRoster.");
+    }
+
+    // 8. Re-post V3 then clear with V1 mainMenu -> active V3 including prisonerRoster must be cleared completely
+    v3.CapturedAtUtc = clock.GetUtcNow();
+    await PostJsonAsync(http, "/api/snapshots", CampaignSnapshotSerializer.Serialize(v3));
+    await hubClient.WaitForInvocationAsync(GameHub.SnapshotUpdatedEvent, TimeSpan.FromSeconds(5));
+
+    var mainMenuV1 = new CampaignSnapshot
+    {
+        SchemaVersion = SnapshotConstants.SchemaVersionV1,
+        SessionId = "gb-v3-live",
+        CapturedAtUtc = clock.GetUtcNow(),
+        Source = SnapshotConstants.SourceGameBridge,
+        GameState = SnapshotConstants.GameStateMainMenu
+    };
+    var respMenu = await PostJsonAsync(http, "/api/snapshots", CampaignSnapshotSerializer.Serialize(mainMenuV1));
+    Require(respMenu.StatusCode == HttpStatusCode.OK, "V1 mainMenu clear after V3 failed.");
+    var menuEv = await hubClient.WaitForInvocationAsync(GameHub.SnapshotUpdatedEvent, TimeSpan.FromSeconds(5));
+    Require(menuEv.GetProperty("connectionStatus").GetString() == ConnectionStatuses.Waiting &&
+            !menuEv.GetProperty("hasSnapshot").GetBoolean() &&
+            menuEv.GetProperty("snapshot").ValueKind == JsonValueKind.Null,
+        "mainMenu did not clear active V3 snapshot and prisonerRoster.");
 }
 
 static async Task CheckSignalRDisconnectAndReconnect(string contentRoot)

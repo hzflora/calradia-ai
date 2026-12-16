@@ -282,9 +282,14 @@ namespace CalradiaAI.GameBridge
                         : FormattableString.Invariant(
                             $"{PartyRosterCaptureStatuses.ToWireString(snapshot.Roster.CaptureStatus)}:{snapshot.Roster.Entries.Count}/{snapshot.Roster.CapturedTotalCount}/{snapshot.Roster.CapturedWoundedCount}");
 
+                    var prisonerSummary = snapshot.PrisonerRoster == null
+                        ? "-"
+                        : FormattableString.Invariant(
+                            $"{PrisonerRosterCaptureStatuses.ToWireString(snapshot.PrisonerRoster.CaptureStatus)}:{snapshot.PrisonerRoster.Entries.Count}/{snapshot.PrisonerRoster.CapturedTotalCount}");
+
                     _logger?.Debug(
                         FormattableString.Invariant(
-                            $"Snapshot gönderildi (HTTP {result.HttpStatusCode ?? 200}) | v{snapshot.SchemaVersion} | state={snapshot.GameState} | gold={snapshot.Gold?.ToString(CultureInfo.InvariantCulture) ?? "null"} | troops={snapshot.TroopCount?.ToString(CultureInfo.InvariantCulture) ?? "null"} | roster={rosterSummary}"),
+                            $"Snapshot gönderildi (HTTP {result.HttpStatusCode ?? 200}) | v{snapshot.SchemaVersion} | state={snapshot.GameState} | gold={snapshot.Gold?.ToString(CultureInfo.InvariantCulture) ?? "null"} | troops={snapshot.TroopCount?.ToString(CultureInfo.InvariantCulture) ?? "null"} | roster={rosterSummary} | prisoners={prisonerSummary}"),
                         snapshot.SessionId);
                 }
 

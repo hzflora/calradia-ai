@@ -16,8 +16,13 @@ namespace CalradiaAI.Contracts
         public int? TroopCount { get; set; }
 
         /// <summary>
-        /// Detailed party member roster (present for schemaVersion 2; must remain null and omitted from JSON for schemaVersion 1).
+        /// Detailed party member roster (present for schemaVersion 2 and 3; must remain null and omitted from JSON for schemaVersion 1).
         /// </summary>
         public PartyRosterSnapshot? Roster { get; set; }
+
+        /// <summary>
+        /// Separate prisoner roster held by the player's main party (present for schemaVersion 3; must remain null and omitted from JSON for schemaVersion 1 and 2).
+        /// </summary>
+        public PrisonerRosterSnapshot? PrisonerRoster { get; set; }
     }
 }

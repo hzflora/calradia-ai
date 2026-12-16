@@ -7,6 +7,7 @@ namespace CalradiaAI.Contracts
     {
         public const int SchemaVersionV1 = 1;
         public const int SchemaVersionV2 = 2;
+        public const int SchemaVersionV3 = 3;
 
         /// <summary>
         /// Preserved at 1 for backward compatibility with existing GameBridge-4.1 V1 publishers.
@@ -16,10 +17,10 @@ namespace CalradiaAI.Contracts
         /// <summary>
         /// Latest campaign snapshot schema version supported by Contracts and Web ingestion.
         /// </summary>
-        public const int LatestSchemaVersion = SchemaVersionV2;
+        public const int LatestSchemaVersion = SchemaVersionV3;
 
         public static readonly IReadOnlyList<int> SupportedSchemaVersions =
-            Array.AsReadOnly(new[] { SchemaVersionV1, SchemaVersionV2 });
+            Array.AsReadOnly(new[] { SchemaVersionV1, SchemaVersionV2, SchemaVersionV3 });
 
         /// <summary>
         /// Maximum UTF-8 JSON payload size for V1 snapshots (16 KiB).
@@ -32,16 +33,25 @@ namespace CalradiaAI.Contracts
         /// </summary>
         public const int MaxV2PayloadBytes = 64 * 1024;
 
+        /// <summary>
+        /// Maximum UTF-8 JSON payload size for V3 snapshots carrying both regular member and prisoner rosters (128 KiB).
+        /// Covers worst-case V2 (~47.0 KiB) + worst-case 256 max-length prisoner entries + 16 diagnostics (~42.7 KiB) = ~89.7 KiB with >38 KiB safety margin.
+        /// </summary>
+        public const int MaxV3PayloadBytes = 128 * 1024;
+
         public const int MaxSessionIdLength = 64;
         public const int MaxNameLength = 80;
         public const int MaxCultureLength = 64;
         // Bannerlord Hero.Gold is System.Int32; allow the full non-negative Int32 range without artificial capping.
         public const int MaxGold = int.MaxValue;
         public const int MaxTroopCount = 100_000;
+        public const int MaxPrisonerCount = 100_000;
 
         public const int MaxRosterEntries = 256;
+        public const int MaxPrisonerRosterEntries = 256;
         public const int MaxTroopStringIdLength = 128;
         public const int MaxRosterDiagnosticCodes = 16;
+        public const int MaxPrisonerDiagnosticCodes = 16;
         public const int MaxDiagnosticCodeLength = 64;
 
         public const string SourceDemo = "demo";
@@ -60,10 +70,24 @@ namespace CalradiaAI.Contracts
         public static readonly TimeSpan MaxPastTimestampAge = TimeSpan.FromHours(24);
 
         public static bool IsSupportedSchemaVersion(int schemaVersion) =>
-            schemaVersion == SchemaVersionV1 || schemaVersion == SchemaVersionV2;
+            schemaVersion == SchemaVersionV1 ||
+            schemaVersion == SchemaVersionV2 ||
+            schemaVersion == SchemaVersionV3;
 
-        public static int GetMaxPayloadBytesForVersion(int schemaVersion) =>
-            schemaVersion == SchemaVersionV2 ? MaxV2PayloadBytes : MaxPayloadBytes;
+        public static int GetMaxPayloadBytesForVersion(int schemaVersion)
+        {
+            if (schemaVersion == SchemaVersionV3)
+            {
+                return MaxV3PayloadBytes;
+            }
+
+            if (schemaVersion == SchemaVersionV2)
+            {
+                return MaxV2PayloadBytes;
+            }
+
+            return MaxPayloadBytes;
+        }
 
         public static bool IsValidSource(string? source) =>
             string.Equals(source, SourceDemo, StringComparison.Ordinal) ||
@@ -107,7 +131,7 @@ namespace CalradiaAI.Contracts
             if (!SnapshotConstants.IsSupportedSchemaVersion(snapshot.SchemaVersion))
             {
                 errors.Add(
-                    $"Unsupported schemaVersion value: {snapshot.SchemaVersion}. Supported versions: {SnapshotConstants.SchemaVersionV1}, {SnapshotConstants.SchemaVersionV2}.");
+                    $"Unsupported schemaVersion value: {snapshot.SchemaVersion}. Supported versions: {SnapshotConstants.SchemaVersionV1}, {SnapshotConstants.SchemaVersionV2}, {SnapshotConstants.SchemaVersionV3}.");
             }
 
             ValidateSessionId(snapshot.SessionId, errors);
@@ -143,10 +167,25 @@ namespace CalradiaAI.Contracts
                 {
                     errors.Add("schemaVersion 1 snapshots must not include a roster payload.");
                 }
+
+                if (snapshot.PrisonerRoster is not null)
+                {
+                    errors.Add("schemaVersion 1 snapshots must not include a prisonerRoster payload.");
+                }
             }
             else if (snapshot.SchemaVersion == SnapshotConstants.SchemaVersionV2)
             {
                 ValidateRoster(snapshot, errors);
+
+                if (snapshot.PrisonerRoster is not null)
+                {
+                    errors.Add("schemaVersion 2 snapshots must not include a prisonerRoster payload.");
+                }
+            }
+            else if (snapshot.SchemaVersion == SnapshotConstants.SchemaVersionV3)
+            {
+                ValidateRoster(snapshot, errors);
+                ValidatePrisonerRoster(snapshot.PrisonerRoster, errors);
             }
 
             return new SnapshotValidationResult(errors);
@@ -157,7 +196,7 @@ namespace CalradiaAI.Contracts
             var roster = snapshot.Roster;
             if (roster is null)
             {
-                errors.Add("schemaVersion 2 snapshots require a roster object.");
+                errors.Add($"schemaVersion {snapshot.SchemaVersion} snapshots require a roster object.");
                 return;
             }
 
@@ -323,21 +362,140 @@ namespace CalradiaAI.Contracts
             }
         }
 
+        private static void ValidatePrisonerRoster(PrisonerRosterSnapshot? prisonerRoster, List<string> errors)
+        {
+            if (prisonerRoster is null)
+            {
+                errors.Add("schemaVersion 3 snapshots require a prisonerRoster object.");
+                return;
+            }
+
+            if (!PrisonerRosterCaptureStatuses.IsDefined(prisonerRoster.CaptureStatus))
+            {
+                errors.Add($"prisonerRoster.captureStatus has an invalid value: {(int)prisonerRoster.CaptureStatus}.");
+            }
+
+            if (prisonerRoster.CapturedTotalCount < 0 || prisonerRoster.CapturedTotalCount > SnapshotConstants.MaxPrisonerCount)
+            {
+                errors.Add($"prisonerRoster.capturedTotalCount must be between 0 and {SnapshotConstants.MaxPrisonerCount}.");
+            }
+
+            ValidateDiagnosticCodes(
+                prisonerRoster.DiagnosticCodes,
+                "prisonerRoster.diagnosticCodes",
+                SnapshotConstants.MaxPrisonerDiagnosticCodes,
+                errors);
+
+            var entries = prisonerRoster.Entries;
+            if (entries is null)
+            {
+                errors.Add("prisonerRoster.entries cannot be null.");
+                return;
+            }
+
+            if (entries.Count > SnapshotConstants.MaxPrisonerRosterEntries)
+            {
+                errors.Add($"prisonerRoster.entries cannot contain more than {SnapshotConstants.MaxPrisonerRosterEntries} entries.");
+                return;
+            }
+
+            var seenIds = new HashSet<string>(StringComparer.Ordinal);
+            var sumCount = 0;
+            var overflowDetected = false;
+
+            for (var i = 0; i < entries.Count; i++)
+            {
+                var entry = entries[i];
+                if (entry is null)
+                {
+                    errors.Add($"prisonerRoster.entries[{i}] cannot be null.");
+                    continue;
+                }
+
+                ValidateTroopStringId(entry.TroopStringId, $"prisonerRoster.entries[{i}]", seenIds, errors);
+
+                if (entry.Count <= 0 || entry.Count > SnapshotConstants.MaxPrisonerCount)
+                {
+                    errors.Add($"prisonerRoster.entries[{i}].count must be between 1 and {SnapshotConstants.MaxPrisonerCount}.");
+                }
+
+                if (entry.Count > 0 && !overflowDetected)
+                {
+                    try
+                    {
+                        sumCount = checked(sumCount + entry.Count);
+                    }
+                    catch (OverflowException)
+                    {
+                        overflowDetected = true;
+                        errors.Add("Sum of prisonerRoster entry counts overflowed Int32.");
+                    }
+                }
+            }
+
+            if (!overflowDetected)
+            {
+                if (sumCount > SnapshotConstants.MaxPrisonerCount)
+                {
+                    errors.Add($"Sum of prisonerRoster entry counts ({sumCount}) exceeds maximum allowed prisoner count ({SnapshotConstants.MaxPrisonerCount}).");
+                }
+
+                if (prisonerRoster.CapturedTotalCount != sumCount)
+                {
+                    errors.Add($"prisonerRoster.capturedTotalCount ({prisonerRoster.CapturedTotalCount}) must equal the sum of prisoner entry counts ({sumCount}).");
+                }
+            }
+
+            var diagnosticCount = prisonerRoster.DiagnosticCodes?.Count ?? 0;
+
+            if (prisonerRoster.CaptureStatus == PrisonerRosterCaptureStatus.Partial)
+            {
+                if (diagnosticCount == 0)
+                {
+                    errors.Add("A Partial prisonerRoster must include at least one diagnosticCode explaining why capture is partial.");
+                }
+            }
+            else if (prisonerRoster.CaptureStatus == PrisonerRosterCaptureStatus.Unavailable)
+            {
+                if (entries.Count != 0)
+                {
+                    errors.Add("An Unavailable prisonerRoster must have empty entries.");
+                }
+
+                if (prisonerRoster.CapturedTotalCount != 0)
+                {
+                    errors.Add("An Unavailable prisonerRoster must have capturedTotalCount equal to 0.");
+                }
+
+                if (diagnosticCount == 0)
+                {
+                    errors.Add("An Unavailable prisonerRoster must include at least one diagnosticCode explaining why capture is unavailable.");
+                }
+            }
+        }
+
         private static void ValidateTroopStringId(
             string? troopStringId,
             int index,
+            HashSet<string> seenIds,
+            List<string> errors) =>
+            ValidateTroopStringId(troopStringId, $"roster.entries[{index}]", seenIds, errors);
+
+        private static void ValidateTroopStringId(
+            string? troopStringId,
+            string entryPath,
             HashSet<string> seenIds,
             List<string> errors)
         {
             if (string.IsNullOrWhiteSpace(troopStringId))
             {
-                errors.Add($"roster.entries[{index}].troopStringId is required and cannot be empty or whitespace.");
+                errors.Add($"{entryPath}.troopStringId is required and cannot be empty or whitespace.");
                 return;
             }
 
             if (troopStringId!.Length > SnapshotConstants.MaxTroopStringIdLength)
             {
-                errors.Add($"roster.entries[{index}].troopStringId cannot exceed {SnapshotConstants.MaxTroopStringIdLength} characters.");
+                errors.Add($"{entryPath}.troopStringId cannot exceed {SnapshotConstants.MaxTroopStringIdLength} characters.");
                 return;
             }
 
@@ -350,28 +508,35 @@ namespace CalradiaAI.Contracts
                               c == '_' || c == '-' || c == '.';
                 if (!allowed)
                 {
-                    errors.Add($"roster.entries[{index}].troopStringId contains invalid character '{c}'. Only ASCII letters, digits, '_', '-', and '.' are permitted.");
+                    errors.Add($"{entryPath}.troopStringId contains invalid character '{c}'. Only ASCII letters, digits, '_', '-', and '.' are permitted.");
                     return;
                 }
             }
 
             if (!seenIds.Add(troopStringId))
             {
-                errors.Add($"Duplicate troopStringId '{troopStringId}' in roster.entries.");
+                errors.Add($"Duplicate troopStringId '{troopStringId}' in {entryPath}.");
             }
         }
 
-        private static void ValidateDiagnosticCodes(IReadOnlyList<string>? codes, List<string> errors)
+        private static void ValidateDiagnosticCodes(IReadOnlyList<string>? codes, List<string> errors) =>
+            ValidateDiagnosticCodes(codes, "roster.diagnosticCodes", SnapshotConstants.MaxRosterDiagnosticCodes, errors);
+
+        private static void ValidateDiagnosticCodes(
+            IReadOnlyList<string>? codes,
+            string fieldPath,
+            int maxCodes,
+            List<string> errors)
         {
             if (codes is null)
             {
-                errors.Add("roster.diagnosticCodes cannot be null.");
+                errors.Add($"{fieldPath} cannot be null.");
                 return;
             }
 
-            if (codes.Count > SnapshotConstants.MaxRosterDiagnosticCodes)
+            if (codes.Count > maxCodes)
             {
-                errors.Add($"roster.diagnosticCodes cannot contain more than {SnapshotConstants.MaxRosterDiagnosticCodes} codes.");
+                errors.Add($"{fieldPath} cannot contain more than {maxCodes} codes.");
                 return;
             }
 
@@ -381,13 +546,13 @@ namespace CalradiaAI.Contracts
                 var code = codes[i];
                 if (string.IsNullOrWhiteSpace(code))
                 {
-                    errors.Add($"roster.diagnosticCodes[{i}] cannot be null or whitespace.");
+                    errors.Add($"{fieldPath}[{i}] cannot be null or whitespace.");
                     continue;
                 }
 
                 if (code.Length > SnapshotConstants.MaxDiagnosticCodeLength)
                 {
-                    errors.Add($"roster.diagnosticCodes[{i}] cannot exceed {SnapshotConstants.MaxDiagnosticCodeLength} characters.");
+                    errors.Add($"{fieldPath}[{i}] cannot exceed {SnapshotConstants.MaxDiagnosticCodeLength} characters.");
                     continue;
                 }
 
@@ -408,13 +573,13 @@ namespace CalradiaAI.Contracts
 
                 if (!validChars)
                 {
-                    errors.Add($"roster.diagnosticCodes[{i}] must be a machine-readable identifier containing only ASCII letters, digits, '_' or '-'.");
+                    errors.Add($"{fieldPath}[{i}] must be a machine-readable identifier containing only ASCII letters, digits, '_' or '-'.");
                     continue;
                 }
 
                 if (!seen.Add(code))
                 {
-                    errors.Add($"Duplicate diagnosticCode '{code}' in roster.diagnosticCodes.");
+                    errors.Add($"Duplicate diagnosticCode '{code}' in {fieldPath}.");
                 }
             }
         }
