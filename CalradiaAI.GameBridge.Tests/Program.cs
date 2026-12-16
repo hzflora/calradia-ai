@@ -27,6 +27,7 @@ var tests = new (string Name, Action Run)[]
 }
 .Concat(PartyRosterCollectorTests.GetTests())
 .Concat(PrisonerRosterCollectorTests.GetTests())
+.Concat(HeroIdentityCollectorTests.GetTests())
 .ToArray();
 
 foreach (var test in tests)

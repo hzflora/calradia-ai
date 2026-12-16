@@ -52,6 +52,8 @@ public sealed class CampaignSnapshotJsonConverter : JsonConverter<CampaignSnapsh
         WriteNullableInt(writer, "gold", value.Gold);
         WriteNullableInt(writer, "troopCount", value.TroopCount);
 
+        var includeHeroIdentity = value.SchemaVersion >= SnapshotConstants.SchemaVersionV4;
+
         if (value.SchemaVersion >= SnapshotConstants.SchemaVersionV2)
         {
             writer.WritePropertyName("roster");
@@ -61,7 +63,7 @@ public sealed class CampaignSnapshotJsonConverter : JsonConverter<CampaignSnapsh
             }
             else
             {
-                WriteRoster(writer, value.Roster);
+                WriteRoster(writer, value.Roster, includeHeroIdentity);
             }
         }
 
@@ -74,14 +76,14 @@ public sealed class CampaignSnapshotJsonConverter : JsonConverter<CampaignSnapsh
             }
             else
             {
-                WritePrisonerRoster(writer, value.PrisonerRoster);
+                WritePrisonerRoster(writer, value.PrisonerRoster, includeHeroIdentity);
             }
         }
 
         writer.WriteEndObject();
     }
 
-    private static void WritePrisonerRoster(Utf8JsonWriter writer, PrisonerRosterSnapshot prisonerRoster)
+    private static void WritePrisonerRoster(Utf8JsonWriter writer, PrisonerRosterSnapshot prisonerRoster, bool includeHeroIdentity)
     {
         writer.WriteStartObject();
         writer.WriteString("captureStatus", PrisonerRosterCaptureStatuses.ToWireString(prisonerRoster.CaptureStatus));
@@ -106,6 +108,11 @@ public sealed class CampaignSnapshotJsonConverter : JsonConverter<CampaignSnapsh
                 writer.WriteStartObject();
                 writer.WriteString("troopStringId", entry.TroopStringId);
                 writer.WriteNumber("count", entry.Count);
+                if (includeHeroIdentity)
+                {
+                    writer.WriteBoolean("isHero", entry.IsHero);
+                    WriteNullableString(writer, "runtimeDisplayName", entry.RuntimeDisplayName);
+                }
                 writer.WriteEndObject();
             }
             writer.WriteEndArray();
@@ -131,7 +138,7 @@ public sealed class CampaignSnapshotJsonConverter : JsonConverter<CampaignSnapsh
         writer.WriteEndObject();
     }
 
-    private static void WriteRoster(Utf8JsonWriter writer, PartyRosterSnapshot roster)
+    private static void WriteRoster(Utf8JsonWriter writer, PartyRosterSnapshot roster, bool includeHeroIdentity)
     {
         writer.WriteStartObject();
         writer.WriteString("captureStatus", PartyRosterCaptureStatuses.ToWireString(roster.CaptureStatus));
@@ -157,6 +164,11 @@ public sealed class CampaignSnapshotJsonConverter : JsonConverter<CampaignSnapsh
                 writer.WriteString("troopStringId", entry.TroopStringId);
                 writer.WriteNumber("count", entry.Count);
                 writer.WriteNumber("woundedCount", entry.WoundedCount);
+                if (includeHeroIdentity)
+                {
+                    writer.WriteBoolean("isHero", entry.IsHero);
+                    WriteNullableString(writer, "runtimeDisplayName", entry.RuntimeDisplayName);
+                }
                 writer.WriteEndObject();
             }
             writer.WriteEndArray();

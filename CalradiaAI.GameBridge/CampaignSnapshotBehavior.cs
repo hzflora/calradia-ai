@@ -301,7 +301,7 @@ namespace CalradiaAI.GameBridge
                 sourceRosterAvailable: rawPrisoners != null && prisonerReadError == null,
                 unavailableReason: prisonerReadError);
 
-            return CampaignSnapshotFactory.CreateActiveV3Snapshot(
+            return CampaignSnapshotFactory.CreateActiveV4Snapshot(
                 sessionId: _sessionId,
                 capturedAtUtc: DateTimeOffset.UtcNow,
                 gameState: SnapshotConstants.GameStateCampaign,

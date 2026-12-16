@@ -153,7 +153,9 @@ public sealed class SnapshotStore
             {
                 TroopStringId = e.TroopStringId,
                 Count = e.Count,
-                WoundedCount = e.WoundedCount
+                WoundedCount = e.WoundedCount,
+                IsHero = e.IsHero,
+                RuntimeDisplayName = e.RuntimeDisplayName
             }).ToArray())
             : (IReadOnlyList<PartyRosterEntry>)Array.Empty<PartyRosterEntry>();
 
@@ -182,7 +184,9 @@ public sealed class SnapshotStore
             ? Array.AsReadOnly(source.Entries.Select(e => new PrisonerRosterEntry
             {
                 TroopStringId = e.TroopStringId,
-                Count = e.Count
+                Count = e.Count,
+                IsHero = e.IsHero,
+                RuntimeDisplayName = e.RuntimeDisplayName
             }).ToArray())
             : (IReadOnlyList<PrisonerRosterEntry>)Array.Empty<PrisonerRosterEntry>();
 

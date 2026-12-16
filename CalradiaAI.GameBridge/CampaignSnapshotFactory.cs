@@ -120,6 +120,53 @@ namespace CalradiaAI.GameBridge
             };
         }
 
+        public static CampaignSnapshot CreateActiveV4Snapshot(
+            string sessionId,
+            DateTimeOffset capturedAtUtc,
+            string gameState,
+            string playerName,
+            string clanName,
+            string culture,
+            int? gold,
+            int? troopCount,
+            PartyRosterSnapshot roster,
+            PrisonerRosterSnapshot prisonerRoster)
+        {
+            var effectiveState = SnapshotConstants.IsValidGameState(gameState)
+                ? gameState
+                : SnapshotConstants.GameStateCampaign;
+
+            return new CampaignSnapshot
+            {
+                SchemaVersion = SnapshotConstants.SchemaVersionV4,
+                SessionId = NormalizeSessionId(sessionId),
+                CapturedAtUtc = capturedAtUtc.ToUniversalTime(),
+                Source = SnapshotConstants.SourceGameBridge,
+                GameState = effectiveState,
+                PlayerName = NormalizeOptionalText(playerName, SnapshotConstants.MaxNameLength),
+                ClanName = NormalizeOptionalText(clanName, SnapshotConstants.MaxNameLength),
+                Culture = NormalizeOptionalText(culture, SnapshotConstants.MaxCultureLength),
+                Gold = NormalizeMetric(gold, SnapshotConstants.MaxGold),
+                // Preserve MainParty.MemberRoster.TotalManCount strictly (never include prisoners).
+                TroopCount = NormalizeMetric(troopCount, SnapshotConstants.MaxTroopCount),
+                Roster = roster ?? new PartyRosterSnapshot
+                {
+                    CaptureStatus = PartyRosterCaptureStatus.Unavailable,
+                    Entries = Array.Empty<PartyRosterEntry>(),
+                    CapturedTotalCount = 0,
+                    CapturedWoundedCount = 0,
+                    DiagnosticCodes = new[] { PartyRosterDiagnosticCodes.RosterCaptureUnavailable }
+                },
+                PrisonerRoster = prisonerRoster ?? new PrisonerRosterSnapshot
+                {
+                    CaptureStatus = PrisonerRosterCaptureStatus.Unavailable,
+                    Entries = Array.Empty<PrisonerRosterEntry>(),
+                    CapturedTotalCount = 0,
+                    DiagnosticCodes = new[] { PrisonerRosterDiagnosticCodes.PrisonerCaptureUnavailable }
+                }
+            };
+        }
+
         public static CampaignSnapshot CreateSessionEndedSnapshot(
             string sessionId,
             DateTimeOffset capturedAtUtc,

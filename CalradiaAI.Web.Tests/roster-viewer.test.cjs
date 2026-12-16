@@ -850,6 +850,133 @@ async function runTests() {
     assert.equal(rows[0][3], "<b>Evil</b>");
   });
 
+  // 30-33: V4 Runtime Hero Identity (Ordum, Yaralılar, Esirler, Search, SignalR, Missing Name, XSS)
+  await test("V4 runtime Hero displays actual name + Kahraman without Tanımlanamadı pill and leaves missing metadata as dash", async () => {
+    const dom = createFakeDom();
+    const v4Details = makeSampleV3Details({
+      schemaVersion: 4,
+      parentTroopCount: 3,
+      regularRoster: {
+        dataAvailability: "included",
+        captureStatus: "Complete",
+        capturedTotalCount: 3,
+        capturedWoundedCount: 1,
+        capturedNonWoundedCount: 2,
+        distinctTroopTypeCount: 3,
+        woundedTroopTypeCount: 1,
+        diagnosticCodes: [],
+        entries: [
+          {
+            troopStringId: "CharacterObject_9001",
+            displayName: "Kâşif Selin Şahin",
+            isHero: true,
+            isRuntimeNameResolved: true,
+            isMetadataResolved: false,
+            hasTurkishLocalization: false,
+            troopKind: "Hero",
+            troopRole: null,
+            cultureId: null,
+            cultureDisplayName: null,
+            tier: null,
+            count: 1,
+            woundedCount: 1,
+            nonWoundedCount: 0
+          },
+          {
+            troopStringId: "CharacterObject_9003",
+            displayName: "CharacterObject_9003",
+            isHero: true,
+            isRuntimeNameResolved: false,
+            isMetadataResolved: false,
+            hasTurkishLocalization: false,
+            troopKind: "Hero",
+            troopRole: null,
+            cultureId: null,
+            cultureDisplayName: null,
+            tier: null,
+            count: 1,
+            woundedCount: 0,
+            nonWoundedCount: 1
+          },
+          {
+            troopStringId: "mod_custom.spearman",
+            displayName: "mod_custom.spearman",
+            isHero: false,
+            isRuntimeNameResolved: false,
+            isMetadataResolved: false,
+            hasTurkishLocalization: false,
+            troopKind: null,
+            troopRole: null,
+            cultureId: null,
+            cultureDisplayName: null,
+            tier: null,
+            count: 1,
+            woundedCount: 0,
+            nonWoundedCount: 1
+          }
+        ]
+      },
+      prisonerRoster: {
+        dataAvailability: "included",
+        captureStatus: "Complete",
+        capturedTotalCount: 1,
+        distinctPrisonerTypeCount: 1,
+        diagnosticCodes: [],
+        entries: [
+          {
+            troopStringId: "CharacterObject_9002",
+            displayName: "Tutsak Bey Çetin",
+            isHero: true,
+            isRuntimeNameResolved: true,
+            isMetadataResolved: false,
+            hasTurkishLocalization: false,
+            troopKind: "Hero",
+            troopRole: null,
+            cultureId: null,
+            cultureDisplayName: null,
+            tier: null,
+            count: 1
+          }
+        ]
+      }
+    });
+
+    const viewer = dashboard.createRosterViewer({ doc: dom.doc, win: {}, fetchFn: async () => ({ ok: true, json: async () => v4Details }) });
+    viewer.open();
+    await new Promise((r) => setImmediate(r));
+
+    const rows = getTableRowsText(dom.byId);
+    const resolvedHero = rows.find((r) => r[0].includes("Kâşif Selin Şahin"));
+    assert.ok(resolvedHero);
+    assert.equal(resolvedHero[0], "Kâşif Selin Şahin"); // NO "Tanımlanamadı" pill!
+    assert.equal(resolvedHero[1], "—"); // no fabricated role
+    assert.equal(resolvedHero[2], "Kahraman"); // Hero kind!
+    assert.equal(resolvedHero[3], "—"); // no fabricated culture
+    assert.equal(resolvedHero[4], "—"); // no fabricated tier
+
+    const missingHero = rows.find((r) => r[0].includes("CharacterObject_9003"));
+    assert.ok(missingHero && missingHero[0].includes("Kahraman adı alınamadı"));
+    assert.equal(missingHero[2], "Kahraman");
+
+    // Search finds runtime Hero name in Ordum and Yaralılar
+    dom.searchInput.value = "Selin";
+    dom.searchInput.dispatch("input");
+    assert.equal(getTableRowsText(dom.byId).length, 1);
+
+    viewer.selectTab("wounded");
+    assert.equal(getTableRowsText(dom.byId).length, 1);
+    assert.equal(getTableRowsText(dom.byId)[0][0], "Kâşif Selin Şahin");
+
+    // Prisoner Hero appears with runtime name and Kahraman in Esirler and is searchable
+    dom.searchInput.value = "Çetin";
+    dom.searchInput.dispatch("input");
+    viewer.selectTab("prisoners");
+    const prisRows = getTableRowsText(dom.byId);
+    assert.equal(prisRows.length, 1);
+    assert.equal(prisRows[0][0], "Tutsak Bey Çetin");
+    assert.equal(prisRows[0][1], "Kahraman");
+  });
+
   console.log(`ALL ${passed} FRONTEND ROSTER VIEWER TESTS PASSED`);
 }
 

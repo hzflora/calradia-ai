@@ -309,12 +309,14 @@
     RosterEntrySkipped: "Bazı birlik kayıtları sözleşme sınırları nedeniyle listeye alınamadı.",
     RosterCaptureIncomplete: "Yakalanan birlik sayısı ana grubun toplam sayısından düşük; liste kısmi.",
     RosterCaptureUnavailable: "Ana birlik listesi oyun tarafından okunamadı.",
+    RosterHeroIdentityConflict: "Aynı kimliğe sahip yinelenen kahraman kayıtlarında ad çakışması oluştu; sayısal toplamlar korundu.",
     PrisonerEntryStringIdMissing: "Bazı esir kayıtlarının kimlik bilgisi eksik olduğu için atlandı.",
     PrisonerEntryCountInvalid: "Geçersiz sayı içeren bazı esir kayıtları atlandı.",
     PrisonerEntryAggregationOverflow: "Esir toplamı hesaplanırken sayısal taşma oluştu.",
     PrisonerEntrySkipped: "Bazı esir kayıtları sözleşme sınırları nedeniyle listeye alınamadı.",
     PrisonerCaptureIncomplete: "Yakalanan esir sayısı oyundaki toplam esir sayısından düşük; liste kısmi.",
-    PrisonerCaptureUnavailable: "Esir listesi oyun tarafından okunamadı."
+    PrisonerCaptureUnavailable: "Esir listesi oyun tarafından okunamadı.",
+    PrisonerHeroIdentityConflict: "Aynı kimliğe sahip yinelenen esir kahraman kayıtlarında ad çakışması oluştu; sayısal toplamlar korundu."
   };
 
   const TAB_SORT_OPTIONS = {
@@ -1009,7 +1011,14 @@
       nameSpan.textContent = entry.displayName || entry.troopStringId || EMPTY_PLACEHOLDER;
       wrap.appendChild(nameSpan);
 
-      if (!entry.isMetadataResolved) {
+      if (entry.isHero) {
+        if (!entry.isRuntimeNameResolved && !entry.isMetadataResolved) {
+          const badge = doc.createElement("span");
+          badge.className = "roster-unresolved-pill";
+          badge.textContent = "Kahraman adı alınamadı";
+          wrap.appendChild(badge);
+        }
+      } else if (!entry.isMetadataResolved) {
         const badge = doc.createElement("span");
         badge.className = "roster-unresolved-pill";
         badge.textContent = "Tanımlanamadı";

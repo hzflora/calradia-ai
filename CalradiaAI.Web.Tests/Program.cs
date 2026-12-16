@@ -24,6 +24,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("V1 ve V2 ingestion, store, SignalR, V1↔V2 geçişi, stale, temizleme ve maksimum boyut testleri", () => CheckV2RosterIngestionStoreSignalRAndLimits(webContentRoot)),
     ("V3 prisonerRoster ingestion, store, SignalR, V2↔V3 geçişi, stale, mainMenu temizleme ve 128 KiB boyut testleri", () => CheckV3PrisonerRosterIngestionStoreSignalRAndLimits(webContentRoot)),
     ("Web-4 roster-details sunum API'si, GameData metadata çözümleme, V1/V2/V3 uyumluluğu ve güvenlik kontrolleri", () => RosterPresentationTests.RunAllAsync(webContentRoot)),
+    ("Web-4.1 V4 çalışma zamanı kahraman kimliği, öncelik sırası, SignalR ve geriye dönük uyumluluk testleri", () => HeroIdentityPresentationTests.RunAllAsync(webContentRoot)),
     ("Sunucu yeniden başlatmada SignalR kopma ve yeniden bağlanma", () => CheckSignalRDisconnectAndReconnect(webContentRoot)),
     ("Yerel olmayan Host ve Origin başlıklarının reddedilmesi", () => CheckLoopbackHostAndOriginGuards(webContentRoot))
 };
@@ -39,10 +40,11 @@ static Task CheckDefaults()
     var defaults = new DashboardOptions();
     Require(defaults.StaleAfter == TimeSpan.FromSeconds(10), "Varsayılan güncellik eşiği 10 saniye olmalıdır.");
     Require(SnapshotConstants.SupportedSchemaVersion == 1, "Varsayılan V1 uyumlu şema sürümü 1 olmalıdır.");
-    Require(SnapshotConstants.LatestSchemaVersion == 3, "En güncel şema sürümü 3 olmalıdır.");
+    Require(SnapshotConstants.LatestSchemaVersion == 4, "En güncel şema sürümü 4 olmalıdır.");
     Require(SnapshotConstants.MaxPayloadBytes == 16 * 1024, "V1 maksimum gövde boyutu 16 KiB olmalıdır.");
     Require(SnapshotConstants.MaxV2PayloadBytes == 64 * 1024, "V2 maksimum gövde boyutu 64 KiB olmalıdır.");
     Require(SnapshotConstants.MaxV3PayloadBytes == 128 * 1024, "V3 maksimum gövde boyutu 128 KiB olmalıdır.");
+    Require(SnapshotConstants.MaxV4PayloadBytes == 256 * 1024, "V4 maksimum gövde boyutu 256 KiB olmalıdır.");
     Require(WebDashboardApp.DefaultHost == "127.0.0.1" && WebDashboardApp.DefaultPort == 5187,
         "Varsayılan yerel adres 127.0.0.1:5187 olmalıdır.");
     return Task.CompletedTask;
@@ -59,10 +61,11 @@ static async Task CheckHealthAndDashboardAssets(string contentRoot)
     using var healthDoc = JsonDocument.Parse(await health.Content.ReadAsStringAsync());
     Require(healthDoc.RootElement.GetProperty("status").GetString() == "ok", "Health status ok değil.");
     Require(healthDoc.RootElement.GetProperty("supportedSchemaVersion").GetInt32() == 1, "Şema sürümü yanlış.");
-    Require(healthDoc.RootElement.GetProperty("latestSchemaVersion").GetInt32() == 3, "Latest şema sürümü 3 değil.");
+    Require(healthDoc.RootElement.GetProperty("latestSchemaVersion").GetInt32() == 4, "Latest şema sürümü 4 değil.");
     Require(healthDoc.RootElement.GetProperty("maxV1PayloadBytes").GetInt32() == 16 * 1024, "maxV1PayloadBytes yanlış.");
     Require(healthDoc.RootElement.GetProperty("maxV2PayloadBytes").GetInt32() == 64 * 1024, "maxV2PayloadBytes yanlış.");
     Require(healthDoc.RootElement.GetProperty("maxV3PayloadBytes").GetInt32() == 128 * 1024, "maxV3PayloadBytes yanlış.");
+    Require(healthDoc.RootElement.GetProperty("maxV4PayloadBytes").GetInt32() == 256 * 1024, "maxV4PayloadBytes yanlış.");
     Require(healthDoc.RootElement.GetProperty("connectionStatus").GetString() == ConnectionStatuses.Waiting,
         "Başlangıç bağlantı durumu waiting olmalıdır.");
 
@@ -493,7 +496,7 @@ static async Task CheckV2RosterIngestionStoreSignalRAndLimits(string contentRoot
         ("Duplicate TroopStringId", $$$"""{"schemaVersion":2,"sessionId":"gb-v2-live","capturedAtUtc":"{{{nowIso}}}","source":"gameBridge","gameState":"campaign","troopCount":10,"roster":{"captureStatus":"Complete","entries":[{"troopStringId":"imperial_recruit","count":5,"woundedCount":0},{"troopStringId":"imperial_recruit","count":5,"woundedCount":0}],"capturedTotalCount":10,"capturedWoundedCount":0,"diagnosticCodes":[]}}"""),
         ("Complete total mismatch", $$$"""{"schemaVersion":2,"sessionId":"gb-v2-live","capturedAtUtc":"{{{nowIso}}}","source":"gameBridge","gameState":"campaign","troopCount":12,"roster":{"captureStatus":"Complete","entries":[{"troopStringId":"imperial_recruit","count":10,"woundedCount":0}],"capturedTotalCount":10,"capturedWoundedCount":0,"diagnosticCodes":[]}}"""),
         ("Partial missing diagnostics", $$$"""{"schemaVersion":2,"sessionId":"gb-v2-live","capturedAtUtc":"{{{nowIso}}}","source":"gameBridge","gameState":"campaign","troopCount":12,"roster":{"captureStatus":"Partial","entries":[{"troopStringId":"imperial_recruit","count":10,"woundedCount":0}],"capturedTotalCount":10,"capturedWoundedCount":0,"diagnosticCodes":[]}}"""),
-        ("Unsupported schemaVersion 4", $$$"""{"schemaVersion":4,"sessionId":"gb-v2-live","capturedAtUtc":"{{{nowIso}}}","source":"gameBridge","gameState":"campaign","troopCount":0,"roster":{"captureStatus":"Complete","entries":[],"capturedTotalCount":0,"capturedWoundedCount":0,"diagnosticCodes":[]}}""")
+        ("Unsupported schemaVersion 5", $$$"""{"schemaVersion":5,"sessionId":"gb-v2-live","capturedAtUtc":"{{{nowIso}}}","source":"gameBridge","gameState":"campaign","troopCount":0,"roster":{"captureStatus":"Complete","entries":[],"capturedTotalCount":0,"capturedWoundedCount":0,"diagnosticCodes":[]}}""")
     };
 
     foreach (var (name, body) in invalidV2Payloads)

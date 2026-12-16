@@ -45,6 +45,17 @@ namespace CalradiaAI.GameBridge
                 {
                     var element = memberRoster.GetElementCopyAtIndex(i);
                     var character = element.Character;
+                    var isHero = character != null && character.IsHero;
+                    string runtimeDisplayName = null;
+                    if (isHero)
+                    {
+                        // Verified in Bannerlord v1.4.8.119303 IL:
+                        // - CharacterObject.IsHero checks _heroObject != null.
+                        // - Hero.Name returns Hero._name (full localized display name); TextObject.ToString() detaches to string.
+                        var heroNameObj = character.HeroObject != null ? character.HeroObject.Name : character.Name;
+                        runtimeDisplayName = heroNameObj != null ? heroNameObj.ToString() : null;
+                    }
+
                     // Verified in Bannerlord v1.4.8.119303 IL and runtime TroopRoster:
                     // - element.Number is total members for this stack, INCLUDING wounded members.
                     // - element.WoundedNumber is the wounded subset (and inspects HeroObject.IsWounded for heroes).
@@ -52,7 +63,9 @@ namespace CalradiaAI.GameBridge
                         troopStringId: character != null ? character.StringId : null,
                         totalCount: element.Number,
                         woundedCount: element.WoundedNumber,
-                        hasCharacter: character != null);
+                        hasCharacter: character != null,
+                        isHero: isHero,
+                        runtimeDisplayName: runtimeDisplayName);
                 }
 
                 return result;

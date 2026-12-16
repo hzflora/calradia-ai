@@ -8,6 +8,7 @@ namespace CalradiaAI.Contracts
         public const int SchemaVersionV1 = 1;
         public const int SchemaVersionV2 = 2;
         public const int SchemaVersionV3 = 3;
+        public const int SchemaVersionV4 = 4;
 
         /// <summary>
         /// Preserved at 1 for backward compatibility with existing GameBridge-4.1 V1 publishers.
@@ -17,10 +18,10 @@ namespace CalradiaAI.Contracts
         /// <summary>
         /// Latest campaign snapshot schema version supported by Contracts and Web ingestion.
         /// </summary>
-        public const int LatestSchemaVersion = SchemaVersionV3;
+        public const int LatestSchemaVersion = SchemaVersionV4;
 
         public static readonly IReadOnlyList<int> SupportedSchemaVersions =
-            Array.AsReadOnly(new[] { SchemaVersionV1, SchemaVersionV2, SchemaVersionV3 });
+            Array.AsReadOnly(new[] { SchemaVersionV1, SchemaVersionV2, SchemaVersionV3, SchemaVersionV4 });
 
         /// <summary>
         /// Maximum UTF-8 JSON payload size for V1 snapshots (16 KiB).
@@ -39,6 +40,12 @@ namespace CalradiaAI.Contracts
         /// </summary>
         public const int MaxV3PayloadBytes = 128 * 1024;
 
+        /// <summary>
+        /// Maximum UTF-8 JSON payload size for V4 snapshots carrying regular/prisoner rosters plus runtime Hero identity fields (256 KiB).
+        /// Covers worst-case bounded V4 dual rosters including runtimeDisplayName fields with safety margin while keeping V1/V2/V3 caps unchanged.
+        /// </summary>
+        public const int MaxV4PayloadBytes = 256 * 1024;
+
         public const int MaxSessionIdLength = 64;
         public const int MaxNameLength = 80;
         public const int MaxCultureLength = 64;
@@ -50,6 +57,7 @@ namespace CalradiaAI.Contracts
         public const int MaxRosterEntries = 256;
         public const int MaxPrisonerRosterEntries = 256;
         public const int MaxTroopStringIdLength = 128;
+        public const int MaxRuntimeDisplayNameLength = 256;
         public const int MaxRosterDiagnosticCodes = 16;
         public const int MaxPrisonerDiagnosticCodes = 16;
         public const int MaxDiagnosticCodeLength = 64;
@@ -72,10 +80,16 @@ namespace CalradiaAI.Contracts
         public static bool IsSupportedSchemaVersion(int schemaVersion) =>
             schemaVersion == SchemaVersionV1 ||
             schemaVersion == SchemaVersionV2 ||
-            schemaVersion == SchemaVersionV3;
+            schemaVersion == SchemaVersionV3 ||
+            schemaVersion == SchemaVersionV4;
 
         public static int GetMaxPayloadBytesForVersion(int schemaVersion)
         {
+            if (schemaVersion == SchemaVersionV4)
+            {
+                return MaxV4PayloadBytes;
+            }
+
             if (schemaVersion == SchemaVersionV3)
             {
                 return MaxV3PayloadBytes;
@@ -131,7 +145,7 @@ namespace CalradiaAI.Contracts
             if (!SnapshotConstants.IsSupportedSchemaVersion(snapshot.SchemaVersion))
             {
                 errors.Add(
-                    $"Unsupported schemaVersion value: {snapshot.SchemaVersion}. Supported versions: {SnapshotConstants.SchemaVersionV1}, {SnapshotConstants.SchemaVersionV2}, {SnapshotConstants.SchemaVersionV3}.");
+                    $"Unsupported schemaVersion value: {snapshot.SchemaVersion}. Supported versions: {SnapshotConstants.SchemaVersionV1}, {SnapshotConstants.SchemaVersionV2}, {SnapshotConstants.SchemaVersionV3}, {SnapshotConstants.SchemaVersionV4}.");
             }
 
             ValidateSessionId(snapshot.SessionId, errors);
@@ -185,7 +199,12 @@ namespace CalradiaAI.Contracts
             else if (snapshot.SchemaVersion == SnapshotConstants.SchemaVersionV3)
             {
                 ValidateRoster(snapshot, errors);
-                ValidatePrisonerRoster(snapshot.PrisonerRoster, errors);
+                ValidatePrisonerRoster(snapshot.PrisonerRoster, snapshot.SchemaVersion, errors);
+            }
+            else if (snapshot.SchemaVersion == SnapshotConstants.SchemaVersionV4)
+            {
+                ValidateRoster(snapshot, errors);
+                ValidatePrisonerRoster(snapshot.PrisonerRoster, snapshot.SchemaVersion, errors);
             }
 
             return new SnapshotValidationResult(errors);
@@ -263,6 +282,13 @@ namespace CalradiaAI.Contracts
                 {
                     errors.Add($"roster.entries[{i}].woundedCount ({entry.WoundedCount}) cannot exceed count ({entry.Count}).");
                 }
+
+                ValidateRuntimeHeroIdentity(
+                    entry.IsHero,
+                    entry.RuntimeDisplayName,
+                    $"roster.entries[{i}]",
+                    snapshot.SchemaVersion,
+                    errors);
 
                 if (entry.Count > 0 && !overflowDetected)
                 {
@@ -362,11 +388,11 @@ namespace CalradiaAI.Contracts
             }
         }
 
-        private static void ValidatePrisonerRoster(PrisonerRosterSnapshot? prisonerRoster, List<string> errors)
+        private static void ValidatePrisonerRoster(PrisonerRosterSnapshot? prisonerRoster, int schemaVersion, List<string> errors)
         {
             if (prisonerRoster is null)
             {
-                errors.Add("schemaVersion 3 snapshots require a prisonerRoster object.");
+                errors.Add($"schemaVersion {schemaVersion} snapshots require a prisonerRoster object.");
                 return;
             }
 
@@ -419,6 +445,13 @@ namespace CalradiaAI.Contracts
                     errors.Add($"prisonerRoster.entries[{i}].count must be between 1 and {SnapshotConstants.MaxPrisonerCount}.");
                 }
 
+                ValidateRuntimeHeroIdentity(
+                    entry.IsHero,
+                    entry.RuntimeDisplayName,
+                    $"prisonerRoster.entries[{i}]",
+                    schemaVersion,
+                    errors);
+
                 if (entry.Count > 0 && !overflowDetected)
                 {
                     try
@@ -470,6 +503,66 @@ namespace CalradiaAI.Contracts
                 if (diagnosticCount == 0)
                 {
                     errors.Add("An Unavailable prisonerRoster must include at least one diagnosticCode explaining why capture is unavailable.");
+                }
+            }
+        }
+
+        private static void ValidateRuntimeHeroIdentity(
+            bool isHero,
+            string? runtimeDisplayName,
+            string entryPath,
+            int schemaVersion,
+            List<string> errors)
+        {
+            if (schemaVersion < SnapshotConstants.SchemaVersionV4)
+            {
+                if (isHero)
+                {
+                    errors.Add($"{entryPath}.isHero is only supported starting in schemaVersion {SnapshotConstants.SchemaVersionV4}.");
+                }
+
+                if (runtimeDisplayName is not null)
+                {
+                    errors.Add($"{entryPath}.runtimeDisplayName is only supported starting in schemaVersion {SnapshotConstants.SchemaVersionV4}.");
+                }
+
+                return;
+            }
+
+            if (!isHero)
+            {
+                if (runtimeDisplayName is not null)
+                {
+                    errors.Add($"{entryPath}.runtimeDisplayName must be null when isHero is false.");
+                }
+
+                return;
+            }
+
+            if (runtimeDisplayName is null)
+            {
+                // Hero with unavailable runtime name is explicitly permitted.
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(runtimeDisplayName))
+            {
+                errors.Add($"{entryPath}.runtimeDisplayName cannot be empty or whitespace; send null when unavailable.");
+                return;
+            }
+
+            if (runtimeDisplayName.Length > SnapshotConstants.MaxRuntimeDisplayNameLength)
+            {
+                errors.Add($"{entryPath}.runtimeDisplayName cannot exceed {SnapshotConstants.MaxRuntimeDisplayNameLength} characters.");
+                return;
+            }
+
+            for (var i = 0; i < runtimeDisplayName.Length; i++)
+            {
+                if (char.IsControl(runtimeDisplayName[i]))
+                {
+                    errors.Add($"{entryPath}.runtimeDisplayName cannot contain control characters.");
+                    return;
                 }
             }
         }

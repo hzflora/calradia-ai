@@ -13,12 +13,21 @@ namespace CalradiaAI.GameBridge
         public string TroopStringId { get; }
         public int Count { get; }
         public bool HasCharacter { get; }
+        public bool IsHero { get; }
+        public string RuntimeDisplayName { get; }
 
-        public RawPrisonerElement(string troopStringId, int count, bool hasCharacter = true)
+        public RawPrisonerElement(
+            string troopStringId,
+            int count,
+            bool hasCharacter = true,
+            bool isHero = false,
+            string runtimeDisplayName = null)
         {
             TroopStringId = troopStringId;
             Count = count;
             HasCharacter = hasCharacter;
+            IsHero = isHero;
+            RuntimeDisplayName = runtimeDisplayName;
         }
     }
 
@@ -48,6 +57,14 @@ namespace CalradiaAI.GameBridge
     /// </summary>
     internal static class PrisonerRosterCollector
     {
+        private struct AggregatedPrisoner
+        {
+            public int Count;
+            public bool IsHero;
+            public string RuntimeDisplayName;
+            public bool HasIdentityConflict;
+        }
+
         public static PrisonerRosterCollectionResult BuildPrisonerRosterSnapshot(
             IReadOnlyList<RawPrisonerElement> rawElements,
             int? expectedTotalPrisoners,
@@ -80,7 +97,7 @@ namespace CalradiaAI.GameBridge
 
             var diagnostics = new List<string>();
             var diagnosticSet = new HashSet<string>(StringComparer.Ordinal);
-            var aggregated = new Dictionary<string, int>(StringComparer.Ordinal);
+            var aggregated = new Dictionary<string, AggregatedPrisoner>(StringComparer.Ordinal);
             var hadSkippedOrInvalidEntry = false;
 
             for (var i = 0; i < rawElements.Count; i++)
@@ -122,17 +139,27 @@ namespace CalradiaAI.GameBridge
                     continue;
                 }
 
-                if (aggregated.TryGetValue(element.TroopStringId, out var existingCount))
+                var normalizedRuntimeName = element.IsHero
+                    ? PartyRosterCollector.NormalizeRuntimeDisplayName(element.RuntimeDisplayName)
+                    : null;
+
+                if (element.IsHero && normalizedRuntimeName == null)
+                {
+                    detailLogs.Add(FormattableString.Invariant(
+                        $"Prisoner Hero entry '{element.TroopStringId}' had no readable runtime display name; preserving IsHero=true with null name."));
+                }
+
+                if (aggregated.TryGetValue(element.TroopStringId, out var existing))
                 {
                     int mergedCount;
                     try
                     {
-                        mergedCount = checked(existingCount + element.Count);
+                        mergedCount = checked(existing.Count + element.Count);
                     }
                     catch (OverflowException)
                     {
                         detailLogs.Add(FormattableString.Invariant(
-                            $"Int32 overflow while aggregating duplicate prisoner troopStringId '{element.TroopStringId}' ({existingCount} + {element.Count})."));
+                            $"Int32 overflow while aggregating duplicate prisoner troopStringId '{element.TroopStringId}' ({existing.Count} + {element.Count})."));
                         return CreateUnavailable(
                             new[]
                             {
@@ -155,11 +182,56 @@ namespace CalradiaAI.GameBridge
                             detailLogs);
                     }
 
-                    aggregated[element.TroopStringId] = mergedCount;
+                    var mergedIsHero = existing.IsHero;
+                    var mergedName = existing.RuntimeDisplayName;
+                    var mergedConflict = existing.HasIdentityConflict;
+
+                    if (existing.IsHero != element.IsHero)
+                    {
+                        mergedConflict = true;
+                        mergedIsHero = false;
+                        mergedName = null;
+                        hadSkippedOrInvalidEntry = true;
+                        AddDiagnostic(diagnostics, diagnosticSet, PrisonerRosterDiagnosticCodes.PrisonerHeroIdentityConflict);
+                        detailLogs.Add(FormattableString.Invariant(
+                            $"Duplicate prisoner troopStringId '{element.TroopStringId}' had inconsistent IsHero flags; cleared runtimeDisplayName and marked Partial."));
+                    }
+                    else if (existing.IsHero && !mergedConflict)
+                    {
+                        if (existing.RuntimeDisplayName != null &&
+                            normalizedRuntimeName != null &&
+                            !string.Equals(existing.RuntimeDisplayName, normalizedRuntimeName, StringComparison.Ordinal))
+                        {
+                            mergedConflict = true;
+                            mergedName = null;
+                            hadSkippedOrInvalidEntry = true;
+                            AddDiagnostic(diagnostics, diagnosticSet, PrisonerRosterDiagnosticCodes.PrisonerHeroIdentityConflict);
+                            detailLogs.Add(FormattableString.Invariant(
+                                $"Duplicate prisoner Hero troopStringId '{element.TroopStringId}' had conflicting runtime display names; cleared runtimeDisplayName and marked Partial."));
+                        }
+                        else if (existing.RuntimeDisplayName == null && normalizedRuntimeName != null)
+                        {
+                            mergedName = normalizedRuntimeName;
+                        }
+                    }
+
+                    aggregated[element.TroopStringId] = new AggregatedPrisoner
+                    {
+                        Count = mergedCount,
+                        IsHero = mergedIsHero,
+                        RuntimeDisplayName = mergedName,
+                        HasIdentityConflict = mergedConflict
+                    };
                 }
                 else
                 {
-                    aggregated.Add(element.TroopStringId, element.Count);
+                    aggregated.Add(element.TroopStringId, new AggregatedPrisoner
+                    {
+                        Count = element.Count,
+                        IsHero = element.IsHero,
+                        RuntimeDisplayName = normalizedRuntimeName,
+                        HasIdentityConflict = false
+                    });
                 }
             }
 
@@ -188,11 +260,11 @@ namespace CalradiaAI.GameBridge
             for (var i = 0; i < includedCount; i++)
             {
                 var troopId = sortedKeys[i];
-                var count = aggregated[troopId];
+                var item = aggregated[troopId];
 
                 try
                 {
-                    capturedTotal = checked(capturedTotal + count);
+                    capturedTotal = checked(capturedTotal + item.Count);
                 }
                 catch (OverflowException)
                 {
@@ -223,7 +295,9 @@ namespace CalradiaAI.GameBridge
                 entries[i] = new PrisonerRosterEntry
                 {
                     TroopStringId = troopId,
-                    Count = count
+                    Count = item.Count,
+                    IsHero = item.IsHero,
+                    RuntimeDisplayName = item.IsHero ? item.RuntimeDisplayName : null
                 };
             }
 

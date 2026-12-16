@@ -6,8 +6,9 @@ namespace CalradiaAI.Contracts
 {
     /// <summary>
     /// Zero-dependency, version-aware RFC 8259 JSON serializer for <see cref="CampaignSnapshot"/>.
-    /// Guarantees V1 omits <c>roster</c> and <c>prisonerRoster</c>, V2 includes <c>roster</c> and omits <c>prisonerRoster</c>,
-    /// and V3 includes both <c>roster</c> and <c>prisonerRoster</c>.
+    /// Guarantees V1 omits <c>roster</c> and <c>prisonerRoster</c>, V2 includes <c>roster</c> without V4 identity fields,
+    /// V3 includes <c>roster</c> and <c>prisonerRoster</c> without V4 identity fields,
+    /// and V4 includes runtime Hero identity fields (<c>isHero</c>, <c>runtimeDisplayName</c>) on both rosters.
     /// </summary>
     public static class CampaignSnapshotSerializer
     {
@@ -18,15 +19,16 @@ namespace CalradiaAI.Contracts
                 throw new ArgumentNullException(nameof(snapshot));
             }
 
+            var includeHeroIdentity = snapshot.SchemaVersion >= SnapshotConstants.SchemaVersionV4;
             var initialCapacity = 256;
             if (snapshot.SchemaVersion >= SnapshotConstants.SchemaVersionV2 && snapshot.Roster is not null)
             {
-                initialCapacity += 256 + ((snapshot.Roster.Entries?.Count ?? 0) * 80);
+                initialCapacity += 256 + ((snapshot.Roster.Entries?.Count ?? 0) * (includeHeroIdentity ? 128 : 80));
             }
 
             if (snapshot.SchemaVersion >= SnapshotConstants.SchemaVersionV3 && snapshot.PrisonerRoster is not null)
             {
-                initialCapacity += 256 + ((snapshot.PrisonerRoster.Entries?.Count ?? 0) * 64);
+                initialCapacity += 256 + ((snapshot.PrisonerRoster.Entries?.Count ?? 0) * (includeHeroIdentity ? 112 : 64));
             }
 
             var sb = new StringBuilder(initialCapacity);
@@ -54,7 +56,7 @@ namespace CalradiaAI.Contracts
                 }
                 else
                 {
-                    AppendRoster(sb, snapshot.Roster);
+                    AppendRoster(sb, snapshot.Roster, includeHeroIdentity);
                 }
             }
 
@@ -69,7 +71,7 @@ namespace CalradiaAI.Contracts
                 }
                 else
                 {
-                    AppendPrisonerRoster(sb, snapshot.PrisonerRoster);
+                    AppendPrisonerRoster(sb, snapshot.PrisonerRoster, includeHeroIdentity);
                 }
             }
 
@@ -77,7 +79,7 @@ namespace CalradiaAI.Contracts
             return sb.ToString();
         }
 
-        private static void AppendPrisonerRoster(StringBuilder sb, PrisonerRosterSnapshot prisonerRoster)
+        private static void AppendPrisonerRoster(StringBuilder sb, PrisonerRosterSnapshot prisonerRoster, bool includeHeroIdentity)
         {
             sb.Append('{');
             AppendStringProperty(sb, "captureStatus", PrisonerRosterCaptureStatuses.ToWireString(prisonerRoster.CaptureStatus), first: true);
@@ -105,6 +107,11 @@ namespace CalradiaAI.Contracts
                         sb.Append('{');
                         AppendStringProperty(sb, "troopStringId", entry.TroopStringId, first: true);
                         AppendIntProperty(sb, "count", entry.Count);
+                        if (includeHeroIdentity)
+                        {
+                            AppendBoolProperty(sb, "isHero", entry.IsHero);
+                            AppendNullableStringProperty(sb, "runtimeDisplayName", entry.RuntimeDisplayName);
+                        }
                         sb.Append('}');
                     }
                 }
@@ -142,7 +149,7 @@ namespace CalradiaAI.Contracts
             sb.Append('}');
         }
 
-        private static void AppendRoster(StringBuilder sb, PartyRosterSnapshot roster)
+        private static void AppendRoster(StringBuilder sb, PartyRosterSnapshot roster, bool includeHeroIdentity)
         {
             sb.Append('{');
             AppendStringProperty(sb, "captureStatus", PartyRosterCaptureStatuses.ToWireString(roster.CaptureStatus), first: true);
@@ -171,6 +178,11 @@ namespace CalradiaAI.Contracts
                         AppendStringProperty(sb, "troopStringId", entry.TroopStringId, first: true);
                         AppendIntProperty(sb, "count", entry.Count);
                         AppendIntProperty(sb, "woundedCount", entry.WoundedCount);
+                        if (includeHeroIdentity)
+                        {
+                            AppendBoolProperty(sb, "isHero", entry.IsHero);
+                            AppendNullableStringProperty(sb, "runtimeDisplayName", entry.RuntimeDisplayName);
+                        }
                         sb.Append('}');
                     }
                 }
@@ -215,6 +227,14 @@ namespace CalradiaAI.Contracts
             AppendJsonString(sb, name);
             sb.Append(':');
             sb.Append(value.ToString(CultureInfo.InvariantCulture));
+        }
+
+        private static void AppendBoolProperty(StringBuilder sb, string name, bool value)
+        {
+            sb.Append(',');
+            AppendJsonString(sb, name);
+            sb.Append(':');
+            sb.Append(value ? "true" : "false");
         }
 
         private static void AppendNullableIntProperty(StringBuilder sb, string name, int? value)

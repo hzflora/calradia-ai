@@ -14,13 +14,23 @@ namespace CalradiaAI.GameBridge
         public int TotalCount { get; }
         public int WoundedCount { get; }
         public bool HasCharacter { get; }
+        public bool IsHero { get; }
+        public string RuntimeDisplayName { get; }
 
-        public RawRosterElement(string troopStringId, int totalCount, int woundedCount, bool hasCharacter = true)
+        public RawRosterElement(
+            string troopStringId,
+            int totalCount,
+            int woundedCount,
+            bool hasCharacter = true,
+            bool isHero = false,
+            string runtimeDisplayName = null)
         {
             TroopStringId = troopStringId;
             TotalCount = totalCount;
             WoundedCount = woundedCount;
             HasCharacter = hasCharacter;
+            IsHero = isHero;
+            RuntimeDisplayName = runtimeDisplayName;
         }
     }
 
@@ -54,6 +64,9 @@ namespace CalradiaAI.GameBridge
         {
             public int Count;
             public int WoundedCount;
+            public bool IsHero;
+            public string RuntimeDisplayName;
+            public bool HasIdentityConflict;
         }
 
         public static PartyRosterCollectionResult BuildRosterSnapshot(
@@ -133,6 +146,16 @@ namespace CalradiaAI.GameBridge
                     continue;
                 }
 
+                var normalizedRuntimeName = element.IsHero
+                    ? NormalizeRuntimeDisplayName(element.RuntimeDisplayName)
+                    : null;
+
+                if (element.IsHero && normalizedRuntimeName == null)
+                {
+                    detailLogs.Add(FormattableString.Invariant(
+                        $"Hero entry '{element.TroopStringId}' had no readable runtime display name; preserving IsHero=true with null name."));
+                }
+
                 if (aggregated.TryGetValue(element.TroopStringId, out var existing))
                 {
                     int mergedCount;
@@ -168,10 +191,46 @@ namespace CalradiaAI.GameBridge
                             detailLogs);
                     }
 
+                    var mergedIsHero = existing.IsHero;
+                    var mergedName = existing.RuntimeDisplayName;
+                    var mergedConflict = existing.HasIdentityConflict;
+
+                    if (existing.IsHero != element.IsHero)
+                    {
+                        mergedConflict = true;
+                        mergedIsHero = false;
+                        mergedName = null;
+                        hadSkippedOrInvalidEntry = true;
+                        AddDiagnostic(diagnostics, diagnosticSet, PartyRosterDiagnosticCodes.RosterHeroIdentityConflict);
+                        detailLogs.Add(FormattableString.Invariant(
+                            $"Duplicate troopStringId '{element.TroopStringId}' had inconsistent IsHero flags; cleared runtimeDisplayName and marked Partial."));
+                    }
+                    else if (existing.IsHero && !mergedConflict)
+                    {
+                        if (existing.RuntimeDisplayName != null &&
+                            normalizedRuntimeName != null &&
+                            !string.Equals(existing.RuntimeDisplayName, normalizedRuntimeName, StringComparison.Ordinal))
+                        {
+                            mergedConflict = true;
+                            mergedName = null;
+                            hadSkippedOrInvalidEntry = true;
+                            AddDiagnostic(diagnostics, diagnosticSet, PartyRosterDiagnosticCodes.RosterHeroIdentityConflict);
+                            detailLogs.Add(FormattableString.Invariant(
+                                $"Duplicate Hero troopStringId '{element.TroopStringId}' had conflicting runtime display names; cleared runtimeDisplayName and marked Partial."));
+                        }
+                        else if (existing.RuntimeDisplayName == null && normalizedRuntimeName != null)
+                        {
+                            mergedName = normalizedRuntimeName;
+                        }
+                    }
+
                     aggregated[element.TroopStringId] = new AggregatedCounts
                     {
                         Count = mergedCount,
-                        WoundedCount = mergedWounded
+                        WoundedCount = mergedWounded,
+                        IsHero = mergedIsHero,
+                        RuntimeDisplayName = mergedName,
+                        HasIdentityConflict = mergedConflict
                     };
                 }
                 else
@@ -179,7 +238,10 @@ namespace CalradiaAI.GameBridge
                     aggregated.Add(element.TroopStringId, new AggregatedCounts
                     {
                         Count = element.TotalCount,
-                        WoundedCount = element.WoundedCount
+                        WoundedCount = element.WoundedCount,
+                        IsHero = element.IsHero,
+                        RuntimeDisplayName = normalizedRuntimeName,
+                        HasIdentityConflict = false
                     });
                 }
             }
@@ -247,7 +309,9 @@ namespace CalradiaAI.GameBridge
                 {
                     TroopStringId = troopId,
                     Count = counts.Count,
-                    WoundedCount = counts.WoundedCount
+                    WoundedCount = counts.WoundedCount,
+                    IsHero = counts.IsHero,
+                    RuntimeDisplayName = counts.IsHero ? counts.RuntimeDisplayName : null
                 };
             }
 
@@ -367,6 +431,30 @@ namespace CalradiaAI.GameBridge
 
             var trimmed = value.Length > 48 ? value.Substring(0, 48) + "..." : value;
             return trimmed.Replace('\r', ' ').Replace('\n', ' ');
+        }
+
+        internal static string NormalizeRuntimeDisplayName(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return null;
+            }
+
+            var maxLen = SnapshotConstants.MaxRuntimeDisplayNameLength;
+            var sb = new System.Text.StringBuilder(Math.Min(value.Length, maxLen));
+            for (var i = 0; i < value.Length && sb.Length < maxLen; i++)
+            {
+                var c = value[i];
+                sb.Append(char.IsControl(c) ? ' ' : c);
+            }
+
+            var cleaned = sb.ToString().Trim();
+            if (cleaned.Length == 0)
+            {
+                return null;
+            }
+
+            return cleaned.Length <= maxLen ? cleaned : cleaned.Substring(0, maxLen);
         }
     }
 }

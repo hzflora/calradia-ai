@@ -75,6 +75,7 @@ namespace CalradiaAI.Contracts
         public const string PrisonerEntrySkipped = "PrisonerEntrySkipped";
         public const string PrisonerCaptureIncomplete = "PrisonerCaptureIncomplete";
         public const string PrisonerCaptureUnavailable = "PrisonerCaptureUnavailable";
+        public const string PrisonerHeroIdentityConflict = "PrisonerHeroIdentityConflict";
     }
 
     /// <summary>
@@ -92,6 +93,16 @@ namespace CalradiaAI.Contracts
         /// Total prisoners of this troop type held in the player's main party (must be >= 1 when emitted).
         /// </summary>
         public int Count { get; set; }
+
+        /// <summary>
+        /// Runtime Hero identity flag captured from Bannerlord CharacterObject.IsHero (present in schemaVersion 4 only).
+        /// </summary>
+        public bool IsHero { get; set; }
+
+        /// <summary>
+        /// Optional runtime Hero display name captured from Bannerlord Hero.Name (present in schemaVersion 4 only; null for non-Hero entries).
+        /// </summary>
+        public string? RuntimeDisplayName { get; set; }
     }
 
     /// <summary>

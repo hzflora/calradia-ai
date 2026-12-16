@@ -41,6 +41,7 @@ internal static class Program
             ("25. Unknown JSON properties rejected at root, roster, and entry levels + payload size measurements", TestUnknownJsonPropertiesAndMeasureSizes)
         }
         .Concat(PrisonerRosterContractTests.GetTests())
+        .Concat(HeroIdentityContractTests.GetTests())
         .ToArray();
 
         foreach (var (name, run) in tests)

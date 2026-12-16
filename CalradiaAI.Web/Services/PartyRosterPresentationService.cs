@@ -1,4 +1,5 @@
 using CalradiaAI.Contracts;
+using CalradiaAI.GameData.Models;
 using CalradiaAI.Web.Models;
 
 namespace CalradiaAI.Web.Services;
@@ -96,6 +97,11 @@ public sealed class PartyRosterPresentationService : IPartyRosterPresentationSer
         {
             var entry = roster.Entries[i];
             var meta = _metadataProvider.ResolveTroop(entry.TroopStringId);
+            var (displayName, isHero, isRuntimeNameResolved, troopKind) = ResolveHeroAwareIdentity(
+                entry.TroopStringId,
+                entry.IsHero,
+                entry.RuntimeDisplayName,
+                meta);
             var nonWounded = entry.GetHealthyCount();
             if (entry.WoundedCount > 0)
             {
@@ -104,10 +110,12 @@ public sealed class PartyRosterPresentationService : IPartyRosterPresentationSer
 
             entries.Add(new RegularRosterEntryPresentation(
                 TroopStringId: entry.TroopStringId,
-                DisplayName: meta.DisplayName,
+                DisplayName: displayName,
+                IsHero: isHero,
+                IsRuntimeNameResolved: isRuntimeNameResolved,
                 IsMetadataResolved: meta.IsMetadataResolved,
                 HasTurkishLocalization: meta.HasTurkishLocalization,
-                TroopKind: meta.TroopKind,
+                TroopKind: troopKind,
                 TroopRole: meta.TroopRole,
                 CultureId: meta.CultureId,
                 CultureDisplayName: meta.CultureDisplayName,
@@ -148,13 +156,20 @@ public sealed class PartyRosterPresentationService : IPartyRosterPresentationSer
         {
             var entry = prisoners.Entries[i];
             var meta = _metadataProvider.ResolveTroop(entry.TroopStringId);
+            var (displayName, isHero, isRuntimeNameResolved, troopKind) = ResolveHeroAwareIdentity(
+                entry.TroopStringId,
+                entry.IsHero,
+                entry.RuntimeDisplayName,
+                meta);
 
             entries.Add(new PrisonerRosterEntryPresentation(
                 TroopStringId: entry.TroopStringId,
-                DisplayName: meta.DisplayName,
+                DisplayName: displayName,
+                IsHero: isHero,
+                IsRuntimeNameResolved: isRuntimeNameResolved,
                 IsMetadataResolved: meta.IsMetadataResolved,
                 HasTurkishLocalization: meta.HasTurkishLocalization,
-                TroopKind: meta.TroopKind,
+                TroopKind: troopKind,
                 TroopRole: meta.TroopRole,
                 CultureId: meta.CultureId,
                 CultureDisplayName: meta.CultureDisplayName,
@@ -172,6 +187,34 @@ public sealed class PartyRosterPresentationService : IPartyRosterPresentationSer
             DistinctPrisonerTypeCount: entries.Count,
             DiagnosticCodes: prisoners.DiagnosticCodes,
             Entries: Array.AsReadOnly(entries.ToArray()));
+    }
+
+    private static (string DisplayName, bool IsHero, bool IsRuntimeNameResolved, string? TroopKind) ResolveHeroAwareIdentity(
+        string troopStringId,
+        bool runtimeIsHero,
+        string? runtimeDisplayName,
+        ResolvedTroopMetadata meta)
+    {
+        if (runtimeIsHero)
+        {
+            var hasRuntimeName = !string.IsNullOrWhiteSpace(runtimeDisplayName);
+            var resolvedName = hasRuntimeName
+                ? runtimeDisplayName!
+                : (meta.IsMetadataResolved ? meta.DisplayName : troopStringId);
+
+            return (
+                DisplayName: resolvedName,
+                IsHero: true,
+                IsRuntimeNameResolved: hasRuntimeName,
+                TroopKind: nameof(TroopKind.Hero));
+        }
+
+        var isStaticHero = string.Equals(meta.TroopKind, nameof(TroopKind.Hero), StringComparison.Ordinal);
+        return (
+            DisplayName: meta.DisplayName,
+            IsHero: isStaticHero,
+            IsRuntimeNameResolved: false,
+            TroopKind: meta.TroopKind);
     }
 
     private static string ResolveFreshness(DashboardState state, bool isDemo)

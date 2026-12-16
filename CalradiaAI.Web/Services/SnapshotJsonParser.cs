@@ -55,6 +55,12 @@ public static partial class SnapshotJsonParser
         "woundedCount"
     };
 
+    private static readonly HashSet<string> AllowedV4RosterEntryProperties = new(AllowedRosterEntryProperties, StringComparer.Ordinal)
+    {
+        "isHero",
+        "runtimeDisplayName"
+    };
+
     private static readonly HashSet<string> AllowedPrisonerRosterProperties = new(StringComparer.Ordinal)
     {
         "captureStatus",
@@ -67,6 +73,12 @@ public static partial class SnapshotJsonParser
     {
         "troopStringId",
         "count"
+    };
+
+    private static readonly HashSet<string> AllowedV4PrisonerRosterEntryProperties = new(AllowedPrisonerRosterEntryProperties, StringComparer.Ordinal)
+    {
+        "isHero",
+        "runtimeDisplayName"
     };
 
     public static SnapshotParseResult ParseAndValidate(ReadOnlyMemory<byte> utf8Json, DateTimeOffset utcNow)
@@ -93,11 +105,11 @@ public static partial class SnapshotJsonParser
             return new SnapshotParseResult(null, ["Request body cannot be empty."]);
         }
 
-        if (utf8Json.Length > SnapshotConstants.MaxV3PayloadBytes)
+        if (utf8Json.Length > SnapshotConstants.MaxV4PayloadBytes)
         {
             return new SnapshotParseResult(
                 null,
-                [$"Request body cannot exceed {SnapshotConstants.MaxV3PayloadBytes} bytes."],
+                [$"Request body cannot exceed {SnapshotConstants.MaxV4PayloadBytes} bytes."],
                 PayloadTooLarge: true);
         }
 
@@ -145,7 +157,7 @@ public static partial class SnapshotJsonParser
             else if (!SnapshotConstants.IsSupportedSchemaVersion(schemaVersion))
             {
                 errors.Add(
-                    $"Unsupported schemaVersion: {schemaVersion}. Supported versions: {SnapshotConstants.SchemaVersionV1}, {SnapshotConstants.SchemaVersionV2}, {SnapshotConstants.SchemaVersionV3}.");
+                    $"Unsupported schemaVersion: {schemaVersion}. Supported versions: {SnapshotConstants.SchemaVersionV1}, {SnapshotConstants.SchemaVersionV2}, {SnapshotConstants.SchemaVersionV3}, {SnapshotConstants.SchemaVersionV4}.");
             }
             else
             {
@@ -161,6 +173,7 @@ public static partial class SnapshotJsonParser
 
             var allowedRoot = schemaVersion switch
             {
+                SnapshotConstants.SchemaVersionV4 => AllowedV3Properties,
                 SnapshotConstants.SchemaVersionV3 => AllowedV3Properties,
                 SnapshotConstants.SchemaVersionV2 => AllowedV2Properties,
                 _ => AllowedV1Properties
@@ -187,15 +200,16 @@ public static partial class SnapshotJsonParser
 
             PartyRosterSnapshot? roster = null;
             PrisonerRosterSnapshot? prisonerRoster = null;
-            if (schemaVersion == SnapshotConstants.SchemaVersionV2 ||
-                schemaVersion == SnapshotConstants.SchemaVersionV3)
+            if (schemaVersion >= SnapshotConstants.SchemaVersionV2 &&
+                SnapshotConstants.IsSupportedSchemaVersion(schemaVersion))
             {
                 roster = ParseRoster(properties, schemaVersion, errors);
             }
 
-            if (schemaVersion == SnapshotConstants.SchemaVersionV3)
+            if (schemaVersion >= SnapshotConstants.SchemaVersionV3 &&
+                SnapshotConstants.IsSupportedSchemaVersion(schemaVersion))
             {
-                prisonerRoster = ParsePrisonerRoster(properties, errors);
+                prisonerRoster = ParsePrisonerRoster(properties, schemaVersion, errors);
             }
 
             if (errors.Count > 0)
@@ -271,7 +285,7 @@ public static partial class SnapshotJsonParser
         TryReadRequiredInt(props, "capturedTotalCount", errors, out var capturedTotalCount);
         TryReadRequiredInt(props, "capturedWoundedCount", errors, out var capturedWoundedCount);
 
-        var entries = ParseRosterEntries(props, errors);
+        var entries = ParseRosterEntries(props, schemaVersion, errors);
         var diagnosticCodes = ParseDiagnosticCodes(props, "roster.diagnosticCodes", SnapshotConstants.MaxRosterDiagnosticCodes, errors);
 
         return new PartyRosterSnapshot
@@ -286,11 +300,12 @@ public static partial class SnapshotJsonParser
 
     private static PrisonerRosterSnapshot? ParsePrisonerRoster(
         Dictionary<string, JsonElement> rootProperties,
+        int schemaVersion,
         List<string> errors)
     {
         if (!rootProperties.TryGetValue("prisonerRoster", out var prisonerElement))
         {
-            errors.Add("prisonerRoster property is required for schemaVersion 3.");
+            errors.Add($"prisonerRoster property is required for schemaVersion {schemaVersion}.");
             return null;
         }
 
@@ -330,7 +345,7 @@ public static partial class SnapshotJsonParser
 
         TryReadRequiredInt(props, "capturedTotalCount", errors, out var capturedTotalCount, "prisonerRoster.capturedTotalCount");
 
-        var entries = ParsePrisonerRosterEntries(props, errors);
+        var entries = ParsePrisonerRosterEntries(props, schemaVersion, errors);
         var diagnosticCodes = ParseDiagnosticCodes(props, "prisonerRoster.diagnosticCodes", SnapshotConstants.MaxPrisonerDiagnosticCodes, errors);
 
         return new PrisonerRosterSnapshot
@@ -344,6 +359,7 @@ public static partial class SnapshotJsonParser
 
     private static IReadOnlyList<PrisonerRosterEntry> ParsePrisonerRosterEntries(
         Dictionary<string, JsonElement> prisonerProps,
+        int schemaVersion,
         List<string> errors)
     {
         if (!prisonerProps.TryGetValue("entries", out var entriesEl))
@@ -370,6 +386,11 @@ public static partial class SnapshotJsonParser
             return Array.Empty<PrisonerRosterEntry>();
         }
 
+        var includeHeroIdentity = schemaVersion >= SnapshotConstants.SchemaVersionV4;
+        var allowedEntryProps = includeHeroIdentity
+            ? AllowedV4PrisonerRosterEntryProperties
+            : AllowedPrisonerRosterEntryProperties;
+
         var list = new List<PrisonerRosterEntry>(count);
         var idx = 0;
         foreach (var itemEl in entriesEl.EnumerateArray())
@@ -391,7 +412,7 @@ public static partial class SnapshotJsonParser
                     continue;
                 }
 
-                if (!AllowedPrisonerRosterEntryProperties.Contains(prop.Name))
+                if (!allowedEntryProps.Contains(prop.Name))
                 {
                     errors.Add($"Unknown or unsupported JSON property in prisonerRoster.entries[{idx}]: '{prop.Name}'.");
                     continue;
@@ -403,10 +424,20 @@ public static partial class SnapshotJsonParser
             TryReadRequiredString(entryProps, "troopStringId", errors, out var troopStringId, $"prisonerRoster.entries[{idx}].troopStringId");
             TryReadRequiredInt(entryProps, "count", errors, out var entryCount, $"prisonerRoster.entries[{idx}].count");
 
+            var isHero = false;
+            string? runtimeDisplayName = null;
+            if (includeHeroIdentity)
+            {
+                TryReadRequiredBool(entryProps, "isHero", errors, out isHero, $"prisonerRoster.entries[{idx}].isHero");
+                TryReadOptionalString(entryProps, "runtimeDisplayName", errors, out runtimeDisplayName, $"prisonerRoster.entries[{idx}].runtimeDisplayName");
+            }
+
             list.Add(new PrisonerRosterEntry
             {
                 TroopStringId = troopStringId,
-                Count = entryCount
+                Count = entryCount,
+                IsHero = isHero,
+                RuntimeDisplayName = runtimeDisplayName
             });
             idx++;
         }
@@ -416,6 +447,7 @@ public static partial class SnapshotJsonParser
 
     private static IReadOnlyList<PartyRosterEntry> ParseRosterEntries(
         Dictionary<string, JsonElement> rosterProps,
+        int schemaVersion,
         List<string> errors)
     {
         if (!rosterProps.TryGetValue("entries", out var entriesEl))
@@ -442,6 +474,11 @@ public static partial class SnapshotJsonParser
             return Array.Empty<PartyRosterEntry>();
         }
 
+        var includeHeroIdentity = schemaVersion >= SnapshotConstants.SchemaVersionV4;
+        var allowedEntryProps = includeHeroIdentity
+            ? AllowedV4RosterEntryProperties
+            : AllowedRosterEntryProperties;
+
         var list = new List<PartyRosterEntry>(count);
         var idx = 0;
         foreach (var itemEl in entriesEl.EnumerateArray())
@@ -463,7 +500,7 @@ public static partial class SnapshotJsonParser
                     continue;
                 }
 
-                if (!AllowedRosterEntryProperties.Contains(prop.Name))
+                if (!allowedEntryProps.Contains(prop.Name))
                 {
                     errors.Add($"Unknown or unsupported JSON property in roster.entries[{idx}]: '{prop.Name}'.");
                     continue;
@@ -476,11 +513,21 @@ public static partial class SnapshotJsonParser
             TryReadRequiredInt(entryProps, "count", errors, out var entryCount, $"roster.entries[{idx}].count");
             TryReadRequiredInt(entryProps, "woundedCount", errors, out var woundedCount, $"roster.entries[{idx}].woundedCount");
 
+            var isHero = false;
+            string? runtimeDisplayName = null;
+            if (includeHeroIdentity)
+            {
+                TryReadRequiredBool(entryProps, "isHero", errors, out isHero, $"roster.entries[{idx}].isHero");
+                TryReadOptionalString(entryProps, "runtimeDisplayName", errors, out runtimeDisplayName, $"roster.entries[{idx}].runtimeDisplayName");
+            }
+
             list.Add(new PartyRosterEntry
             {
                 TroopStringId = troopStringId,
                 Count = entryCount,
-                WoundedCount = woundedCount
+                WoundedCount = woundedCount,
+                IsHero = isHero,
+                RuntimeDisplayName = runtimeDisplayName
             });
             idx++;
         }
@@ -615,12 +662,44 @@ public static partial class SnapshotJsonParser
         value = parsed.ToUniversalTime();
     }
 
+    private static void TryReadRequiredBool(
+        Dictionary<string, JsonElement> properties,
+        string name,
+        List<string> errors,
+        out bool value,
+        string? displayName = null)
+    {
+        var label = displayName ?? name;
+        value = false;
+        if (!properties.TryGetValue(name, out var element))
+        {
+            errors.Add($"{label} is required.");
+            return;
+        }
+
+        if (element.ValueKind == JsonValueKind.True)
+        {
+            value = true;
+            return;
+        }
+
+        if (element.ValueKind == JsonValueKind.False)
+        {
+            value = false;
+            return;
+        }
+
+        errors.Add($"{label} must be a boolean.");
+    }
+
     private static void TryReadOptionalString(
         Dictionary<string, JsonElement> properties,
         string name,
         List<string> errors,
-        out string? value)
+        out string? value,
+        string? displayName = null)
     {
+        var label = displayName ?? name;
         value = null;
         if (!properties.TryGetValue(name, out var element) || element.ValueKind == JsonValueKind.Null)
         {
@@ -629,7 +708,7 @@ public static partial class SnapshotJsonParser
 
         if (element.ValueKind != JsonValueKind.String)
         {
-            errors.Add($"{name} must be a string or null.");
+            errors.Add($"{label} must be a string or null.");
             return;
         }
 

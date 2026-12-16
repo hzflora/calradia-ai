@@ -48,6 +48,8 @@ public sealed record RegularRosterPresentation(
 public sealed record RegularRosterEntryPresentation(
     string TroopStringId,
     string DisplayName,
+    bool IsHero,
+    bool IsRuntimeNameResolved,
     bool IsMetadataResolved,
     bool HasTurkishLocalization,
     string? TroopKind,
@@ -70,6 +72,8 @@ public sealed record PrisonerRosterPresentation(
 public sealed record PrisonerRosterEntryPresentation(
     string TroopStringId,
     string DisplayName,
+    bool IsHero,
+    bool IsRuntimeNameResolved,
     bool IsMetadataResolved,
     bool HasTurkishLocalization,
     string? TroopKind,

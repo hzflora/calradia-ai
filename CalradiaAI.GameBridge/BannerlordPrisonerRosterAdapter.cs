@@ -48,10 +48,20 @@ namespace CalradiaAI.GameBridge
                 {
                     var element = prisonRoster.GetElementCopyAtIndex(i);
                     var character = element.Character;
+                    var isHero = character != null && character.IsHero;
+                    string runtimeDisplayName = null;
+                    if (isHero)
+                    {
+                        var heroNameObj = character.HeroObject != null ? character.HeroObject.Name : character.Name;
+                        runtimeDisplayName = heroNameObj != null ? heroNameObj.ToString() : null;
+                    }
+
                     result[i] = new RawPrisonerElement(
                         troopStringId: character != null ? character.StringId : null,
                         count: element.Number,
-                        hasCharacter: character != null);
+                        hasCharacter: character != null,
+                        isHero: isHero,
+                        runtimeDisplayName: runtimeDisplayName);
                 }
 
                 return result;

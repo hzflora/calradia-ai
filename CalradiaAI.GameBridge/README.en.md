@@ -2,7 +2,7 @@
 
 Singleplayer read-only telemetry module for **Mount & Blade II: Bannerlord `v1.4.8.119303`** (Compile Changeset `119303`).
 
-> Existing Turkish documentation is preserved untouched in [`README.md`](README.md). This English technical guide reflects the current **GameBridge-6 (Separate Prisoner Roster & V3 Snapshot Publisher)** implementation.
+> Existing Turkish documentation is preserved untouched in [`README.md`](README.md). This English technical guide reflects the current **GameBridge-7 (Runtime Hero Identity & V4 Snapshot Publisher)** implementation.
 
 ## Responsibilities & Boundaries
 
@@ -18,7 +18,11 @@ Verified against `D:\SteamLibrary\steamapps\common\Mount & Blade II Bannerlord\b
 - **Main party regular member roster:** `Campaign.MainParty.Party.MemberRoster` (`TaleWorlds.CampaignSystem.Roster.TroopRoster`). Prisoners and other parties are excluded.
 - **Main party prisoner roster:** `Campaign.MainParty.Party.PrisonRoster` (and `MobileParty.PrisonRoster`, which delegates to `PartyBase.PrisonRoster`), also typed as `TroopRoster`. Verified via IL that `PartyBase.NumberOfPrisoners` delegates directly to `PrisonRoster.TotalManCount` (`_totalRegulars + _totalHeroes`) and `MobileParty.AddPrisoner` → `PartyBase.AddPrisoner` → `PrisonRoster.AddToCounts` takes no prisoner-specific wounded count parameter.
 - **Main-thread enumeration:** Both rosters are read via `Count` + `GetElementCopyAtIndex(int)` on Bannerlord's main thread (avoiding cached `MBList<TroopRosterElement>` allocations on periodic ticks).
-- **Canonical troop ID:** `TroopRosterElement.Character.StringId` (ordinal, case-sensitive `MBObjectBase.StringId`). Localized display names are intentionally omitted from Contracts V2/V3.
+- **Runtime Hero identity (`v1.4.8.119303` IL verified):**
+  - `CharacterObject.IsHero` checks `_heroObject != null`.
+  - When `IsHero == true`, `Hero.Name` (`TextObject`) is converted to a detached `string` via `TextObject.ToString()` strictly on Bannerlord's main thread (falling back to `CharacterObject.Name` if `HeroObject.Name` is null).
+  - Non-Hero entries always emit `IsHero = false` and `RuntimeDisplayName = null` so ordinary troops continue using canonical `StringId` + GameData Turkish localization.
+  - Canonical `TroopStringId` is never replaced by `RuntimeDisplayName`.
 - **Regular member count semantics (1:1 with Contracts `Roster`):**
   - `TroopRosterElement.Number` = **total** members of that troop stack, **including wounded** → maps to `PartyRosterEntry.Count`.
   - `TroopRosterElement.WoundedNumber` = **wounded subset** of `Number` (for heroes, Bannerlord's getter inspects `Character.HeroObject.IsWounded` and returns `1` or `0`) → maps to `PartyRosterEntry.WoundedCount`.
@@ -32,10 +36,10 @@ Verified against `D:\SteamLibrary\steamapps\common\Mount & Blade II Bannerlord\b
 
 ## Snapshot Publication & Lifecycle
 
-- **Active campaign snapshots:** Published every **4 seconds** (and immediately on `OnCharacterCreationIsOverEvent` / `OnGameLoadFinishedEvent`) using **schema version 3** (`schemaVersion: 3`) with two independent collections: `roster` (`PartyRosterSnapshot`) and `prisonerRoster` (`PrisonerRosterSnapshot`).
+- **Active campaign snapshots:** Published every **4 seconds** (and immediately on `OnCharacterCreationIsOverEvent` / `OnGameLoadFinishedEvent`) using **schema version 4** (`schemaVersion: 4`) carrying `roster`, `prisonerRoster`, and per-entry runtime Hero identity fields (`isHero`, `runtimeDisplayName`).
 - **Session-end (`mainMenu`):** On `OnGameEnd`, publishes a **schema version 1** `mainMenu` clearing snapshot (`roster` and `prisonerRoster` omitted) so the local Web backend transitions to `waiting` and clears active campaign state (including any previous campaign's prisoners).
 - **Module unload (`OnSubModuleUnloaded`):** Deactivates the behavior without enqueueing a racy `disconnected` HTTP request; the Web backend's 10-second stale monitor handles abrupt game shutdown.
-- **Loopback transport:** `POST http://127.0.0.1:5187/api/snapshots` only (loopback-guarded), serialized via `CalradiaAI.Contracts.CampaignSnapshotSerializer` with version-aware UTF-8 payload limits (**16 KiB** for V1, **64 KiB** for V2, **128 KiB** for V3).
+- **Loopback transport:** `POST http://127.0.0.1:5187/api/snapshots` only (loopback-guarded), serialized via `CalradiaAI.Contracts.CampaignSnapshotSerializer` with version-aware UTF-8 payload limits (**16 KiB** for V1, **64 KiB** for V2, **128 KiB** for V3, **256 KiB** for V4).
 - **Non-blocking publisher:** Single-slot (`latest-snapshot-wins`) background worker thread with local `SnapshotValidator.Validate` gate, bounded exponential retry backoff on transient errors, and no infinite retry on HTTP `4xx`.
 
 ## Roster Aggregation, Capture Status & Limits

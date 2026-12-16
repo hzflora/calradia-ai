@@ -75,6 +75,7 @@ namespace CalradiaAI.Contracts
         public const string RosterEntrySkipped = "RosterEntrySkipped";
         public const string RosterCaptureIncomplete = "RosterCaptureIncomplete";
         public const string RosterCaptureUnavailable = "RosterCaptureUnavailable";
+        public const string RosterHeroIdentityConflict = "RosterHeroIdentityConflict";
     }
 
     /// <summary>
@@ -97,6 +98,16 @@ namespace CalradiaAI.Contracts
         /// Wounded subset of <see cref="Count"/> (0 &lt;= WoundedCount &lt;= Count).
         /// </summary>
         public int WoundedCount { get; set; }
+
+        /// <summary>
+        /// Runtime Hero identity flag captured from Bannerlord CharacterObject.IsHero (present in schemaVersion 4 only).
+        /// </summary>
+        public bool IsHero { get; set; }
+
+        /// <summary>
+        /// Optional runtime Hero display name captured from Bannerlord Hero.Name (present in schemaVersion 4 only; null for non-Hero entries).
+        /// </summary>
+        public string? RuntimeDisplayName { get; set; }
 
         /// <summary>
         /// Derives healthy member count without adding a redundant serialized property.
