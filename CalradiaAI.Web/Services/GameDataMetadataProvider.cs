@@ -22,6 +22,7 @@ public interface IGameDataMetadataProvider
     string? StatusCode { get; }
     string? GameDataVersion { get; }
     ResolvedTroopMetadata ResolveTroop(string troopStringId);
+    string? ResolveCultureDisplayName(string? cultureId);
 }
 
 /// <summary>
@@ -141,7 +142,7 @@ public sealed class GameDataMetadataProvider : IGameDataMetadataProvider
         }
 
         var hasTr = _turkishLocalizedIds.Contains(troop.StringId);
-        var cultureDisplayName = ResolveCultureDisplayName(troop.CultureId, _repository);
+        var cultureDisplayName = ResolveCultureDisplayName(troop.CultureId);
 
         return new ResolvedTroopMetadata(
             DisplayName: displayName,
@@ -178,7 +179,7 @@ public sealed class GameDataMetadataProvider : IGameDataMetadataProvider
         return GameDataStore.GetDatasetFilePath(defaultDir);
     }
 
-    private static string? ResolveCultureDisplayName(string? cultureId, ITroopRepository repository)
+    public string? ResolveCultureDisplayName(string? cultureId)
     {
         if (string.IsNullOrWhiteSpace(cultureId))
         {
@@ -190,7 +191,7 @@ public sealed class GameDataMetadataProvider : IGameDataMetadataProvider
             return turkishName;
         }
 
-        var cultureDef = repository.GetCultureById(cultureId);
+        var cultureDef = _repository?.GetCultureById(cultureId);
         if (cultureDef is not null && !string.IsNullOrWhiteSpace(cultureDef.FallbackNameEn))
         {
             return cultureDef.FallbackNameEn;

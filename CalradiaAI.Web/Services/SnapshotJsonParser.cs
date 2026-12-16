@@ -61,6 +61,11 @@ public static partial class SnapshotJsonParser
         "runtimeDisplayName"
     };
 
+    private static readonly HashSet<string> AllowedV5RosterEntryProperties = new(AllowedV4RosterEntryProperties, StringComparer.Ordinal)
+    {
+        "runtimeCultureId"
+    };
+
     private static readonly HashSet<string> AllowedPrisonerRosterProperties = new(StringComparer.Ordinal)
     {
         "captureStatus",
@@ -79,6 +84,11 @@ public static partial class SnapshotJsonParser
     {
         "isHero",
         "runtimeDisplayName"
+    };
+
+    private static readonly HashSet<string> AllowedV5PrisonerRosterEntryProperties = new(AllowedV4PrisonerRosterEntryProperties, StringComparer.Ordinal)
+    {
+        "runtimeCultureId"
     };
 
     public static SnapshotParseResult ParseAndValidate(ReadOnlyMemory<byte> utf8Json, DateTimeOffset utcNow)
@@ -105,11 +115,11 @@ public static partial class SnapshotJsonParser
             return new SnapshotParseResult(null, ["Request body cannot be empty."]);
         }
 
-        if (utf8Json.Length > SnapshotConstants.MaxV4PayloadBytes)
+        if (utf8Json.Length > SnapshotConstants.MaxV5PayloadBytes)
         {
             return new SnapshotParseResult(
                 null,
-                [$"Request body cannot exceed {SnapshotConstants.MaxV4PayloadBytes} bytes."],
+                [$"Request body cannot exceed {SnapshotConstants.MaxV5PayloadBytes} bytes."],
                 PayloadTooLarge: true);
         }
 
@@ -157,7 +167,7 @@ public static partial class SnapshotJsonParser
             else if (!SnapshotConstants.IsSupportedSchemaVersion(schemaVersion))
             {
                 errors.Add(
-                    $"Unsupported schemaVersion: {schemaVersion}. Supported versions: {SnapshotConstants.SchemaVersionV1}, {SnapshotConstants.SchemaVersionV2}, {SnapshotConstants.SchemaVersionV3}, {SnapshotConstants.SchemaVersionV4}.");
+                    $"Unsupported schemaVersion: {schemaVersion}. Supported versions: {SnapshotConstants.SchemaVersionV1}, {SnapshotConstants.SchemaVersionV2}, {SnapshotConstants.SchemaVersionV3}, {SnapshotConstants.SchemaVersionV4}, {SnapshotConstants.SchemaVersionV5}.");
             }
             else
             {
@@ -173,6 +183,7 @@ public static partial class SnapshotJsonParser
 
             var allowedRoot = schemaVersion switch
             {
+                SnapshotConstants.SchemaVersionV5 => AllowedV3Properties,
                 SnapshotConstants.SchemaVersionV4 => AllowedV3Properties,
                 SnapshotConstants.SchemaVersionV3 => AllowedV3Properties,
                 SnapshotConstants.SchemaVersionV2 => AllowedV2Properties,
@@ -387,9 +398,12 @@ public static partial class SnapshotJsonParser
         }
 
         var includeHeroIdentity = schemaVersion >= SnapshotConstants.SchemaVersionV4;
-        var allowedEntryProps = includeHeroIdentity
-            ? AllowedV4PrisonerRosterEntryProperties
-            : AllowedPrisonerRosterEntryProperties;
+        var includeRuntimeCulture = schemaVersion >= SnapshotConstants.SchemaVersionV5;
+        var allowedEntryProps = includeRuntimeCulture
+            ? AllowedV5PrisonerRosterEntryProperties
+            : includeHeroIdentity
+                ? AllowedV4PrisonerRosterEntryProperties
+                : AllowedPrisonerRosterEntryProperties;
 
         var list = new List<PrisonerRosterEntry>(count);
         var idx = 0;
@@ -426,10 +440,16 @@ public static partial class SnapshotJsonParser
 
             var isHero = false;
             string? runtimeDisplayName = null;
+            string? runtimeCultureId = null;
             if (includeHeroIdentity)
             {
                 TryReadRequiredBool(entryProps, "isHero", errors, out isHero, $"prisonerRoster.entries[{idx}].isHero");
                 TryReadOptionalString(entryProps, "runtimeDisplayName", errors, out runtimeDisplayName, $"prisonerRoster.entries[{idx}].runtimeDisplayName");
+            }
+
+            if (includeRuntimeCulture)
+            {
+                TryReadOptionalString(entryProps, "runtimeCultureId", errors, out runtimeCultureId, $"prisonerRoster.entries[{idx}].runtimeCultureId");
             }
 
             list.Add(new PrisonerRosterEntry
@@ -437,7 +457,8 @@ public static partial class SnapshotJsonParser
                 TroopStringId = troopStringId,
                 Count = entryCount,
                 IsHero = isHero,
-                RuntimeDisplayName = runtimeDisplayName
+                RuntimeDisplayName = runtimeDisplayName,
+                RuntimeCultureId = runtimeCultureId
             });
             idx++;
         }
@@ -475,9 +496,12 @@ public static partial class SnapshotJsonParser
         }
 
         var includeHeroIdentity = schemaVersion >= SnapshotConstants.SchemaVersionV4;
-        var allowedEntryProps = includeHeroIdentity
-            ? AllowedV4RosterEntryProperties
-            : AllowedRosterEntryProperties;
+        var includeRuntimeCulture = schemaVersion >= SnapshotConstants.SchemaVersionV5;
+        var allowedEntryProps = includeRuntimeCulture
+            ? AllowedV5RosterEntryProperties
+            : includeHeroIdentity
+                ? AllowedV4RosterEntryProperties
+                : AllowedRosterEntryProperties;
 
         var list = new List<PartyRosterEntry>(count);
         var idx = 0;
@@ -515,10 +539,16 @@ public static partial class SnapshotJsonParser
 
             var isHero = false;
             string? runtimeDisplayName = null;
+            string? runtimeCultureId = null;
             if (includeHeroIdentity)
             {
                 TryReadRequiredBool(entryProps, "isHero", errors, out isHero, $"roster.entries[{idx}].isHero");
                 TryReadOptionalString(entryProps, "runtimeDisplayName", errors, out runtimeDisplayName, $"roster.entries[{idx}].runtimeDisplayName");
+            }
+
+            if (includeRuntimeCulture)
+            {
+                TryReadOptionalString(entryProps, "runtimeCultureId", errors, out runtimeCultureId, $"roster.entries[{idx}].runtimeCultureId");
             }
 
             list.Add(new PartyRosterEntry
@@ -527,7 +557,8 @@ public static partial class SnapshotJsonParser
                 Count = entryCount,
                 WoundedCount = woundedCount,
                 IsHero = isHero,
-                RuntimeDisplayName = runtimeDisplayName
+                RuntimeDisplayName = runtimeDisplayName,
+                RuntimeCultureId = runtimeCultureId
             });
             idx++;
         }

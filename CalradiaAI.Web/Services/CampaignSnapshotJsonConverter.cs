@@ -53,6 +53,7 @@ public sealed class CampaignSnapshotJsonConverter : JsonConverter<CampaignSnapsh
         WriteNullableInt(writer, "troopCount", value.TroopCount);
 
         var includeHeroIdentity = value.SchemaVersion >= SnapshotConstants.SchemaVersionV4;
+        var includeRuntimeCulture = value.SchemaVersion >= SnapshotConstants.SchemaVersionV5;
 
         if (value.SchemaVersion >= SnapshotConstants.SchemaVersionV2)
         {
@@ -63,7 +64,7 @@ public sealed class CampaignSnapshotJsonConverter : JsonConverter<CampaignSnapsh
             }
             else
             {
-                WriteRoster(writer, value.Roster, includeHeroIdentity);
+                WriteRoster(writer, value.Roster, includeHeroIdentity, includeRuntimeCulture);
             }
         }
 
@@ -76,14 +77,14 @@ public sealed class CampaignSnapshotJsonConverter : JsonConverter<CampaignSnapsh
             }
             else
             {
-                WritePrisonerRoster(writer, value.PrisonerRoster, includeHeroIdentity);
+                WritePrisonerRoster(writer, value.PrisonerRoster, includeHeroIdentity, includeRuntimeCulture);
             }
         }
 
         writer.WriteEndObject();
     }
 
-    private static void WritePrisonerRoster(Utf8JsonWriter writer, PrisonerRosterSnapshot prisonerRoster, bool includeHeroIdentity)
+    private static void WritePrisonerRoster(Utf8JsonWriter writer, PrisonerRosterSnapshot prisonerRoster, bool includeHeroIdentity, bool includeRuntimeCulture)
     {
         writer.WriteStartObject();
         writer.WriteString("captureStatus", PrisonerRosterCaptureStatuses.ToWireString(prisonerRoster.CaptureStatus));
@@ -113,6 +114,10 @@ public sealed class CampaignSnapshotJsonConverter : JsonConverter<CampaignSnapsh
                     writer.WriteBoolean("isHero", entry.IsHero);
                     WriteNullableString(writer, "runtimeDisplayName", entry.RuntimeDisplayName);
                 }
+                if (includeRuntimeCulture)
+                {
+                    WriteNullableString(writer, "runtimeCultureId", entry.RuntimeCultureId);
+                }
                 writer.WriteEndObject();
             }
             writer.WriteEndArray();
@@ -138,7 +143,7 @@ public sealed class CampaignSnapshotJsonConverter : JsonConverter<CampaignSnapsh
         writer.WriteEndObject();
     }
 
-    private static void WriteRoster(Utf8JsonWriter writer, PartyRosterSnapshot roster, bool includeHeroIdentity)
+    private static void WriteRoster(Utf8JsonWriter writer, PartyRosterSnapshot roster, bool includeHeroIdentity, bool includeRuntimeCulture)
     {
         writer.WriteStartObject();
         writer.WriteString("captureStatus", PartyRosterCaptureStatuses.ToWireString(roster.CaptureStatus));
@@ -168,6 +173,10 @@ public sealed class CampaignSnapshotJsonConverter : JsonConverter<CampaignSnapsh
                 {
                     writer.WriteBoolean("isHero", entry.IsHero);
                     WriteNullableString(writer, "runtimeDisplayName", entry.RuntimeDisplayName);
+                }
+                if (includeRuntimeCulture)
+                {
+                    WriteNullableString(writer, "runtimeCultureId", entry.RuntimeCultureId);
                 }
                 writer.WriteEndObject();
             }

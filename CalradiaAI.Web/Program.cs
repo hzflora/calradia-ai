@@ -38,7 +38,7 @@ public static class WebDashboardApp
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
             kestrel.Listen(IPAddress.Loopback, listenPort);
-            kestrel.Limits.MaxRequestBodySize = SnapshotConstants.MaxV4PayloadBytes;
+            kestrel.Limits.MaxRequestBodySize = SnapshotConstants.MaxV5PayloadBytes;
         });
 
         builder.Services.ConfigureHttpJsonOptions(json =>
@@ -126,6 +126,7 @@ public static class WebDashboardApp
                 maxV2PayloadBytes = SnapshotConstants.MaxV2PayloadBytes,
                 maxV3PayloadBytes = SnapshotConstants.MaxV3PayloadBytes,
                 maxV4PayloadBytes = SnapshotConstants.MaxV4PayloadBytes,
+                maxV5PayloadBytes = SnapshotConstants.MaxV5PayloadBytes,
                 connectionStatus = state.ConnectionStatus,
                 hasSnapshot = state.HasSnapshot,
                 isStale = state.IsStale
@@ -153,14 +154,14 @@ public static class WebDashboardApp
             var bodySizeFeature = httpContext.Features.Get<IHttpMaxRequestBodySizeFeature>();
             if (bodySizeFeature is { IsReadOnly: false })
             {
-                bodySizeFeature.MaxRequestBodySize = SnapshotConstants.MaxV4PayloadBytes;
+                bodySizeFeature.MaxRequestBodySize = SnapshotConstants.MaxV5PayloadBytes;
             }
 
-            if (httpContext.Request.ContentLength is > SnapshotConstants.MaxV4PayloadBytes)
+            if (httpContext.Request.ContentLength is > SnapshotConstants.MaxV5PayloadBytes)
             {
                 httpContext.Response.Headers.Connection = "close";
                 return Results.Json(
-                    new { error = $"Request body cannot exceed {SnapshotConstants.MaxV4PayloadBytes} bytes (256 KiB)." },
+                    new { error = $"Request body cannot exceed {SnapshotConstants.MaxV5PayloadBytes} bytes (384 KiB)." },
                     statusCode: StatusCodes.Status413PayloadTooLarge);
             }
 
@@ -169,14 +170,14 @@ public static class WebDashboardApp
             {
                 var (bytes, tooLarge) = await ReadBoundedBodyAsync(
                     httpContext.Request.Body,
-                    SnapshotConstants.MaxV4PayloadBytes,
+                    SnapshotConstants.MaxV5PayloadBytes,
                     cancellationToken);
 
                 if (tooLarge)
                 {
                     httpContext.Response.Headers.Connection = "close";
                     return Results.Json(
-                        new { error = $"Request body cannot exceed {SnapshotConstants.MaxV4PayloadBytes} bytes (256 KiB)." },
+                        new { error = $"Request body cannot exceed {SnapshotConstants.MaxV5PayloadBytes} bytes (384 KiB)." },
                         statusCode: StatusCodes.Status413PayloadTooLarge);
                 }
 
@@ -186,7 +187,7 @@ public static class WebDashboardApp
             {
                 httpContext.Response.Headers.Connection = "close";
                 return Results.Json(
-                    new { error = $"Request body cannot exceed {SnapshotConstants.MaxV4PayloadBytes} bytes (256 KiB)." },
+                    new { error = $"Request body cannot exceed {SnapshotConstants.MaxV5PayloadBytes} bytes (384 KiB)." },
                     statusCode: StatusCodes.Status413PayloadTooLarge);
             }
 

@@ -9,6 +9,7 @@ namespace CalradiaAI.Contracts
         public const int SchemaVersionV2 = 2;
         public const int SchemaVersionV3 = 3;
         public const int SchemaVersionV4 = 4;
+        public const int SchemaVersionV5 = 5;
 
         /// <summary>
         /// Preserved at 1 for backward compatibility with existing GameBridge-4.1 V1 publishers.
@@ -18,10 +19,10 @@ namespace CalradiaAI.Contracts
         /// <summary>
         /// Latest campaign snapshot schema version supported by Contracts and Web ingestion.
         /// </summary>
-        public const int LatestSchemaVersion = SchemaVersionV4;
+        public const int LatestSchemaVersion = SchemaVersionV5;
 
         public static readonly IReadOnlyList<int> SupportedSchemaVersions =
-            Array.AsReadOnly(new[] { SchemaVersionV1, SchemaVersionV2, SchemaVersionV3, SchemaVersionV4 });
+            Array.AsReadOnly(new[] { SchemaVersionV1, SchemaVersionV2, SchemaVersionV3, SchemaVersionV4, SchemaVersionV5 });
 
         /// <summary>
         /// Maximum UTF-8 JSON payload size for V1 snapshots (16 KiB).
@@ -46,6 +47,12 @@ namespace CalradiaAI.Contracts
         /// </summary>
         public const int MaxV4PayloadBytes = 256 * 1024;
 
+        /// <summary>
+        /// Maximum UTF-8 JSON payload size for V5 snapshots carrying runtime Hero identity and runtimeCultureId fields (384 KiB).
+        /// Covers worst-case bounded V5 dual rosters (~313 KiB) with >70 KiB safety margin while keeping V1/V2/V3/V4 caps unchanged.
+        /// </summary>
+        public const int MaxV5PayloadBytes = 384 * 1024;
+
         public const int MaxSessionIdLength = 64;
         public const int MaxNameLength = 80;
         public const int MaxCultureLength = 64;
@@ -58,6 +65,7 @@ namespace CalradiaAI.Contracts
         public const int MaxPrisonerRosterEntries = 256;
         public const int MaxTroopStringIdLength = 128;
         public const int MaxRuntimeDisplayNameLength = 256;
+        public const int MaxRuntimeCultureIdLength = 128;
         public const int MaxRosterDiagnosticCodes = 16;
         public const int MaxPrisonerDiagnosticCodes = 16;
         public const int MaxDiagnosticCodeLength = 64;
@@ -81,10 +89,16 @@ namespace CalradiaAI.Contracts
             schemaVersion == SchemaVersionV1 ||
             schemaVersion == SchemaVersionV2 ||
             schemaVersion == SchemaVersionV3 ||
-            schemaVersion == SchemaVersionV4;
+            schemaVersion == SchemaVersionV4 ||
+            schemaVersion == SchemaVersionV5;
 
         public static int GetMaxPayloadBytesForVersion(int schemaVersion)
         {
+            if (schemaVersion == SchemaVersionV5)
+            {
+                return MaxV5PayloadBytes;
+            }
+
             if (schemaVersion == SchemaVersionV4)
             {
                 return MaxV4PayloadBytes;
@@ -145,7 +159,7 @@ namespace CalradiaAI.Contracts
             if (!SnapshotConstants.IsSupportedSchemaVersion(snapshot.SchemaVersion))
             {
                 errors.Add(
-                    $"Unsupported schemaVersion value: {snapshot.SchemaVersion}. Supported versions: {SnapshotConstants.SchemaVersionV1}, {SnapshotConstants.SchemaVersionV2}, {SnapshotConstants.SchemaVersionV3}, {SnapshotConstants.SchemaVersionV4}.");
+                    $"Unsupported schemaVersion value: {snapshot.SchemaVersion}. Supported versions: {SnapshotConstants.SchemaVersionV1}, {SnapshotConstants.SchemaVersionV2}, {SnapshotConstants.SchemaVersionV3}, {SnapshotConstants.SchemaVersionV4}, {SnapshotConstants.SchemaVersionV5}.");
             }
 
             ValidateSessionId(snapshot.SessionId, errors);
@@ -196,12 +210,9 @@ namespace CalradiaAI.Contracts
                     errors.Add("schemaVersion 2 snapshots must not include a prisonerRoster payload.");
                 }
             }
-            else if (snapshot.SchemaVersion == SnapshotConstants.SchemaVersionV3)
-            {
-                ValidateRoster(snapshot, errors);
-                ValidatePrisonerRoster(snapshot.PrisonerRoster, snapshot.SchemaVersion, errors);
-            }
-            else if (snapshot.SchemaVersion == SnapshotConstants.SchemaVersionV4)
+            else if (snapshot.SchemaVersion == SnapshotConstants.SchemaVersionV3 ||
+                     snapshot.SchemaVersion == SnapshotConstants.SchemaVersionV4 ||
+                     snapshot.SchemaVersion == SnapshotConstants.SchemaVersionV5)
             {
                 ValidateRoster(snapshot, errors);
                 ValidatePrisonerRoster(snapshot.PrisonerRoster, snapshot.SchemaVersion, errors);
@@ -286,6 +297,7 @@ namespace CalradiaAI.Contracts
                 ValidateRuntimeHeroIdentity(
                     entry.IsHero,
                     entry.RuntimeDisplayName,
+                    entry.RuntimeCultureId,
                     $"roster.entries[{i}]",
                     snapshot.SchemaVersion,
                     errors);
@@ -448,6 +460,7 @@ namespace CalradiaAI.Contracts
                 ValidateRuntimeHeroIdentity(
                     entry.IsHero,
                     entry.RuntimeDisplayName,
+                    entry.RuntimeCultureId,
                     $"prisonerRoster.entries[{i}]",
                     schemaVersion,
                     errors);
@@ -510,6 +523,7 @@ namespace CalradiaAI.Contracts
         private static void ValidateRuntimeHeroIdentity(
             bool isHero,
             string? runtimeDisplayName,
+            string? runtimeCultureId,
             string entryPath,
             int schemaVersion,
             List<string> errors)
@@ -526,7 +540,17 @@ namespace CalradiaAI.Contracts
                     errors.Add($"{entryPath}.runtimeDisplayName is only supported starting in schemaVersion {SnapshotConstants.SchemaVersionV4}.");
                 }
 
+                if (runtimeCultureId is not null)
+                {
+                    errors.Add($"{entryPath}.runtimeCultureId is only supported starting in schemaVersion {SnapshotConstants.SchemaVersionV5}.");
+                }
+
                 return;
+            }
+
+            if (schemaVersion < SnapshotConstants.SchemaVersionV5 && runtimeCultureId is not null)
+            {
+                errors.Add($"{entryPath}.runtimeCultureId is only supported starting in schemaVersion {SnapshotConstants.SchemaVersionV5}.");
             }
 
             if (!isHero)
@@ -536,33 +560,62 @@ namespace CalradiaAI.Contracts
                     errors.Add($"{entryPath}.runtimeDisplayName must be null when isHero is false.");
                 }
 
-                return;
-            }
-
-            if (runtimeDisplayName is null)
-            {
-                // Hero with unavailable runtime name is explicitly permitted.
-                return;
-            }
-
-            if (string.IsNullOrWhiteSpace(runtimeDisplayName))
-            {
-                errors.Add($"{entryPath}.runtimeDisplayName cannot be empty or whitespace; send null when unavailable.");
-                return;
-            }
-
-            if (runtimeDisplayName.Length > SnapshotConstants.MaxRuntimeDisplayNameLength)
-            {
-                errors.Add($"{entryPath}.runtimeDisplayName cannot exceed {SnapshotConstants.MaxRuntimeDisplayNameLength} characters.");
-                return;
-            }
-
-            for (var i = 0; i < runtimeDisplayName.Length; i++)
-            {
-                if (char.IsControl(runtimeDisplayName[i]))
+                if (runtimeCultureId is not null)
                 {
-                    errors.Add($"{entryPath}.runtimeDisplayName cannot contain control characters.");
-                    return;
+                    errors.Add($"{entryPath}.runtimeCultureId must be null when isHero is false.");
+                }
+
+                return;
+            }
+
+            if (runtimeDisplayName is not null)
+            {
+                if (string.IsNullOrWhiteSpace(runtimeDisplayName))
+                {
+                    errors.Add($"{entryPath}.runtimeDisplayName cannot be empty or whitespace; send null when unavailable.");
+                }
+                else if (runtimeDisplayName.Length > SnapshotConstants.MaxRuntimeDisplayNameLength)
+                {
+                    errors.Add($"{entryPath}.runtimeDisplayName cannot exceed {SnapshotConstants.MaxRuntimeDisplayNameLength} characters.");
+                }
+                else
+                {
+                    for (var i = 0; i < runtimeDisplayName.Length; i++)
+                    {
+                        if (char.IsControl(runtimeDisplayName[i]))
+                        {
+                            errors.Add($"{entryPath}.runtimeDisplayName cannot contain control characters.");
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (schemaVersion >= SnapshotConstants.SchemaVersionV5 && runtimeCultureId is not null)
+            {
+                if (string.IsNullOrWhiteSpace(runtimeCultureId))
+                {
+                    errors.Add($"{entryPath}.runtimeCultureId cannot be empty or whitespace; send null when unavailable.");
+                }
+                else if (runtimeCultureId.Length > SnapshotConstants.MaxRuntimeCultureIdLength)
+                {
+                    errors.Add($"{entryPath}.runtimeCultureId cannot exceed {SnapshotConstants.MaxRuntimeCultureIdLength} characters.");
+                }
+                else
+                {
+                    for (var i = 0; i < runtimeCultureId.Length; i++)
+                    {
+                        var c = runtimeCultureId[i];
+                        var allowed = (c >= 'a' && c <= 'z') ||
+                                      (c >= 'A' && c <= 'Z') ||
+                                      (c >= '0' && c <= '9') ||
+                                      c == '_' || c == '-' || c == '.';
+                        if (!allowed)
+                        {
+                            errors.Add($"{entryPath}.runtimeCultureId contains invalid character '{c}'. Only ASCII letters, digits, '_', '-', and '.' are permitted.");
+                            break;
+                        }
+                    }
                 }
             }
         }

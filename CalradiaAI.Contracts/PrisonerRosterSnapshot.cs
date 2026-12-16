@@ -100,9 +100,14 @@ namespace CalradiaAI.Contracts
         public bool IsHero { get; set; }
 
         /// <summary>
-        /// Optional runtime Hero display name captured from Bannerlord Hero.Name (present in schemaVersion 4 only; null for non-Hero entries).
+        /// Optional runtime Hero display name captured from Bannerlord Hero.Name (present in schemaVersion 4 and 5; null for non-Hero entries).
         /// </summary>
         public string? RuntimeDisplayName { get; set; }
+
+        /// <summary>
+        /// Optional runtime Hero culture StringId captured from Bannerlord Hero.Culture.StringId (present in schemaVersion 5 only; null for non-Hero entries).
+        /// </summary>
+        public string? RuntimeCultureId { get; set; }
     }
 
     /// <summary>

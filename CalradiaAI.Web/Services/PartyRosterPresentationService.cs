@@ -97,10 +97,11 @@ public sealed class PartyRosterPresentationService : IPartyRosterPresentationSer
         {
             var entry = roster.Entries[i];
             var meta = _metadataProvider.ResolveTroop(entry.TroopStringId);
-            var (displayName, isHero, isRuntimeNameResolved, troopKind) = ResolveHeroAwareIdentity(
+            var resolved = ResolveHeroAwarePresentation(
                 entry.TroopStringId,
                 entry.IsHero,
                 entry.RuntimeDisplayName,
+                entry.RuntimeCultureId,
                 meta);
             var nonWounded = entry.GetHealthyCount();
             if (entry.WoundedCount > 0)
@@ -110,15 +111,15 @@ public sealed class PartyRosterPresentationService : IPartyRosterPresentationSer
 
             entries.Add(new RegularRosterEntryPresentation(
                 TroopStringId: entry.TroopStringId,
-                DisplayName: displayName,
-                IsHero: isHero,
-                IsRuntimeNameResolved: isRuntimeNameResolved,
+                DisplayName: resolved.DisplayName,
+                IsHero: resolved.IsHero,
+                IsRuntimeNameResolved: resolved.IsRuntimeNameResolved,
                 IsMetadataResolved: meta.IsMetadataResolved,
                 HasTurkishLocalization: meta.HasTurkishLocalization,
-                TroopKind: troopKind,
-                TroopRole: meta.TroopRole,
-                CultureId: meta.CultureId,
-                CultureDisplayName: meta.CultureDisplayName,
+                TroopKind: resolved.TroopKind,
+                TroopRole: resolved.TroopRole,
+                CultureId: resolved.CultureId,
+                CultureDisplayName: resolved.CultureDisplayName,
                 Tier: meta.Tier,
                 Count: entry.Count,
                 WoundedCount: entry.WoundedCount,
@@ -156,23 +157,24 @@ public sealed class PartyRosterPresentationService : IPartyRosterPresentationSer
         {
             var entry = prisoners.Entries[i];
             var meta = _metadataProvider.ResolveTroop(entry.TroopStringId);
-            var (displayName, isHero, isRuntimeNameResolved, troopKind) = ResolveHeroAwareIdentity(
+            var resolved = ResolveHeroAwarePresentation(
                 entry.TroopStringId,
                 entry.IsHero,
                 entry.RuntimeDisplayName,
+                entry.RuntimeCultureId,
                 meta);
 
             entries.Add(new PrisonerRosterEntryPresentation(
                 TroopStringId: entry.TroopStringId,
-                DisplayName: displayName,
-                IsHero: isHero,
-                IsRuntimeNameResolved: isRuntimeNameResolved,
+                DisplayName: resolved.DisplayName,
+                IsHero: resolved.IsHero,
+                IsRuntimeNameResolved: resolved.IsRuntimeNameResolved,
                 IsMetadataResolved: meta.IsMetadataResolved,
                 HasTurkishLocalization: meta.HasTurkishLocalization,
-                TroopKind: troopKind,
-                TroopRole: meta.TroopRole,
-                CultureId: meta.CultureId,
-                CultureDisplayName: meta.CultureDisplayName,
+                TroopKind: resolved.TroopKind,
+                TroopRole: resolved.TroopRole,
+                CultureId: resolved.CultureId,
+                CultureDisplayName: resolved.CultureDisplayName,
                 Tier: meta.Tier,
                 Count: entry.Count));
         }
@@ -189,10 +191,11 @@ public sealed class PartyRosterPresentationService : IPartyRosterPresentationSer
             Entries: Array.AsReadOnly(entries.ToArray()));
     }
 
-    private static (string DisplayName, bool IsHero, bool IsRuntimeNameResolved, string? TroopKind) ResolveHeroAwareIdentity(
+    private (string DisplayName, bool IsHero, bool IsRuntimeNameResolved, string? TroopKind, string? TroopRole, string? CultureId, string? CultureDisplayName) ResolveHeroAwarePresentation(
         string troopStringId,
         bool runtimeIsHero,
         string? runtimeDisplayName,
+        string? runtimeCultureId,
         ResolvedTroopMetadata meta)
     {
         if (runtimeIsHero)
@@ -202,11 +205,26 @@ public sealed class PartyRosterPresentationService : IPartyRosterPresentationSer
                 ? runtimeDisplayName!
                 : (meta.IsMetadataResolved ? meta.DisplayName : troopStringId);
 
+            // Runtime Hero culture strictly takes precedence with NO static GameData fallback:
+            // - Present and localizable -> Turkish localized culture name (e.g., "vlandia" -> "Vlandiya").
+            // - Present and unlocalizable -> runtimeCultureId preserved verbatim (never fabricated).
+            // - Missing/null -> null (UI renders placeholder "—"), never falling back to static GameData culture.
+            string? resolvedCultureId = null;
+            string? resolvedCultureDisplayName = null;
+            if (!string.IsNullOrWhiteSpace(runtimeCultureId))
+            {
+                resolvedCultureId = runtimeCultureId;
+                resolvedCultureDisplayName = _metadataProvider.ResolveCultureDisplayName(runtimeCultureId);
+            }
+
             return (
                 DisplayName: resolvedName,
                 IsHero: true,
                 IsRuntimeNameResolved: hasRuntimeName,
-                TroopKind: nameof(TroopKind.Hero));
+                TroopKind: nameof(TroopKind.Hero),
+                TroopRole: nameof(TroopRole.Special),
+                CultureId: resolvedCultureId,
+                CultureDisplayName: resolvedCultureDisplayName);
         }
 
         var isStaticHero = string.Equals(meta.TroopKind, nameof(TroopKind.Hero), StringComparison.Ordinal);
@@ -214,7 +232,10 @@ public sealed class PartyRosterPresentationService : IPartyRosterPresentationSer
             DisplayName: meta.DisplayName,
             IsHero: isStaticHero,
             IsRuntimeNameResolved: false,
-            TroopKind: meta.TroopKind);
+            TroopKind: meta.TroopKind,
+            TroopRole: meta.TroopRole,
+            CultureId: meta.CultureId,
+            CultureDisplayName: meta.CultureDisplayName);
     }
 
     private static string ResolveFreshness(DashboardState state, bool isDemo)

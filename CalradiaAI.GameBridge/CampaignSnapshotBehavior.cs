@@ -301,7 +301,7 @@ namespace CalradiaAI.GameBridge
                 sourceRosterAvailable: rawPrisoners != null && prisonerReadError == null,
                 unavailableReason: prisonerReadError);
 
-            return CampaignSnapshotFactory.CreateActiveV4Snapshot(
+            return CampaignSnapshotFactory.CreateActiveV5Snapshot(
                 sessionId: _sessionId,
                 capturedAtUtc: DateTimeOffset.UtcNow,
                 gameState: SnapshotConstants.GameStateCampaign,
@@ -527,6 +527,9 @@ namespace CalradiaAI.GameBridge
                     var isPlayer = character != null && character.IsPlayerCharacter;
                     var name = FormatTextObject(character?.Name);
                     var stringId = string.IsNullOrWhiteSpace(character?.StringId) ? "-" : character.StringId;
+                    var heroCulture = isHero && character.HeroObject?.Culture != null
+                        ? (string.IsNullOrWhiteSpace(character.HeroObject.Culture.StringId) ? "-" : character.HeroObject.Culture.StringId)
+                        : "-";
 
                     if (isHero)
                     {
@@ -545,7 +548,7 @@ namespace CalradiaAI.GameBridge
                     }
 
                     sb.Append(FormattableString.Invariant(
-                        $"[{i}] Ad={name}, Id={stringId}, IsHero={isHero}, IsPlayer={isPlayer}, Number={element.Number}, Wounded={element.WoundedNumber}"));
+                        $"[{i}] Ad={name}, Id={stringId}, IsHero={isHero}, HeroCulture={heroCulture}, IsPlayer={isPlayer}, Number={element.Number}, Wounded={element.WoundedNumber}"));
                 }
 
                 _logger.Debug(sb.ToString(), _sessionId);

@@ -92,26 +92,29 @@ internal static class HeroIdentityPresentationTests
             var reg = r.GetProperty("regularRoster").GetProperty("entries")
                 .EnumerateArray().ToDictionary(e => e.GetProperty("troopStringId").GetString()!);
 
-            // Runtime Hero name takes precedence over static GameData fallback ("Eren")
+            // Runtime Hero name takes precedence over static GameData fallback ("Eren"); role is Special and culture has no static fallback
             var mainHero = reg["main_hero"];
             Require(mainHero.GetProperty("displayName").GetString() == "Komutan Demir" &&
                     mainHero.GetProperty("isHero").GetBoolean() &&
                     mainHero.GetProperty("isRuntimeNameResolved").GetBoolean() &&
-                    mainHero.GetProperty("troopKind").GetString() == "Hero",
-                "main_hero runtime name did not take precedence over static GameData.");
+                    mainHero.GetProperty("troopKind").GetString() == "Hero" &&
+                    mainHero.GetProperty("troopRole").GetString() == "Special" &&
+                    mainHero.GetProperty("cultureId").ValueKind == JsonValueKind.Null &&
+                    mainHero.GetProperty("cultureDisplayName").ValueKind == JsonValueKind.Null,
+                "main_hero runtime identity/role/culture precedence failed.");
 
-            // Runtime companion missing from GameData still gets runtime name + Hero kind, NO fabricated role/tier/culture
+            // Runtime companion missing from GameData gets runtime name + Hero kind + Special role, null tier/culture
             var comp = reg["CharacterObject_9001"];
             Require(comp.GetProperty("displayName").GetString() == "Kâşif Selin Şahin" &&
                     comp.GetProperty("isHero").GetBoolean() &&
                     comp.GetProperty("isRuntimeNameResolved").GetBoolean() &&
                     !comp.GetProperty("isMetadataResolved").GetBoolean() &&
                     comp.GetProperty("troopKind").GetString() == "Hero" &&
-                    comp.GetProperty("troopRole").ValueKind == JsonValueKind.Null &&
+                    comp.GetProperty("troopRole").GetString() == "Special" &&
                     comp.GetProperty("cultureDisplayName").ValueKind == JsonValueKind.Null &&
                     comp.GetProperty("tier").ValueKind == JsonValueKind.Null &&
                     comp.GetProperty("woundedCount").GetInt32() == 1,
-                "Runtime companion Hero identity or null metadata handling failed.");
+                "Runtime companion Hero identity or Special role / null metadata handling failed.");
 
             // Hero with missing runtime name & no static record -> StringId fallback + Hero kind
             var missingHero = reg["CharacterObject_9003"];

@@ -132,13 +132,66 @@ namespace CalradiaAI.GameBridge
             PartyRosterSnapshot roster,
             PrisonerRosterSnapshot prisonerRoster)
         {
+            return CreateActiveDetailedSnapshot(
+                SnapshotConstants.SchemaVersionV4,
+                sessionId,
+                capturedAtUtc,
+                gameState,
+                playerName,
+                clanName,
+                culture,
+                gold,
+                troopCount,
+                roster,
+                prisonerRoster);
+        }
+
+        public static CampaignSnapshot CreateActiveV5Snapshot(
+            string sessionId,
+            DateTimeOffset capturedAtUtc,
+            string gameState,
+            string playerName,
+            string clanName,
+            string culture,
+            int? gold,
+            int? troopCount,
+            PartyRosterSnapshot roster,
+            PrisonerRosterSnapshot prisonerRoster)
+        {
+            return CreateActiveDetailedSnapshot(
+                SnapshotConstants.SchemaVersionV5,
+                sessionId,
+                capturedAtUtc,
+                gameState,
+                playerName,
+                clanName,
+                culture,
+                gold,
+                troopCount,
+                roster,
+                prisonerRoster);
+        }
+
+        private static CampaignSnapshot CreateActiveDetailedSnapshot(
+            int schemaVersion,
+            string sessionId,
+            DateTimeOffset capturedAtUtc,
+            string gameState,
+            string playerName,
+            string clanName,
+            string culture,
+            int? gold,
+            int? troopCount,
+            PartyRosterSnapshot roster,
+            PrisonerRosterSnapshot prisonerRoster)
+        {
             var effectiveState = SnapshotConstants.IsValidGameState(gameState)
                 ? gameState
                 : SnapshotConstants.GameStateCampaign;
 
             return new CampaignSnapshot
             {
-                SchemaVersion = SnapshotConstants.SchemaVersionV4,
+                SchemaVersion = schemaVersion,
                 SessionId = NormalizeSessionId(sessionId),
                 CapturedAtUtc = capturedAtUtc.ToUniversalTime(),
                 Source = SnapshotConstants.SourceGameBridge,

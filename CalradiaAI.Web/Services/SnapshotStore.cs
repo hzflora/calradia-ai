@@ -155,7 +155,8 @@ public sealed class SnapshotStore
                 Count = e.Count,
                 WoundedCount = e.WoundedCount,
                 IsHero = e.IsHero,
-                RuntimeDisplayName = e.RuntimeDisplayName
+                RuntimeDisplayName = e.RuntimeDisplayName,
+                RuntimeCultureId = e.RuntimeCultureId
             }).ToArray())
             : (IReadOnlyList<PartyRosterEntry>)Array.Empty<PartyRosterEntry>();
 
@@ -186,7 +187,8 @@ public sealed class SnapshotStore
                 TroopStringId = e.TroopStringId,
                 Count = e.Count,
                 IsHero = e.IsHero,
-                RuntimeDisplayName = e.RuntimeDisplayName
+                RuntimeDisplayName = e.RuntimeDisplayName,
+                RuntimeCultureId = e.RuntimeCultureId
             }).ToArray())
             : (IReadOnlyList<PrisonerRosterEntry>)Array.Empty<PrisonerRosterEntry>();
 

@@ -50,10 +50,16 @@ namespace CalradiaAI.GameBridge
                     var character = element.Character;
                     var isHero = character != null && character.IsHero;
                     string runtimeDisplayName = null;
+                    string runtimeCultureId = null;
                     if (isHero)
                     {
-                        var heroNameObj = character.HeroObject != null ? character.HeroObject.Name : character.Name;
+                        // Verified in Bannerlord v1.4.8.119303 IL:
+                        // - Hero.Culture is a public CultureObject field holding the Hero's own runtime culture
+                        //   (never Clan.Culture, Kingdom.Culture, or static BasicCharacterObject._culture).
+                        var hero = character.HeroObject;
+                        var heroNameObj = hero != null ? hero.Name : character.Name;
                         runtimeDisplayName = heroNameObj != null ? heroNameObj.ToString() : null;
+                        runtimeCultureId = hero != null && hero.Culture != null ? hero.Culture.StringId : null;
                     }
 
                     result[i] = new RawPrisonerElement(
@@ -61,7 +67,8 @@ namespace CalradiaAI.GameBridge
                         count: element.Number,
                         hasCharacter: character != null,
                         isHero: isHero,
-                        runtimeDisplayName: runtimeDisplayName);
+                        runtimeDisplayName: runtimeDisplayName,
+                        runtimeCultureId: runtimeCultureId);
                 }
 
                 return result;

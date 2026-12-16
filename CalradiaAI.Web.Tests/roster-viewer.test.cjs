@@ -949,7 +949,7 @@ async function runTests() {
     const resolvedHero = rows.find((r) => r[0].includes("Kâşif Selin Şahin"));
     assert.ok(resolvedHero);
     assert.equal(resolvedHero[0], "Kâşif Selin Şahin"); // NO "Tanımlanamadı" pill!
-    assert.equal(resolvedHero[1], "—"); // no fabricated role
+    assert.equal(resolvedHero[1], "—"); // null role when fixture omits role
     assert.equal(resolvedHero[2], "Kahraman"); // Hero kind!
     assert.equal(resolvedHero[3], "—"); // no fabricated culture
     assert.equal(resolvedHero[4], "—"); // no fabricated tier
@@ -975,6 +975,132 @@ async function runTests() {
     assert.equal(prisRows.length, 1);
     assert.equal(prisRows[0][0], "Tutsak Bey Çetin");
     assert.equal(prisRows[0][1], "Kahraman");
+  });
+
+  await test("V5 Hero runtime culture & Special ('Özel') role display in Ordum and Esirler", async () => {
+    const dom = createFakeDom();
+    const v5Details = makeSampleV3Details({
+      schemaVersion: 5,
+      parentTroopCount: 3,
+      regularRoster: {
+        dataAvailability: "included",
+        captureStatus: "Complete",
+        capturedTotalCount: 3,
+        capturedWoundedCount: 0,
+        capturedNonWoundedCount: 3,
+        distinctTroopTypeCount: 3,
+        woundedTroopTypeCount: 0,
+        diagnosticCodes: [],
+        entries: [
+          {
+            troopStringId: "main_hero",
+            displayName: "Geralt",
+            isHero: true,
+            isRuntimeNameResolved: true,
+            isMetadataResolved: true,
+            hasTurkishLocalization: false,
+            troopKind: "Hero",
+            troopRole: "Special",
+            cultureId: "vlandia",
+            cultureDisplayName: "Vlandiya",
+            tier: null,
+            count: 1,
+            woundedCount: 0,
+            nonWoundedCount: 1
+          },
+          {
+            troopStringId: "lord_mod",
+            displayName: "Gezgin Şövalye",
+            isHero: true,
+            isRuntimeNameResolved: true,
+            isMetadataResolved: true,
+            hasTurkishLocalization: false,
+            troopKind: "Hero",
+            troopRole: "Special",
+            cultureId: "mod_custom_culture",
+            cultureDisplayName: "mod_custom_culture",
+            tier: null,
+            count: 1,
+            woundedCount: 0,
+            nonWoundedCount: 1
+          },
+          {
+            troopStringId: "CharacterObject_9500",
+            displayName: "Kültürsüz Kahraman",
+            isHero: true,
+            isRuntimeNameResolved: true,
+            isMetadataResolved: false,
+            hasTurkishLocalization: false,
+            troopKind: "Hero",
+            troopRole: "Special",
+            cultureId: null,
+            cultureDisplayName: null,
+            tier: null,
+            count: 1,
+            woundedCount: 0,
+            nonWoundedCount: 1
+          }
+        ]
+      },
+      prisonerRoster: {
+        dataAvailability: "included",
+        captureStatus: "Complete",
+        capturedTotalCount: 1,
+        distinctPrisonerTypeCount: 1,
+        diagnosticCodes: [],
+        entries: [
+          {
+            troopStringId: "lord_pris_1",
+            displayName: "Tutsak Dük Aldric",
+            isHero: true,
+            isRuntimeNameResolved: true,
+            isMetadataResolved: true,
+            hasTurkishLocalization: false,
+            troopKind: "Hero",
+            troopRole: "Special",
+            cultureId: "vlandia",
+            cultureDisplayName: "Vlandiya",
+            tier: null,
+            count: 1
+          }
+        ]
+      }
+    });
+
+    const viewer = dashboard.createRosterViewer({ doc: dom.doc, win: {}, fetchFn: async () => ({ ok: true, json: async () => v5Details }) });
+    viewer.open();
+    await new Promise((r) => setImmediate(r));
+
+    const rows = getTableRowsText(dom.byId);
+    const geralt = rows.find((r) => r[0] === "Geralt");
+    assert.ok(geralt);
+    assert.equal(geralt[1], "Özel");
+    assert.equal(geralt[2], "Kahraman");
+    assert.equal(geralt[3], "Vlandiya");
+
+    const modded = rows.find((r) => r[0] === "Gezgin Şövalye");
+    assert.ok(modded);
+    assert.equal(modded[1], "Özel");
+    assert.equal(modded[3], "mod_custom_culture");
+
+    const missingCult = rows.find((r) => r[0] === "Kültürsüz Kahraman");
+    assert.ok(missingCult);
+    assert.equal(missingCult[1], "Özel");
+    assert.equal(missingCult[3], "—");
+
+    // Role filter "Special" matches all V5 Heroes
+    dom.roleFilter.value = "Special";
+    dom.roleFilter.dispatch("change");
+    assert.equal(getTableRowsText(dom.byId).length, 3);
+
+    // Prisoner Hero displays Kahraman, Özel, Vlandiya
+    viewer.selectTab("prisoners");
+    const prisRows = getTableRowsText(dom.byId);
+    assert.equal(prisRows.length, 1);
+    assert.equal(prisRows[0][0], "Tutsak Dük Aldric");
+    assert.equal(prisRows[0][1], "Kahraman");
+    assert.equal(prisRows[0][2], "Özel");
+    assert.equal(prisRows[0][3], "Vlandiya");
   });
 
   console.log(`ALL ${passed} FRONTEND ROSTER VIEWER TESTS PASSED`);

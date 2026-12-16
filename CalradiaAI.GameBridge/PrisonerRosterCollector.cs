@@ -15,19 +15,22 @@ namespace CalradiaAI.GameBridge
         public bool HasCharacter { get; }
         public bool IsHero { get; }
         public string RuntimeDisplayName { get; }
+        public string RuntimeCultureId { get; }
 
         public RawPrisonerElement(
             string troopStringId,
             int count,
             bool hasCharacter = true,
             bool isHero = false,
-            string runtimeDisplayName = null)
+            string runtimeDisplayName = null,
+            string runtimeCultureId = null)
         {
             TroopStringId = troopStringId;
             Count = count;
             HasCharacter = hasCharacter;
             IsHero = isHero;
             RuntimeDisplayName = runtimeDisplayName;
+            RuntimeCultureId = runtimeCultureId;
         }
     }
 
@@ -62,7 +65,9 @@ namespace CalradiaAI.GameBridge
             public int Count;
             public bool IsHero;
             public string RuntimeDisplayName;
-            public bool HasIdentityConflict;
+            public string RuntimeCultureId;
+            public bool HasNameConflict;
+            public bool HasCultureConflict;
         }
 
         public static PrisonerRosterCollectionResult BuildPrisonerRosterSnapshot(
@@ -143,10 +148,28 @@ namespace CalradiaAI.GameBridge
                     ? PartyRosterCollector.NormalizeRuntimeDisplayName(element.RuntimeDisplayName)
                     : null;
 
+                var normalizedRuntimeCultureId = element.IsHero
+                    ? PartyRosterCollector.NormalizeRuntimeCultureId(element.RuntimeCultureId)
+                    : null;
+
                 if (element.IsHero && normalizedRuntimeName == null)
                 {
                     detailLogs.Add(FormattableString.Invariant(
                         $"Prisoner Hero entry '{element.TroopStringId}' had no readable runtime display name; preserving IsHero=true with null name."));
+                }
+
+                if (element.IsHero && normalizedRuntimeCultureId == null)
+                {
+                    if (!string.IsNullOrWhiteSpace(element.RuntimeCultureId))
+                    {
+                        detailLogs.Add(FormattableString.Invariant(
+                            $"Prisoner Hero entry '{element.TroopStringId}' had invalid runtime culture ID '{SanitizeForLog(element.RuntimeCultureId)}'; preserving IsHero=true with null runtimeCultureId."));
+                    }
+                    else
+                    {
+                        detailLogs.Add(FormattableString.Invariant(
+                            $"Prisoner Hero entry '{element.TroopStringId}' had no readable runtime culture ID; preserving IsHero=true with null runtimeCultureId."));
+                    }
                 }
 
                 if (aggregated.TryGetValue(element.TroopStringId, out var existing))
@@ -184,34 +207,60 @@ namespace CalradiaAI.GameBridge
 
                     var mergedIsHero = existing.IsHero;
                     var mergedName = existing.RuntimeDisplayName;
-                    var mergedConflict = existing.HasIdentityConflict;
+                    var mergedCultureId = existing.RuntimeCultureId;
+                    var mergedNameConflict = existing.HasNameConflict;
+                    var mergedCultureConflict = existing.HasCultureConflict;
 
                     if (existing.IsHero != element.IsHero)
                     {
-                        mergedConflict = true;
+                        mergedNameConflict = true;
+                        mergedCultureConflict = true;
                         mergedIsHero = false;
                         mergedName = null;
+                        mergedCultureId = null;
                         hadSkippedOrInvalidEntry = true;
                         AddDiagnostic(diagnostics, diagnosticSet, PrisonerRosterDiagnosticCodes.PrisonerHeroIdentityConflict);
                         detailLogs.Add(FormattableString.Invariant(
-                            $"Duplicate prisoner troopStringId '{element.TroopStringId}' had inconsistent IsHero flags; cleared runtimeDisplayName and marked Partial."));
+                            $"Duplicate prisoner troopStringId '{element.TroopStringId}' had inconsistent IsHero flags; cleared runtimeDisplayName and runtimeCultureId and marked Partial."));
                     }
-                    else if (existing.IsHero && !mergedConflict)
+                    else if (existing.IsHero)
                     {
-                        if (existing.RuntimeDisplayName != null &&
-                            normalizedRuntimeName != null &&
-                            !string.Equals(existing.RuntimeDisplayName, normalizedRuntimeName, StringComparison.Ordinal))
+                        if (!mergedNameConflict)
                         {
-                            mergedConflict = true;
-                            mergedName = null;
-                            hadSkippedOrInvalidEntry = true;
-                            AddDiagnostic(diagnostics, diagnosticSet, PrisonerRosterDiagnosticCodes.PrisonerHeroIdentityConflict);
-                            detailLogs.Add(FormattableString.Invariant(
-                                $"Duplicate prisoner Hero troopStringId '{element.TroopStringId}' had conflicting runtime display names; cleared runtimeDisplayName and marked Partial."));
+                            if (existing.RuntimeDisplayName != null &&
+                                normalizedRuntimeName != null &&
+                                !string.Equals(existing.RuntimeDisplayName, normalizedRuntimeName, StringComparison.Ordinal))
+                            {
+                                mergedNameConflict = true;
+                                mergedName = null;
+                                hadSkippedOrInvalidEntry = true;
+                                AddDiagnostic(diagnostics, diagnosticSet, PrisonerRosterDiagnosticCodes.PrisonerHeroIdentityConflict);
+                                detailLogs.Add(FormattableString.Invariant(
+                                    $"Duplicate prisoner Hero troopStringId '{element.TroopStringId}' had conflicting runtime display names; cleared runtimeDisplayName and marked Partial."));
+                            }
+                            else if (existing.RuntimeDisplayName == null && normalizedRuntimeName != null)
+                            {
+                                mergedName = normalizedRuntimeName;
+                            }
                         }
-                        else if (existing.RuntimeDisplayName == null && normalizedRuntimeName != null)
+
+                        if (!mergedCultureConflict)
                         {
-                            mergedName = normalizedRuntimeName;
+                            if (existing.RuntimeCultureId != null &&
+                                normalizedRuntimeCultureId != null &&
+                                !string.Equals(existing.RuntimeCultureId, normalizedRuntimeCultureId, StringComparison.Ordinal))
+                            {
+                                mergedCultureConflict = true;
+                                mergedCultureId = null;
+                                hadSkippedOrInvalidEntry = true;
+                                AddDiagnostic(diagnostics, diagnosticSet, PrisonerRosterDiagnosticCodes.PrisonerHeroIdentityConflict);
+                                detailLogs.Add(FormattableString.Invariant(
+                                    $"Duplicate prisoner Hero troopStringId '{element.TroopStringId}' had conflicting runtime culture IDs; cleared runtimeCultureId and marked Partial."));
+                            }
+                            else if (existing.RuntimeCultureId == null && normalizedRuntimeCultureId != null)
+                            {
+                                mergedCultureId = normalizedRuntimeCultureId;
+                            }
                         }
                     }
 
@@ -220,7 +269,9 @@ namespace CalradiaAI.GameBridge
                         Count = mergedCount,
                         IsHero = mergedIsHero,
                         RuntimeDisplayName = mergedName,
-                        HasIdentityConflict = mergedConflict
+                        RuntimeCultureId = mergedCultureId,
+                        HasNameConflict = mergedNameConflict,
+                        HasCultureConflict = mergedCultureConflict
                     };
                 }
                 else
@@ -230,7 +281,9 @@ namespace CalradiaAI.GameBridge
                         Count = element.Count,
                         IsHero = element.IsHero,
                         RuntimeDisplayName = normalizedRuntimeName,
-                        HasIdentityConflict = false
+                        RuntimeCultureId = normalizedRuntimeCultureId,
+                        HasNameConflict = false,
+                        HasCultureConflict = false
                     });
                 }
             }
@@ -297,7 +350,8 @@ namespace CalradiaAI.GameBridge
                     TroopStringId = troopId,
                     Count = item.Count,
                     IsHero = item.IsHero,
-                    RuntimeDisplayName = item.IsHero ? item.RuntimeDisplayName : null
+                    RuntimeDisplayName = item.IsHero ? item.RuntimeDisplayName : null,
+                    RuntimeCultureId = item.IsHero ? item.RuntimeCultureId : null
                 };
             }
 

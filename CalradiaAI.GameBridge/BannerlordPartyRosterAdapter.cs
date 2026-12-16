@@ -47,13 +47,18 @@ namespace CalradiaAI.GameBridge
                     var character = element.Character;
                     var isHero = character != null && character.IsHero;
                     string runtimeDisplayName = null;
+                    string runtimeCultureId = null;
                     if (isHero)
                     {
                         // Verified in Bannerlord v1.4.8.119303 IL:
                         // - CharacterObject.IsHero checks _heroObject != null.
                         // - Hero.Name returns Hero._name (full localized display name); TextObject.ToString() detaches to string.
-                        var heroNameObj = character.HeroObject != null ? character.HeroObject.Name : character.Name;
+                        // - Hero.Culture is a public CultureObject field holding the Hero's own runtime culture
+                        //   (never Clan.Culture, Kingdom.Culture, or static BasicCharacterObject._culture).
+                        var hero = character.HeroObject;
+                        var heroNameObj = hero != null ? hero.Name : character.Name;
                         runtimeDisplayName = heroNameObj != null ? heroNameObj.ToString() : null;
+                        runtimeCultureId = hero != null && hero.Culture != null ? hero.Culture.StringId : null;
                     }
 
                     // Verified in Bannerlord v1.4.8.119303 IL and runtime TroopRoster:
@@ -65,7 +70,8 @@ namespace CalradiaAI.GameBridge
                         woundedCount: element.WoundedNumber,
                         hasCharacter: character != null,
                         isHero: isHero,
-                        runtimeDisplayName: runtimeDisplayName);
+                        runtimeDisplayName: runtimeDisplayName,
+                        runtimeCultureId: runtimeCultureId);
                 }
 
                 return result;

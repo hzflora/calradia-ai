@@ -20,15 +20,16 @@ namespace CalradiaAI.Contracts
             }
 
             var includeHeroIdentity = snapshot.SchemaVersion >= SnapshotConstants.SchemaVersionV4;
+            var includeHeroCulture = snapshot.SchemaVersion >= SnapshotConstants.SchemaVersionV5;
             var initialCapacity = 256;
             if (snapshot.SchemaVersion >= SnapshotConstants.SchemaVersionV2 && snapshot.Roster is not null)
             {
-                initialCapacity += 256 + ((snapshot.Roster.Entries?.Count ?? 0) * (includeHeroIdentity ? 128 : 80));
+                initialCapacity += 256 + ((snapshot.Roster.Entries?.Count ?? 0) * (includeHeroCulture ? 160 : includeHeroIdentity ? 128 : 80));
             }
 
             if (snapshot.SchemaVersion >= SnapshotConstants.SchemaVersionV3 && snapshot.PrisonerRoster is not null)
             {
-                initialCapacity += 256 + ((snapshot.PrisonerRoster.Entries?.Count ?? 0) * (includeHeroIdentity ? 112 : 64));
+                initialCapacity += 256 + ((snapshot.PrisonerRoster.Entries?.Count ?? 0) * (includeHeroCulture ? 144 : includeHeroIdentity ? 112 : 64));
             }
 
             var sb = new StringBuilder(initialCapacity);
@@ -56,7 +57,7 @@ namespace CalradiaAI.Contracts
                 }
                 else
                 {
-                    AppendRoster(sb, snapshot.Roster, includeHeroIdentity);
+                    AppendRoster(sb, snapshot.Roster, includeHeroIdentity, includeHeroCulture);
                 }
             }
 
@@ -71,7 +72,7 @@ namespace CalradiaAI.Contracts
                 }
                 else
                 {
-                    AppendPrisonerRoster(sb, snapshot.PrisonerRoster, includeHeroIdentity);
+                    AppendPrisonerRoster(sb, snapshot.PrisonerRoster, includeHeroIdentity, includeHeroCulture);
                 }
             }
 
@@ -79,7 +80,7 @@ namespace CalradiaAI.Contracts
             return sb.ToString();
         }
 
-        private static void AppendPrisonerRoster(StringBuilder sb, PrisonerRosterSnapshot prisonerRoster, bool includeHeroIdentity)
+        private static void AppendPrisonerRoster(StringBuilder sb, PrisonerRosterSnapshot prisonerRoster, bool includeHeroIdentity, bool includeHeroCulture)
         {
             sb.Append('{');
             AppendStringProperty(sb, "captureStatus", PrisonerRosterCaptureStatuses.ToWireString(prisonerRoster.CaptureStatus), first: true);
@@ -111,6 +112,10 @@ namespace CalradiaAI.Contracts
                         {
                             AppendBoolProperty(sb, "isHero", entry.IsHero);
                             AppendNullableStringProperty(sb, "runtimeDisplayName", entry.RuntimeDisplayName);
+                        }
+                        if (includeHeroCulture)
+                        {
+                            AppendNullableStringProperty(sb, "runtimeCultureId", entry.RuntimeCultureId);
                         }
                         sb.Append('}');
                     }
@@ -149,7 +154,7 @@ namespace CalradiaAI.Contracts
             sb.Append('}');
         }
 
-        private static void AppendRoster(StringBuilder sb, PartyRosterSnapshot roster, bool includeHeroIdentity)
+        private static void AppendRoster(StringBuilder sb, PartyRosterSnapshot roster, bool includeHeroIdentity, bool includeHeroCulture)
         {
             sb.Append('{');
             AppendStringProperty(sb, "captureStatus", PartyRosterCaptureStatuses.ToWireString(roster.CaptureStatus), first: true);
@@ -182,6 +187,10 @@ namespace CalradiaAI.Contracts
                         {
                             AppendBoolProperty(sb, "isHero", entry.IsHero);
                             AppendNullableStringProperty(sb, "runtimeDisplayName", entry.RuntimeDisplayName);
+                        }
+                        if (includeHeroCulture)
+                        {
+                            AppendNullableStringProperty(sb, "runtimeCultureId", entry.RuntimeCultureId);
                         }
                         sb.Append('}');
                     }
