@@ -35,6 +35,44 @@ namespace CalradiaAI.GameBridge
             };
         }
 
+        public static CampaignSnapshot CreateActiveV2Snapshot(
+            string sessionId,
+            DateTimeOffset capturedAtUtc,
+            string gameState,
+            string playerName,
+            string clanName,
+            string culture,
+            int? gold,
+            int? troopCount,
+            PartyRosterSnapshot roster)
+        {
+            var effectiveState = SnapshotConstants.IsValidGameState(gameState)
+                ? gameState
+                : SnapshotConstants.GameStateCampaign;
+
+            return new CampaignSnapshot
+            {
+                SchemaVersion = SnapshotConstants.SchemaVersionV2,
+                SessionId = NormalizeSessionId(sessionId),
+                CapturedAtUtc = capturedAtUtc.ToUniversalTime(),
+                Source = SnapshotConstants.SourceGameBridge,
+                GameState = effectiveState,
+                PlayerName = NormalizeOptionalText(playerName, SnapshotConstants.MaxNameLength),
+                ClanName = NormalizeOptionalText(clanName, SnapshotConstants.MaxNameLength),
+                Culture = NormalizeOptionalText(culture, SnapshotConstants.MaxCultureLength),
+                Gold = NormalizeMetric(gold, SnapshotConstants.MaxGold),
+                TroopCount = NormalizeMetric(troopCount, SnapshotConstants.MaxTroopCount),
+                Roster = roster ?? new PartyRosterSnapshot
+                {
+                    CaptureStatus = PartyRosterCaptureStatus.Unavailable,
+                    Entries = Array.Empty<PartyRosterEntry>(),
+                    CapturedTotalCount = 0,
+                    CapturedWoundedCount = 0,
+                    DiagnosticCodes = new[] { PartyRosterDiagnosticCodes.RosterCaptureUnavailable }
+                }
+            };
+        }
+
         public static CampaignSnapshot CreateSessionEndedSnapshot(
             string sessionId,
             DateTimeOffset capturedAtUtc,

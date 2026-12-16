@@ -24,13 +24,17 @@ var tests = new (string Name, Action Run)[]
     ("Timeout ve geçici ağ hatasında kontrollü retry ve otomatik toparlanma çalışır", CheckRetryAndRecovery),
     ("Publisher Dispose sırasında bekleyen isteği iptal eder ve kaynakları temizler", CheckCleanShutdownAndCancellation),
     ("LoopbackHttpSnapshotTransport gerçek CalradiaAI.Web /api/snapshots ile uçtan uca çalışır", CheckEndToEndLoopbackWithWebApi)
-};
+}
+.Concat(PartyRosterCollectorTests.GetTests())
+.ToArray();
 
 foreach (var test in tests)
 {
     test.Run();
     Console.WriteLine($"GEÇTİ  {test.Name}");
 }
+
+Console.WriteLine($"TOPLAM {tests.Length}/{tests.Length} test geçti.");
 
 static void CheckDailySequencing()
 {

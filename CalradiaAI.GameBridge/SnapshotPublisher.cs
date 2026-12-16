@@ -179,7 +179,7 @@ namespace CalradiaAI.GameBridge
                 string json;
                 try
                 {
-                    json = SnapshotJsonSerializer.Serialize(snapshot);
+                    json = CampaignSnapshotSerializer.Serialize(snapshot);
                 }
                 catch (Exception ex)
                 {
@@ -187,11 +187,13 @@ namespace CalradiaAI.GameBridge
                     continue;
                 }
 
+                var maxPayloadBytes = SnapshotConstants.GetMaxPayloadBytesForVersion(snapshot.SchemaVersion);
                 var byteLength = Encoding.UTF8.GetByteCount(json);
-                if (byteLength > SnapshotConstants.MaxPayloadBytes)
+                if (byteLength > maxPayloadBytes)
                 {
                     _logger?.Warn(
-                        FormattableString.Invariant($"Snapshot boyutu ({byteLength} bayt) 16 KiB sınırını aşıyor; gönderilmedi."),
+                        FormattableString.Invariant(
+                            $"Snapshot boyutu ({byteLength} bayt) v{snapshot.SchemaVersion} sınırını ({maxPayloadBytes} bayt) aşıyor; gönderilmedi."),
                         snapshot.SessionId);
                     continue;
                 }
@@ -263,7 +265,7 @@ namespace CalradiaAI.GameBridge
                     _firstSnapshotSent = true;
                     _logger?.Info(
                         FormattableString.Invariant(
-                            $"İlk canlı snapshot yerel Web API'ye başarıyla gönderildi (HTTP {result.HttpStatusCode ?? 200}, state={snapshot.GameState})."),
+                            $"İlk canlı snapshot yerel Web API'ye başarıyla gönderildi (HTTP {result.HttpStatusCode ?? 200}, v{snapshot.SchemaVersion}, state={snapshot.GameState})."),
                         snapshot.SessionId);
                 }
                 else if (wasUnavailable)
@@ -275,9 +277,14 @@ namespace CalradiaAI.GameBridge
                 }
                 else
                 {
+                    var rosterSummary = snapshot.Roster == null
+                        ? "-"
+                        : FormattableString.Invariant(
+                            $"{PartyRosterCaptureStatuses.ToWireString(snapshot.Roster.CaptureStatus)}:{snapshot.Roster.Entries.Count}/{snapshot.Roster.CapturedTotalCount}/{snapshot.Roster.CapturedWoundedCount}");
+
                     _logger?.Debug(
                         FormattableString.Invariant(
-                            $"Snapshot gönderildi (HTTP {result.HttpStatusCode ?? 200}) | state={snapshot.GameState} | gold={snapshot.Gold?.ToString(CultureInfo.InvariantCulture) ?? "null"} | troops={snapshot.TroopCount?.ToString(CultureInfo.InvariantCulture) ?? "null"}"),
+                            $"Snapshot gönderildi (HTTP {result.HttpStatusCode ?? 200}) | v{snapshot.SchemaVersion} | state={snapshot.GameState} | gold={snapshot.Gold?.ToString(CultureInfo.InvariantCulture) ?? "null"} | troops={snapshot.TroopCount?.ToString(CultureInfo.InvariantCulture) ?? "null"} | roster={rosterSummary}"),
                         snapshot.SessionId);
                 }
 

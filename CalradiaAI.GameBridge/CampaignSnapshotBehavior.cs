@@ -30,6 +30,7 @@ namespace CalradiaAI.GameBridge
         private bool _isActive = true;
         private bool _isReadyForLivePublish;
         private long _nextPeriodicPublishTick;
+        private string _lastRosterWarningSignature;
 
         public CampaignSnapshotBehavior(
             Game game,
@@ -114,7 +115,8 @@ namespace CalradiaAI.GameBridge
                     return;
                 }
 
-                var snapshot = BuildCurrentSnapshotOnMainThread(logMissingWarnings: false, out _);
+                var snapshot = BuildCurrentSnapshotOnMainThread(logMissingWarnings: false, out _, out var rosterResult);
+                LogPeriodicRosterCaptureState(snapshot, rosterResult);
                 _publisher.Enqueue(snapshot);
             }
             catch (Exception ex)
@@ -191,7 +193,7 @@ namespace CalradiaAI.GameBridge
 
                 _logger?.Debug("Snapshot hazırlanıyor. Tetikleyici=" + triggerEvent, _sessionId);
 
-                var snapshot = BuildCurrentSnapshotOnMainThread(logMissingWarnings: true, out var memberRoster);
+                var snapshot = BuildCurrentSnapshotOnMainThread(logMissingWarnings: true, out var memberRoster, out var rosterResult);
 
                 var playerDisplay = snapshot.PlayerName ?? "mevcut değil";
                 var clanDisplay = snapshot.ClanName ?? "mevcut değil";
@@ -199,9 +201,10 @@ namespace CalradiaAI.GameBridge
                 var troopDisplay = FormatNumber(snapshot.TroopCount);
 
                 _logger?.Debug(
-                    FormattableString.Invariant($"Snapshot alanları oluşturuldu: Player={playerDisplay}, Clan={clanDisplay}, Gold={goldDisplay}, Troops={troopDisplay}"),
+                    FormattableString.Invariant($"Snapshot alanları oluşturuldu: Schema=v{snapshot.SchemaVersion}, Player={playerDisplay}, Clan={clanDisplay}, Gold={goldDisplay}, Troops={troopDisplay}"),
                     _sessionId);
 
+                LogInitialRosterCaptureState(snapshot, rosterResult);
                 LogRosterDiagnostics(memberRoster);
 
                 _logged = true;
@@ -229,7 +232,10 @@ namespace CalradiaAI.GameBridge
             }
         }
 
-        private CampaignSnapshot BuildCurrentSnapshotOnMainThread(bool logMissingWarnings, out TroopRoster memberRoster)
+        private CampaignSnapshot BuildCurrentSnapshotOnMainThread(
+            bool logMissingWarnings,
+            out TroopRoster memberRoster,
+            out PartyRosterCollectionResult rosterResult)
         {
             var playerTroop = _game.PlayerTroop as CharacterObject;
             var hero = playerTroop?.HeroObject;
@@ -267,7 +273,15 @@ namespace CalradiaAI.GameBridge
                 }
             }
 
-            return CampaignSnapshotFactory.CreateActiveSnapshot(
+            string rosterReadError;
+            var rawElements = BannerlordPartyRosterAdapter.ReadMemberRosterOnMainThread(memberRoster, out rosterReadError);
+            rosterResult = PartyRosterCollector.BuildRosterSnapshot(
+                rawElements: rawElements,
+                expectedParentTroopCount: rawTroopCount,
+                sourceRosterAvailable: rawElements != null && rosterReadError == null,
+                unavailableReason: rosterReadError);
+
+            return CampaignSnapshotFactory.CreateActiveV2Snapshot(
                 sessionId: _sessionId,
                 capturedAtUtc: DateTimeOffset.UtcNow,
                 gameState: SnapshotConstants.GameStateCampaign,
@@ -275,7 +289,93 @@ namespace CalradiaAI.GameBridge
                 clanName: rawClanName,
                 culture: null,
                 gold: rawGold,
-                troopCount: rawTroopCount);
+                troopCount: rawTroopCount,
+                roster: rosterResult.Roster);
+        }
+
+        private void LogInitialRosterCaptureState(CampaignSnapshot snapshot, PartyRosterCollectionResult rosterResult)
+        {
+            if (_logger == null || rosterResult == null || rosterResult.Roster == null)
+            {
+                return;
+            }
+
+            var roster = rosterResult.Roster;
+            var statusName = PartyRosterCaptureStatuses.ToWireString(roster.CaptureStatus);
+            var codes = roster.DiagnosticCodes.Count > 0 ? string.Join(",", roster.DiagnosticCodes) : "-";
+
+            _logger.Debug(
+                FormattableString.Invariant(
+                    $"V2 roster yakalandı | durum={statusName} | tür={roster.Entries.Count} | yakalanan={roster.CapturedTotalCount} | yaralı={roster.CapturedWoundedCount} | üstToplam={FormatNumber(snapshot.TroopCount)} | tanı={codes}"),
+                _sessionId);
+
+            LogRosterDetailLinesToDebug(rosterResult);
+
+            if (rosterResult.WarningSignature != null)
+            {
+                _lastRosterWarningSignature = rosterResult.WarningSignature;
+                _logger.Warn(
+                    FormattableString.Invariant(
+                        $"V2 roster tam yakalanamadı (durum={statusName}, tür={roster.Entries.Count}, yakalanan={roster.CapturedTotalCount}/{FormatNumber(snapshot.TroopCount)}, tanı={codes}). Aynı durumdaki sonraki örnekler yalnızca özel loga DEBUG olarak yazılacak."),
+                    _sessionId);
+            }
+            else
+            {
+                _lastRosterWarningSignature = null;
+            }
+        }
+
+        private void LogPeriodicRosterCaptureState(CampaignSnapshot snapshot, PartyRosterCollectionResult rosterResult)
+        {
+            if (_logger == null || rosterResult == null || rosterResult.Roster == null)
+            {
+                return;
+            }
+
+            var roster = rosterResult.Roster;
+            if (rosterResult.WarningSignature != null)
+            {
+                var statusName = PartyRosterCaptureStatuses.ToWireString(roster.CaptureStatus);
+                var codes = roster.DiagnosticCodes.Count > 0 ? string.Join(",", roster.DiagnosticCodes) : "-";
+
+                if (!string.Equals(_lastRosterWarningSignature, rosterResult.WarningSignature, StringComparison.Ordinal))
+                {
+                    _lastRosterWarningSignature = rosterResult.WarningSignature;
+                    _logger.Warn(
+                        FormattableString.Invariant(
+                            $"V2 roster yakalama uyarısı (durum={statusName}, tür={roster.Entries.Count}, yakalanan={roster.CapturedTotalCount}/{FormatNumber(snapshot.TroopCount)}, tanı={codes}). Aynı durumdaki sonraki örnekler yalnızca özel loga DEBUG olarak yazılacak."),
+                        _sessionId);
+                    LogRosterDetailLinesToDebug(rosterResult);
+                }
+                else
+                {
+                    _logger.Debug(
+                        FormattableString.Invariant(
+                            $"V2 roster uyarısı devam ediyor (durum={statusName}, tür={roster.Entries.Count}, yakalanan={roster.CapturedTotalCount}/{FormatNumber(snapshot.TroopCount)}, tanı={codes})."),
+                        _sessionId);
+                }
+            }
+            else if (_lastRosterWarningSignature != null)
+            {
+                _lastRosterWarningSignature = null;
+                _logger.Info(
+                    FormattableString.Invariant(
+                        $"V2 roster yakalama normale döndü (Complete, tür={roster.Entries.Count}, yakalanan={roster.CapturedTotalCount}, yaralı={roster.CapturedWoundedCount})."),
+                    _sessionId);
+            }
+        }
+
+        private void LogRosterDetailLinesToDebug(PartyRosterCollectionResult rosterResult)
+        {
+            if (_logger == null || rosterResult == null || rosterResult.DetailLogs == null)
+            {
+                return;
+            }
+
+            for (var i = 0; i < rosterResult.DetailLogs.Count; i++)
+            {
+                _logger.Debug("Roster detay: " + rosterResult.DetailLogs[i], _sessionId);
+            }
         }
 
         private void LogRosterDiagnostics(TroopRoster memberRoster)
