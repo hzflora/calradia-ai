@@ -27,6 +27,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Web-4.1 V4 çalışma zamanı kahraman kimliği, öncelik sırası, SignalR ve geriye dönük uyumluluk testleri", () => HeroIdentityPresentationTests.RunAllAsync(webContentRoot)),
     ("V5 çalışma zamanı kahraman kültürü, Özel rol kuralı, statik fallback yokluğu, SignalR ve V1-V4 uyumluluk testleri (A-H)", () => HeroCultureV5PresentationTests.RunAllAsync(webContentRoot)),
     ("Faz 6 canlı ordu analizi, paylaşılan singleton GameData repository, 29 kişilik gerçek kayıt fikstürü, Partial/Stale/Unavailable ve güvenlik testleri", () => LiveArmyAnalysisTests.RunAllAsync(webContentRoot)),
+    ("Faz 7 POST /api/advisor/context, statik GameData eşleme/yükseltme ağacı, belirsizlik, tekil snapshot atomikliği ve güvenlik testleri", () => AdvisorContextTests.RunAllAsync(webContentRoot)),
     ("Sunucu yeniden başlatmada SignalR kopma ve yeniden bağlanma", () => CheckSignalRDisconnectAndReconnect(webContentRoot)),
     ("Yerel olmayan Host ve Origin başlıklarının reddedilmesi", () => CheckLoopbackHostAndOriginGuards(webContentRoot))
 };

@@ -17,7 +17,7 @@ Temel prensipler:
 - **Yerel çalışma:** Mikrofon kayıtları, oyun görüntüleri, yapay zekâ çıkarımı ve yerel panel yalnızca kullanıcı bilgisayarında (`127.0.0.1`) işlenir; bulut servisi veya telemetri kullanılmaz.
 - **Türkçe sesli etkileşim:** Sistem genelinde `F8` bas-konuş kancası, CPU üzerinde `whisper.cpp` konuşma tanıma ve `Piper` Türkçe seslendirme ile çalışır.
 - **Yerel LLM kullanımı:** `Ollama` üzerinden `qwen3.5:9b` modeli (`think: false`, `stream: false`, kısa yanıt ve iptal/zaman aşımı koruması) kullanılır; harici ücretli AI API anahtarı gerektirmez.
-- **Bannerlord canlı oyun bağlamı:** `CalradiaAI.GameBridge`, sürüm kontrollü snapshot sözleşmeleri (`CalradiaAI.Contracts` V1–V5), yerel `CalradiaAI.GameData` bilgi tabanı ve deterministik `CalradiaAI.Intelligence` analiz motoru üzerinden gerçek kampanya verisini yerel web paneline aktarır ve analiz eder; sonraki fazlarda bu bağlam yerel AI danışmanına bağlanacaktır.
+- **Bannerlord canlı oyun bağlamı:** `CalradiaAI.GameBridge`, sürüm kontrollü snapshot sözleşmeleri (`CalradiaAI.Contracts` V1–V5), yerel `CalradiaAI.GameData` bilgi tabanı, deterministik `CalradiaAI.Intelligence` analiz motoru ve paylaşılan `CalradiaAI.Advisor` bağlam katmanı üzerinden gerçek kampanya verisini yerel web paneline ve yazılı AI danışmanına aktarır.
 - **Salt okunur danışmanlık (`v0.x`):** Mevcut sürümler yalnızca tavsiye ve izleme sunar; oyun kaydına otomatik müdahale, asker hareketi veya tuş enjeksiyonu yapılmaz.
 
 ---
@@ -36,15 +36,16 @@ Depodaki kod, otomatik testler ve doğrulama kayıtlarına göre güncel durum (
 - **Paylaşılan Snapshot Sözleşmeleri (`CalradiaAI.Contracts` · Şema V1–V5):** Harici NuGet bağımlılığı olmayan `netstandard2.0` DTO, katı doğrulama ve RFC 8259 serileştirici (V1 özet, V2 düzenli birlikler, V3 ayrı esirler, V4 çalışma zamanı Kahraman kimliği/adı, V5 çalışma zamanı Kahraman kültürü; geriye dönük uyumlu).
 - **Yerel Statik Oyun Bilgi Tabanı (`CalradiaAI.GameData`):** Resmî tek oyunculu Bannerlord `v1.4.8.119303` XML dosyalarından yerel JSON çıkarımı (`%LOCALAPPDATA%\CalradiaAI\GameData\`), Türkçe yerelleştirme, indeksli `TroopRepository` ve döngü korumalı `UpgradeTreeService`.
 - **Deterministik Ordu Analiz Motoru (`CalradiaAI.Intelligence` · Faz 6):** `CalradiaAI.GameData` üzerinde çalışan saf, deterministik `PartyCompositionAnalyzer` (rol, seviye, kültür, ekipman yeteneği dağılımı, çalışma zamanı Kahraman kültürü/kimliği desteği, çakışma tanıları ve isteğe bağlı profil kuralları; artık `CalradiaAI.Web` canlı analiz hattına bağlıdır).
-- **ASP.NET Core 10 Dashboard, SignalR, Birlik Görüntüleyici ve Canlı Analiz (`CalradiaAI.Web` · Faz 6):** `http://127.0.0.1:5187` üzerinde V1–V5 alımı, bellek içi `SnapshotStore`, 10 saniyelik güncellik takibi, tekil paylaşılan `ITroopRepository` (`SharedGameDataRepositoryProvider`), `/hubs/game` SignalR canlı yayınları (yerel JS istemcisi, CDN yok), merkezi bağlantı durumu gösterimi, `GET /api/snapshot/latest/roster-details`, `GET /api/snapshot/latest/army-analysis` ve **Birlik Üyeleri** kartından açılan 4 sekmeli etkileşimli modal (**Ordum**, **Yaralılar**, **Esirler**, **Analiz**). Bannerlord olmadan test için `send-demo-snapshots.ps1` korunur.
-- **Otomatik Test Paketleri ve Tarayıcı Doğrulaması (231/231 Geçti · Faz 6):** 6 C# test projesi (`CalradiaAI.Contracts.Tests` 50, `CalradiaAI.GameBridge.Tests` 80, `CalradiaAI.Web.Tests` 14, `CalradiaAI.GameData.Tests` 19, `CalradiaAI.Intelligence.Tests` 27, `CalradiaAI.Tests` 5) ve Node.js arayüz testi (`roster-viewer.test.cjs` 36); ek olarak canlı Chromium doğrulaması (`1440×900`, `1024×768`, `390×844` + canlı SignalR `Partial` güncellemesi).
+- **ASP.NET Core 10 Dashboard, SignalR, Birlik Görüntüleyici, Canlı Analiz ve Danışman Bağlam API'si (`CalradiaAI.Web` · Faz 6–7):** `http://127.0.0.1:5187` üzerinde V1–V5 alımı, bellek içi `SnapshotStore`, 10 saniyelik güncellik takibi, tekil paylaşılan `ITroopRepository` (`SharedGameDataRepositoryProvider`), `/hubs/game` SignalR canlı yayınları (yerel JS istemcisi, CDN yok), `GET /api/snapshot/latest/roster-details`, `GET /api/snapshot/latest/army-analysis` (**17 Aralık 2026'da gerçek Bannerlord `v1.4.8.119303` kaydıyla kullanıcı tarafından doğrulandı**), `POST /api/advisor/context` (tekil snapshot atomikliği + hedefli `GameData`/`UpgradeTreeService` erişimi) ve **Birlik Üyeleri** kartından açılan 4 sekmeli etkileşimli modal (**Ordum**, **Yaralılar**, **Esirler**, **Analiz**).
+- **Paylaşılan Bağlamlı AI Danışmanı Katmanı (`CalradiaAI.Advisor` + WPF Yazılı Soru Entegrasyonu · Faz 7):** Veri-bağımsız `net8.0` kütüphanesi (`AdvisorContextEnvelope`, sınırlandırılmış `AdvisorPromptBuilder`, oturum geçmişi yalıtımı, tazelik/statik-canlı sınırları) ve WPF uygulamasında `Canlı kampanya bağlamını kullan` seçeneği + sabit `127.0.0.1:5187` `AdvisorContextClient` (Web kapalıyken güvenli genel Ollama geri dönüşü; F8 sesli akış Faz 9'a kadar bağlamdan bağımsız korunur).
+- **Otomatik Test Paketleri (243/243 Geçti · Faz 7):** 7 C# test projesi (`CalradiaAI.Advisor.Tests` 9, `CalradiaAI.Contracts.Tests` 50, `CalradiaAI.GameBridge.Tests` 80, `CalradiaAI.Web.Tests` 15, `CalradiaAI.GameData.Tests` 19, `CalradiaAI.Intelligence.Tests` 27, `CalradiaAI.Tests` 7) ve Node.js arayüz testi (`roster-viewer.test.cjs` 36); ek olarak Faz 6 için 3 ekran boyutlu Chromium QA ve gerçek `v1.4.8.119303` `gamedata.json` ile canlı `/api/advisor/context` doğrulaması.
 - **GitHub Pages Tanıtım Sitesi (`docs/`):** Harici CDN kullanmayan statik proje tanıtım sitesi (`https://hzflora.github.io/calradia-ai/`).
 
 ### Sıradaki ve Henüz Tamamlanmayan Çalışmalar
 
-- **Faz 6 — Canlı Kampanya Zekâsı Entegrasyonu *(Uygulandı · Manuel Oyun İçi Doğrulama Bekliyor)*:** Kodlama, `231/231` otomatik test ve 3 ekran boyutunda sentetik V5 Chromium doğrulaması tamamlandı; gerçek Bannerlord `v1.4.8.119303` kaydıyla kullanıcı manuel doğrulaması tamamlandığında faz kapanacaktır.
-- **Faz 7 & Faz 9 — Oyun Bağlamlı Yerel AI Advisor ve Sesli Entegrasyon *(Sıradaki Planlanan Faz)*:** Canlı kampanya verileri, deterministik ordu analizi ve statik `GameData` bilgisinin yerel `Ollama` (`qwen3.5:9b`) istemlerine ve mevcut `F8` sesli asistan akışına bağlanması planlanmaktadır.
-- **Faz 8 & Faz 10 — Ek Stratejik Kampanya Verileri ve Gelişmiş Danışmanlık:** Erzak, moral, diplomasi, yerleşimler veya yükseltme hazırlığı gibi ek canlı veriler Bannerlord API fizibilite denetimi sonrası adım adım değerlendirilecektir.
+- **Faz 7 — Oyun Bağlamlı Yerel AI Advisor *(Uygulandı · Canlı Ollama + Manuel WPF Doğrulaması Bekliyor)*:** `CalradiaAI.Advisor`, `POST /api/advisor/context` ve WPF yazılı soru entegrasyonu tamamlandı (`243/243` test, `0` uyarı/hata); bu geliştirme makinesinde yerel Ollama kurulu/çalışır olmadığı için canlı `qwen3.5:9b` senaryoları (`--advisor-local`) ve gerçek WPF manuel duman testi kullanıcı doğrulamasını bekliyor.
+- **Faz 8 — Stratejik Kampanya Bağlamı Genişletmesi *(Sıradaki Planlanan Faz)*:** Erzak, moral, diplomasi, yerleşimler veya yükseltme hazırlığı gibi ek canlı veriler Bannerlord `v1.4.8.119303` API/IL fizibilite denetimi sonrası adım adım değerlendirilecektir.
+- **Faz 9–12 — Sesli Bağlam Entegrasyonu, Gelişmiş Danışmanlık, Sertleştirme ve Paketleme:** Mevcut `F8` sesli asistan akışının canlı kampanya bağlamına bağlanması (Faz 9), gelişmiş danışmanlık (Faz 10), güvenilirlik/güvenlik sertleştirmesi (Faz 11) ve paketleme/sürüm doğrulaması (Faz 12) planlanmaktadır.
 
 ---
 
@@ -60,8 +61,9 @@ Depodaki kod, otomatik testler ve doğrulama kayıtlarına göre güncel durum (
 | **Paylaşılan Snapshot Sözleşmeleri (V1–V5)** | `CalradiaAI.Contracts` (`netstandard2.0`): özet, düzenli birlikler, esirler, çalışma zamanı Kahraman adı ve kültürü. | `Completed` *(50/50 test)* |
 | **Bannerlord GameBridge (V5 Canlı Yayıncı)** | `v1.4.8.119303` canlı 4 sn loopback HTTP yayını, çift kanallı loglama, düzenli/esir/Kahraman kültürü okuma. | `Completed & Manually Verified` *(2026-12-17)* |
 | **Yerel Web Dashboard, SignalR & Birlik Görüntüleyici** | ASP.NET Core 10 paneli (`127.0.0.1:5187`), canlı SignalR, `Ordum`/`Yaralılar`/`Esirler` sekmeleri ve V5 Kahraman kültürü/`Özel` rol gösterimi. | `Completed & Manually Verified` *(2026-12-17)* |
-| **Faz 6: Canlı Kampanya Zekâsı (`Analiz` Sekmesi)** | Tekil `ITroopRepository`, `LiveSnapshotRosterAdapter`, `GET /api/snapshot/latest/army-analysis` ve 4. sekme (`Analiz`). | `Implemented & Browser-Verified` *(231/231 test; manuel Bannerlord kaydı doğrulaması bekliyor)* |
-| **Faz 7–10: Oyun Bağlamlı AI Advisor & Sesli Entegrasyon** | Doğrulanmış canlı kampanya/analiz verilerinin Ollama yanıtlarına ve F8 sesli akışa eklenmesi. | `Planned (Next: Phase 7)` |
+| **Faz 6: Canlı Kampanya Zekâsı (`Analiz` Sekmesi)** | Tekil `ITroopRepository`, `LiveSnapshotRosterAdapter`, `GET /api/snapshot/latest/army-analysis` ve 4. sekme (`Analiz`). | `Completed & Manually Verified` *(2026-12-17)* |
+| **Faz 7: Oyun Bağlamlı Yerel AI Advisor (Yazılı)** | `CalradiaAI.Advisor`, `POST /api/advisor/context`, hedefli `GameData`/`UpgradeTreeService` ve WPF yazılı soru bağlam entegrasyonu. | `Implemented` *(243/243 test; canlı Ollama + manuel WPF testi bekliyor)* |
+| **Faz 8–10: Stratejik Genişletme & F8 Sesli Bağlam** | API fizibilite kontrollü ek canlı veriler (Faz 8) ve F8 sesli akışa bağlam eklenmesi (Faz 9). | `Planned (Next: Phase 8)` |
 
 ---
 
@@ -97,11 +99,11 @@ flowchart LR
     GameData -->|"ITroopRepository"| Intel
     WebAPI -->|"Canlı durum, roster-details & army-analysis"| SignalR
     WebAPI -->|"LiveSnapshotRosterAdapter (Faz 6)"| Intel
-    WebAPI -.->|"Faz 7 & 9: Oyun bağlamlı AI"| Ollama
+    WebAPI -->|"POST /api/advisor/context (Faz 7 · Yazılı)"| WPF
   end
 ```
 
-> **Mimari notu:** Kesintisiz oklar depoda uygulanmış ve test edilmiş yerel veri akışlarını gösterir (`GameBridge → Contracts V5 → Web Dashboard` 17 Aralık 2026'da gerçek Bannerlord kaydıyla, **Faz 6** canlı analiz hattı ise `231/231` otomatik test ve 3 ekran boyutlu Chromium QA ile doğrulanmıştır). Kesikli oklar sıradaki fazları temsil eder: **Faz 7 / 9** (`Ollama` + sesli asistan bağlam entegrasyonu). Ayrıntılar için [ROADMAP.md](ROADMAP.md).
+> **Mimari notu:** Kesintisiz oklar depoda uygulanmış ve test edilmiş yerel veri akışlarını gösterir (`GameBridge → Contracts V5 → Web Dashboard → Intelligence` 17 Aralık 2026'da gerçek Bannerlord kaydıyla doğrulanmıştır; **Faz 7** `POST /api/advisor/context` + `CalradiaAI.Advisor` + WPF yazılı soru hattı `243/243` otomatik testle doğrulanmış olup canlı yerel Ollama `qwen3.5:9b` doğrulamasını beklemektedir). F8 sesli akışın canlı kampanya bağlamına bağlanması **Faz 9** kapsamındadır. Ayrıntılar için [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -109,7 +111,9 @@ flowchart LR
 
 ```text
 .
-├── CalradiaAI/                   # .NET 8 WPF masaüstü asistanı (F8, NAudio, Whisper, Ollama, Piper, ekran yakalama)
+├── CalradiaAI/                   # .NET 8 WPF masaüstü asistanı (F8, NAudio, Whisper, Ollama, Piper, ekran yakalama, yazılı bağlam)
+├── CalradiaAI.Advisor/           # .NET 8 paylaşılan bağlam DTO'ları, JSON serileştirici ve sınırlandırılmış AdvisorPromptBuilder
+├── CalradiaAI.Advisor.Tests/     # Paylaşılan danışman istem/bütçe/güvenlik/oturum testleri (9 test)
 ├── CalradiaAI.Contracts/         # .NET Standard 2.0 paylaşılan snapshot V1–V5 DTO, doğrulama ve JSON serileştirici
 ├── CalradiaAI.Contracts.Tests/   # Kontrat V1–V5 doğrulama ve uyumluluk testleri (50 test)
 ├── CalradiaAI.GameBridge/        # .NET Standard 2.0 Bannerlord v1.4.8.119303 canlı V5 telemetri modülü
@@ -118,9 +122,9 @@ flowchart LR
 ├── CalradiaAI.GameData.Tests/    # GameData sentetik ve salt okunur canlı XML testleri (19 test)
 ├── CalradiaAI.Intelligence/      # .NET 8 saf deterministik ordu kompozisyon analiz kütüphanesi
 ├── CalradiaAI.Intelligence.Tests/# Ordu kompozisyon ve çalışma zamanı Kahraman testleri (27 test)
-├── CalradiaAI.Tests/             # Masaüstü asistanı için hafif otomatik test çalıştırıcısı (5 test)
-├── CalradiaAI.Web/               # .NET 10 ASP.NET Core + SignalR yerel web paneli, birlik görüntüleyici ve Analiz sekmesi
-├── CalradiaAI.Web.Tests/         # Web/SignalR/sunum/canlı analiz testleri (14 C# + 36 Node.js DOM testi)
+├── CalradiaAI.Tests/             # Masaüstü asistanı için otomatik testler (7 çevrimdışı + isteğe bağlı --advisor-local / --local)
+├── CalradiaAI.Web/               # .NET 10 ASP.NET Core + SignalR yerel web paneli, Analiz sekmesi ve /api/advisor/context
+├── CalradiaAI.Web.Tests/         # Web/SignalR/sunum/analiz/bağlam testleri (15 C# + 36 Node.js DOM testi)
 ├── docs/                         # GitHub Pages için statik proje tanıtım sitesi
 ├── reports/                      # Aşama bazlı teknik uygulama ve doğrulama raporları
 ├── AGENTS.md                     # Proje geliştirme ve gizlilik kuralları
@@ -261,9 +265,9 @@ Kurulum betiği (`install-gamebridge.ps1`) ve oyun içi doğrulama adımları i�
 
 Projenin başlangıçtan nihai sürüme kadar tüm tamamlanan fazları, doğrulama kayıtları, bağımlılık grafiği ve sıradaki geliştirme aşamaları **[ROADMAP.md](ROADMAP.md)** dosyasında takip edilir.
 
-- **Tamamlanan temel (Faz 0–5 · V5 doğrulandı):** WPF masaüstü + ses/görüntü asistanı, yerel `GameData` çıkarıcısı ve `TroopRepository`/`UpgradeTreeService`, deterministik `CalradiaAI.Intelligence` motoru, `Contracts V1–V5`, canlı `GameBridge` V5 yayıncısı ve etkileşimli `Ordum`/`Yaralılar`/`Esirler` Web paneli.
-- **Aktif faz (Faz 6 · Uygulandı, manuel oyun içi doğrulama bekliyor):** `CalradiaAI.Intelligence` motorunun tekil `ITroopRepository` ve `GET /api/snapshot/latest/army-analysis` üzerinden canlı V5 snapshot'lara bağlanması ve panelde 4. Türkçe **Analiz** sekmesi (`231/231` test + 3 ekran boyutlu Chromium QA geçti).
-- **Sonraki fazlar (Faz 7–12):** Oyun bağlamlı yerel AI Advisor (Faz 7), Bannerlord API fizibilite kontrollü stratejik bağlam genişletmesi (Faz 8), bütünleşik `F8` sesli bağlam etkileşimi (Faz 9), gelişmiş danışmanlık (Faz 10), dayanıklılık/güvenlik sertleştirmesi (Faz 11) ve paketleme/sürüm doğrulaması (Faz 12).
+- **Tamamlanan temel (Faz 0–6 · V5 & Canlı Analiz doğrulandı):** WPF masaüstü + ses/görüntü asistanı, yerel `GameData` çıkarıcısı ve `TroopRepository`/`UpgradeTreeService`, deterministik `CalradiaAI.Intelligence` motoru, `Contracts V1–V5`, canlı `GameBridge` V5 yayıncısı, etkileşimli `Ordum`/`Yaralılar`/`Esirler`/`Analiz` Web paneli.
+- **Aktif faz (Faz 7 · Uygulandı, canlı Ollama + manuel WPF doğrulaması bekliyor):** `CalradiaAI.Advisor`, `POST /api/advisor/context`, hedefli statik `GameData`/`UpgradeTreeService` erişimi ve WPF yazılı soru bağlam entegrasyonu (`243/243` otomatik test geçti).
+- **Sonraki fazlar (Faz 8–12):** Bannerlord API fizibilite kontrollü stratejik bağlam genişletmesi (Faz 8), bütünleşik `F8` sesli bağlam etkileşimi (Faz 9), gelişmiş danışmanlık (Faz 10), dayanıklılık/güvenlik sertleştirmesi (Faz 11) ve paketleme/sürüm doğrulaması (Faz 12).
 
 ---
 
@@ -284,10 +288,12 @@ CalradiaAI'ın özgün kaynak kodu [MIT License](https://github.com/hzflora/calr
 - [GitHub Repository](https://github.com/hzflora/calradia-ai)
 - [LICENSE](LICENSE) — CalradiaAI özgün kaynak kodu için MIT Lisansı
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — Üçüncü taraf kütüphane, model, veri kümesi ve oyun API'si lisans bildirimi
-- [CalradiaAI.Web/README.en.md](CalradiaAI.Web/README.en.md) · [CalradiaAI.Web/README.md](CalradiaAI.Web/README.md) — Yerel Web Dashboard, V1–V5 API uç noktaları ve birlik görüntüleyici
+- [CalradiaAI.Advisor/README.md](CalradiaAI.Advisor/README.md) · [CalradiaAI/README.md](CalradiaAI/README.md) — Paylaşılan bağlamlı danışman kütüphanesi ve WPF masaüstü teknik dokümantasyonu
+- [CalradiaAI.Web/README.en.md](CalradiaAI.Web/README.en.md) · [CalradiaAI.Web/README.md](CalradiaAI.Web/README.md) — Yerel Web Dashboard, V1–V5 API uç noktaları, birlik görüntüleyici ve `/api/advisor/context`
 - [CalradiaAI.GameBridge/README.en.md](CalradiaAI.GameBridge/README.en.md) · [CalradiaAI.GameBridge/README.md](CalradiaAI.GameBridge/README.md) — Bannerlord V5 modülü, derleme ve manuel kurulum
 - [CalradiaAI.GameData/README.md](CalradiaAI.GameData/README.md) · [CalradiaAI.Intelligence/README.md](CalradiaAI.Intelligence/README.md) — Statik oyun veri tabanı ve deterministik ordu analiz motoru
-- [reports/PHASE-6-LIVE-CAMPAIGN-INTELLIGENCE-REPORT.md](reports/PHASE-6-LIVE-CAMPAIGN-INTELLIGENCE-REPORT.md) — Faz 6 canlı ordu analizi, `Analiz` sekmesi, `231/231` test ve Chromium doğrulama raporu
+- [reports/PHASE-7-CONTEXT-AWARE-LOCAL-ADVISOR-REPORT.md](reports/PHASE-7-CONTEXT-AWARE-LOCAL-ADVISOR-REPORT.md) — Faz 7 bağlamlı yerel AI danışman uygulama, `243/243` test ve manuel doğrulama raporu
+- [reports/PHASE-6-LIVE-CAMPAIGN-INTELLIGENCE-REPORT.md](reports/PHASE-6-LIVE-CAMPAIGN-INTELLIGENCE-REPORT.md) — Faz 6 canlı ordu analizi, `Analiz` sekmesi ve doğrulama raporu
 - [reports/V5-RUNTIME-HERO-CULTURE-IMPLEMENTATION-REPORT.md](reports/V5-RUNTIME-HERO-CULTURE-IMPLEMENTATION-REPORT.md) — V5 çalışma zamanı Kahraman kültürü uygulama ve test raporu
 
 Üçüncü taraf bileşen kaynakları: [Ollama Chat API](https://docs.ollama.com/api/chat) · [Qwen3.5 9B](https://ollama.com/library/qwen3.5:9b) · [whisper.cpp](https://github.com/ggml-org/whisper.cpp) · [Piper](https://github.com/rhasspy/piper) · [Piper Türkçe dfki](https://huggingface.co/rhasspy/piper-voices/tree/main/tr/tr_TR/dfki/medium)

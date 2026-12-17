@@ -10,6 +10,7 @@ namespace CalradiaAI.Web.Services;
 public interface ILiveArmyAnalysisService
 {
     ArmyAnalysisResponse GetLatestArmyAnalysis();
+    ArmyAnalysisResponse GetArmyAnalysis(DashboardState state);
 }
 
 /// <summary>
@@ -47,9 +48,12 @@ public sealed class LiveArmyAnalysisService : ILiveArmyAnalysisService
             : null;
     }
 
-    public ArmyAnalysisResponse GetLatestArmyAnalysis()
+    public ArmyAnalysisResponse GetLatestArmyAnalysis() =>
+        GetArmyAnalysis(_snapshotStore.GetCurrentState());
+
+    public ArmyAnalysisResponse GetArmyAnalysis(DashboardState state)
     {
-        var state = _snapshotStore.GetCurrentState();
+        ArgumentNullException.ThrowIfNull(state);
         var snapshot = state.HasSnapshot ? state.Snapshot : null;
         var gameDataContext = BuildGameDataContext();
 

@@ -1,7 +1,10 @@
+using CalradiaAI.Advisor.Models;
+using CalradiaAI.Advisor.Prompting;
 using CalradiaAI.Services;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace CalradiaAI;
@@ -11,6 +14,7 @@ public partial class MainWindow : Window
     private readonly LocalSettings _settings;
     private readonly SpeechServices _speech;
     private readonly OllamaAdvisor _advisor;
+    private readonly AdvisorContextClient _contextClient;
     private readonly DispatcherTimer _keyWatch = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(75) };
     private readonly List<string> _timings = [];
     private readonly Queue<string> _hotkeyLog = new();
@@ -29,6 +33,7 @@ public partial class MainWindow : Window
         _settings = LocalSettings.Load();
         _speech = new SpeechServices(_settings);
         _advisor = new OllamaAdvisor(_settings);
+        _contextClient = new AdvisorContextClient();
         _keyWatch.Tick += (_, _) => WatchF8();
         Loaded += MainWindow_Loaded;
         Closing += OnClosing;
@@ -246,7 +251,8 @@ public partial class MainWindow : Window
             Status("Görüntülü soru gönderilmedi. Ayrıntı aşağıda. Sadece metin için görüntü seçimini kapat.");
             return;
         }
-        await AskAndSpeakAsync(text, frame, token);
+        // Phase 7 boundary: F8 voice questions intentionally remain context-independent until Phase 9.
+        await AskAndSpeakAsync(text, frame, useCampaignContext: false, token);
     }
 
     private void AskTextButton_Click(object sender, RoutedEventArgs e)
@@ -257,6 +263,7 @@ public partial class MainWindow : Window
             Status("Önce bir soru yaz.");
             return;
         }
+        var useCampaignContext = ContextCheck.IsChecked == true;
         StartOperation(async token =>
         {
             CapturedFrame? frame = null;
@@ -272,14 +279,50 @@ public partial class MainWindow : Window
             }
             QuestionLabel.Text = "Yazılı soru";
             LastQuestion.Text = text;
-            await AskAndSpeakAsync(text, frame, token);
+            await AskAndSpeakAsync(text, frame, useCampaignContext, token);
         });
     }
 
-    private async Task AskAndSpeakAsync(string question, CapturedFrame? frame, CancellationToken token)
+    private async Task AskAndSpeakAsync(
+        string question,
+        CapturedFrame? frame,
+        bool useCampaignContext,
+        CancellationToken token)
     {
-        Status(frame is null ? "Yerel model yanıt hazırlıyor…" : "Yerel model görüntüyü inceliyor…");
-        var answer = await MeasureAsync("Ollama", () => _advisor.AskAsync(question, frame?.Jpeg, token));
+        AdvisorContextEnvelope? contextEnvelope = null;
+
+        if (useCampaignContext)
+        {
+            Status("Canlı kampanya bağlamı alınıyor…");
+            var fetch = await MeasureAsync("Bağlam", () => _contextClient.TryGetContextAsync(question, token));
+            token.ThrowIfCancellationRequested();
+            contextEnvelope = fetch.Succeeded ? fetch.Envelope : null;
+
+            var presentation = AdvisorContextStatusResolver.Resolve(
+                contextEnabled: true,
+                webUnreachable: fetch.WebUnreachable,
+                envelope: contextEnvelope);
+            SetContextStatus(presentation);
+        }
+        else if (ContextCheck.IsChecked != true)
+        {
+            SetContextStatus(AdvisorContextStatusResolver.Resolve(
+                contextEnabled: false,
+                webUnreachable: false,
+                envelope: null));
+        }
+        else
+        {
+            SetContextStatus(new AdvisorContextStatusPresentation(
+                "Sesli soru genel modda yanıtlanıyor (Faz 7).",
+                AdvisorContextStatusKind.Neutral));
+        }
+
+        Status(frame is null
+            ? (contextEnvelope is not null ? "Yerel model bağlamla yanıt hazırlıyor…" : "Yerel model yanıt hazırlıyor…")
+            : "Yerel model görüntüyü inceliyor…");
+
+        var answer = await MeasureAsync("Ollama", () => _advisor.AskAsync(question, frame?.Jpeg, contextEnvelope, token));
         token.ThrowIfCancellationRequested();
         LastAnswer.Text = answer;
         if (frame is not null) ImageStatus.Text = $"Ollama JPEG ekli isteği yanıtladı. {frame.Details}.";
@@ -300,6 +343,36 @@ public partial class MainWindow : Window
             }
         }
         Status("Hazır. Yeni soru sorabilirsin.");
+    }
+
+    private void ContextCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (ContextStatus is null) return;
+        if (ContextCheck.IsChecked == true)
+        {
+            SetContextStatus(new AdvisorContextStatusPresentation(
+                "Canlı kampanya bağlamı yazılı sorularda etkin.",
+                AdvisorContextStatusKind.Neutral));
+        }
+        else
+        {
+            SetContextStatus(AdvisorContextStatusResolver.Resolve(
+                contextEnabled: false,
+                webUnreachable: false,
+                envelope: null));
+        }
+    }
+
+    private void SetContextStatus(AdvisorContextStatusPresentation presentation)
+    {
+        if (_closing || ContextStatus is null) return;
+        ContextStatus.Text = $"Bağlam: {presentation.LabelTr}";
+        ContextStatus.Foreground = presentation.Kind switch
+        {
+            AdvisorContextStatusKind.Live => new SolidColorBrush(System.Windows.Media.Color.FromRgb(126, 231, 135)),
+            AdvisorContextStatusKind.Warning => new SolidColorBrush(System.Windows.Media.Color.FromRgb(242, 204, 96)),
+            _ => new SolidColorBrush(System.Windows.Media.Color.FromRgb(181, 197, 223))
+        };
     }
 
     private void StartOperation(Func<CancellationToken, Task> action, bool resetResults = true)
@@ -336,7 +409,7 @@ public partial class MainWindow : Window
     private void SetControlsBusy(bool busy)
     {
         AskButton.IsEnabled = CheckButton.IsEnabled = !busy;
-        ScreenCheck.IsEnabled = VoiceCheck.IsEnabled = !busy;
+        ContextCheck.IsEnabled = ScreenCheck.IsEnabled = VoiceCheck.IsEnabled = !busy;
         MicCheck.IsEnabled = !busy && _hook is not null;
         CancelButton.IsEnabled = busy;
     }

@@ -39,6 +39,8 @@
     <Border Grid.Row="2" Background="#22344C" CornerRadius="7" Padding="12" Margin="0,0,0,16">
       <StackPanel>
         <TextBlock x:Name="StatusText" Text="Hazırlanıyor..." TextWrapping="Wrap"/>
+        <TextBlock x:Name="ContextStatus" Text="Bağlam: Canlı kampanya bağlamı yazılı sorularda etkin."
+                   Foreground="#B5C5DF" Margin="0,3,0,0" TextWrapping="Wrap"/>
         <TextBlock x:Name="TimingText" Foreground="#B5C5DF" TextWrapping="Wrap"/>
         <TextBlock x:Name="ImageStatus" Foreground="#B5C5DF" TextWrapping="Wrap"/>
         <Expander Header="F8 tanı günlüğü" Foreground="#B5C5DF">
@@ -46,14 +48,17 @@
         </Expander>
       </StackPanel>
     </Border>
-    <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,0,0,15">
+    <WrapPanel Grid.Row="3" Orientation="Horizontal" Margin="0,0,0,15">
+      <CheckBox x:Name="ContextCheck" IsChecked="True" Content="Canlı kampanya bağlamını kullan"
+                VerticalAlignment="Center" Foreground="#EFF4FF" Margin="0,0,20,6"
+                Checked="ContextCheck_Changed" Unchecked="ContextCheck_Changed"/>
       <CheckBox x:Name="ScreenCheck" IsChecked="False" Content="Ekran görüntüsünü soruya ekle"
-                VerticalAlignment="Center" Foreground="#EFF4FF" Margin="0,0,20,0"/>
+                VerticalAlignment="Center" Foreground="#EFF4FF" Margin="0,0,20,6"/>
       <CheckBox x:Name="MicCheck" IsChecked="True" Content="F8 sesli giriş"
-                VerticalAlignment="Center" Foreground="#EFF4FF" Margin="0,0,20,0"/>
+                VerticalAlignment="Center" Foreground="#EFF4FF" Margin="0,0,20,6"/>
       <CheckBox x:Name="VoiceCheck" IsChecked="False" Content="Sesli yanıt ver"
-                VerticalAlignment="Center" Foreground="#EFF4FF"/>
-    </StackPanel>
+                VerticalAlignment="Center" Foreground="#EFF4FF" Margin="0,0,0,6"/>
+    </WrapPanel>
     <StackPanel Grid.Row="4" Margin="0,0,0,13">
       <TextBlock Text="Sormak istediğin (ses yerine yazabilirsin):" Foreground="#B5C5DF" Margin="0,0,0,6"/>
       <DockPanel>

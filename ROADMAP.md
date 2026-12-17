@@ -5,13 +5,13 @@
 | Roadmap Metadata | Value |
 |---|---|
 | **Last Updated** | `2026-12-17` |
-| **Repository** | `https://github.com/hzflora/calradia-ai` (`main` @ `875cbcd`; V5 implementation baseline `678cd52`) |
+| **Repository** | `https://github.com/hzflora/calradia-ai` (`main` @ `e4d56e8` / `e4d56e8abd87d3159f002c67ddc98ff9f3b41657`) |
 | **Target Environment** | Windows 11 · Mount & Blade II: Bannerlord `v1.4.8.119303` (`Compile Changeset: 119303`) · C# / .NET (`net8.0`, `net8.0-windows`, `net10.0`, `netstandard2.0`) · Local Ollama (`qwen3.5:9b`) |
 | **User-Facing Language** | Turkish (UI, advisor answers, user guidance); English for code identifiers, diagnostics, and technical documentation |
-| **Completed Historical Phases** | Phase 0 (Foundation & Licensing), Phase 1 (WPF Desktop Assistant & Ollama), Phase 2 (Voice Pipeline), Phase 3 (Screenshot Context), Phase 4 (GameData, Intelligence Engine & Contracts V1–V5), Phase 5 (GameBridge & Live Local Web Dashboard through V5 — `[x]`, automated 221/221 + user-confirmed in-game V5 test `2026-12-17`) |
-| **Current Active Phase** | **Phase 6 — Live Campaign Intelligence Integration** *(implemented, 231/231 automated tests & 3-viewport Chromium QA passing; awaiting user manual in-game verification)* |
-| **Next Planned Phase** | **Phase 7 — Context-Aware Local AI Advisor** |
-| **Overall Summary** | Core desktop voice/vision assistant, static Bannerlord `v1.4.8.119303` XML knowledge base + deterministic `CalradiaAI.Intelligence` analyzer, versioned Contracts V1–V5, live `GameBridge` V5 telemetry publisher, and the interactive Turkish Web roster viewer are built and verified. Phase 6 live campaign intelligence integration (`SharedGameDataRepositoryProvider`, `LiveSnapshotRosterAdapter`, `GET /api/snapshot/latest/army-analysis`, and the 4th `Analiz` tab) is implemented and passes all `231/231` automated tests plus 3-viewport Chromium QA, awaiting only manual user verification against a real Bannerlord save. Wiring live/analyzed context into the local Ollama AI advisor and voice loop (Phases 7–10) comes next. |
+| **Completed Historical Phases** | Phase 0 (Foundation & Licensing), Phase 1 (WPF Desktop Assistant & Ollama), Phase 2 (Voice Pipeline), Phase 3 (Screenshot Context), Phase 4 (GameData, Intelligence Engine & Contracts V1–V5), Phase 5 (GameBridge & Live Local Web Dashboard through V5 — `[x]`, 221/221 + user-confirmed in-game V5 test `2026-12-17`), Phase 6 (Live Campaign Intelligence Integration — `[x]`, commit `e4d56e8`, 231/231 + 3-viewport Chromium QA + user-confirmed live Bannerlord `v1.4.8.119303` API verification) |
+| **Current Active Phase** | **Phase 7 — Context-Aware Local AI Advisor** *(implemented, Release 0w/0e, 243/243 automated tests & real GameData API probe passing; awaiting local Ollama `qwen3.5:9b` integration run & manual WPF verification)* |
+| **Next Planned Phase** | **Phase 8 — Strategic Campaign Context Expansion** |
+| **Overall Summary** | Core desktop voice/vision assistant, static Bannerlord `v1.4.8.119303` XML knowledge base, deterministic `CalradiaAI.Intelligence` analyzer, versioned Contracts V1–V5, live `GameBridge` V5 telemetry publisher, interactive Turkish Web roster viewer, and Phase 6 live army intelligence integration are complete and verified. Phase 7 (`CalradiaAI.Advisor`, `POST /api/advisor/context`, targeted `GameData`/`UpgradeTreeService` retrieval, and WPF typed-question context integration) is implemented and passes all `243/243` automated tests, awaiting live local Ollama (`qwen3.5:9b`) integration and manual WPF verification (Ollama was not installed on this execution machine). |
 
 ---
 
@@ -69,28 +69,33 @@ When complete, the system integrates:
 
 ```mermaid
 flowchart LR
-  subgraph Desktop["WPF Desktop Assistant (Implemented · Standalone)"]
+  subgraph Desktop["WPF Desktop Assistant (Implemented · Phase 7 Typed Context Wired)"]
     WPF["CalradiaAI (net8.0-windows · WPF)"]
+    CtxClient["AdvisorContextClient (127.0.0.1:5187)"]
+    AdvisorLib["CalradiaAI.Advisor (net8.0 · AdvisorPromptBuilder)"]
     Whisper["whisper.cpp (ggml-small.bin · CPU)"]
     Piper["Piper TTS (tr_TR-dfki-medium)"]
     Screen["ScreenReader (TWApplication + TaleWorlds.Native.dll)"]
     Ollama["Ollama 127.0.0.1:11434 (qwen3.5:9b)"]
 
+    WPF -->|"Typed Q (ContextCheck=true)"| CtxClient
+    WPF -->|"AdvisorContextEnvelope"| AdvisorLib
+    AdvisorLib -->|"Bounded System Prompt + Session Key"| WPF
     WPF -->|"F8 WAV (16 kHz PCM)"| Whisper
     Whisper -->|"Turkish text"| WPF
     Screen -->|"Optional JPEG <=1280px"| WPF
-    WPF -->|"Text + optional JPEG"| Ollama
+    WPF -->|"Grounded Prompt + User Q + Optional JPEG"| Ollama
     Ollama -->|"Short Turkish reply"| WPF
     WPF -->|"Reply text"| Piper
   end
 
-  subgraph LiveTelemetry["Live Bannerlord Telemetry & Web Dashboard (Implemented · V5 Verified)"]
+  subgraph LiveTelemetry["Live Bannerlord Telemetry & Web Dashboard (Implemented · V5 & Phase 6 Verified)"]
     BL["Bannerlord v1.4.8.119303 (Main Thread)"]
     GB["CalradiaAI.GameBridge (netstandard2.0)"]
     Contracts["CalradiaAI.Contracts (V1–V5 · netstandard2.0)"]
     Web["CalradiaAI.Web (net10.0 · 127.0.0.1:5187)"]
     Store["SnapshotStore + 10s StalenessMonitor"]
-    Hub["SignalR (/hubs/game) + Roster Viewer Modal"]
+    Hub["SignalR (/hubs/game) + 4-Tab Roster & Analiz Modal"]
 
     BL -->|"Hero, Clan, Gold, MemberRoster, PrisonRoster, Hero.Culture"| GB
     GB -->|"POST /api/snapshots (V5, 4s tick)"| Web
@@ -102,34 +107,36 @@ flowchart LR
   subgraph Knowledge["Static Knowledge & Deterministic Analysis (Implemented · Integrated in Web)"]
     GD["CalradiaAI.GameData (net8.0 · Local gamedata.json)"]
     Intel["CalradiaAI.Intelligence (net8.0 · PartyCompositionAnalyzer)"]
-    GD -->|"Shared Singleton ITroopRepository"| Web
+    GD -->|"Shared Singleton ITroopRepository + UpgradeTreeService"| Web
     GD -->|"ITroopRepository"| Intel
   end
 
   Store -->|"Phase 6: LiveSnapshotRosterAdapter"| Intel
   Intel -->|"Phase 6: GET /api/snapshot/latest/army-analysis & Analiz Tab"| Web
-  Web -.->|"Phase 7 & 9: Validated Context & AI Advisor"| Ollama
-  Web -.->|"Phase 9: Live Campaign Context Lookup"| WPF
+  CtxClient -->|"Phase 7: POST /api/advisor/context (Typed Q)"| Web
+  Web -.->|"Phase 9: F8 Voice Context Lookup"| WPF
 ```
 
-*Solid arrows represent implemented and tested local data flows (Phase 6 live analysis verified via 231/231 automated tests and 3-viewport Chromium QA; awaiting manual Bannerlord save check). Dashed arrows represent planned future integrations (Phases 7–9).*
+*Solid arrows represent implemented and tested local data flows (Phase 6 verified via 231/231 tests + Chromium QA + live Bannerlord API; Phase 7 verified via 243/243 automated tests + real local `gamedata.json` API probe, awaiting live local Ollama `qwen3.5:9b` & manual WPF run). Dashed arrow represents Phase 9 F8 voice-context integration.*
 
 ### Repository Projects & Target Frameworks
 
 | Project | Target | Role | External NuGet / Special Dependencies |
 |---|---|---|---|
-| [`CalradiaAI/`](CalradiaAI/) | `net8.0-windows` (`WinExe`, WPF + WinForms) | Desktop text/voice/screenshot assistant | `NAudio 2.2.1`; optional external `ollama`, `whisper-cli.exe`, `piper.exe` |
+| [`CalradiaAI/`](CalradiaAI/) | `net8.0-windows` (`WinExe`, WPF + WinForms) | Desktop text/voice/screenshot assistant + Phase 7 typed-question campaign context | `CalradiaAI.Advisor`, `NAudio 2.2.1`; optional external `ollama`, `whisper-cli.exe`, `piper.exe` |
+| [`CalradiaAI.Advisor/`](CalradiaAI.Advisor/) | `net8.0` (`Library`) | Data-neutral advisor context DTOs, JSON serializer, Turkish status resolver & bounded `AdvisorPromptBuilder` | None |
 | [`CalradiaAI.Contracts/`](CalradiaAI.Contracts/) | `netstandard2.0` | Shared V1–V5 snapshot DTOs, validator, RFC 8259 serializer | None |
 | [`CalradiaAI.GameBridge/`](CalradiaAI.GameBridge/) | `netstandard2.0` | Read-only Bannerlord `v1.4.8.119303` telemetry module | 6 local `TaleWorlds.*.dll` (`Private="false"`), `CalradiaAI.Contracts` |
 | [`CalradiaAI.GameData/`](CalradiaAI.GameData/) | `net8.0` (`Exe`, `UseAppHost=false`) | Official Bannerlord XML extractor, JSON store, `TroopRepository`, `UpgradeTreeService` | None |
 | [`CalradiaAI.Intelligence/`](CalradiaAI.Intelligence/) | `net8.0` (`Library`) | Pure deterministic army-composition analyzer (`PartyCompositionAnalyzer`) | `CalradiaAI.GameData` only |
-| [`CalradiaAI.Web/`](CalradiaAI.Web/) | `net10.0` (`Sdk.Web`) | Loopback ASP.NET Core + SignalR dashboard, roster viewer & live army analysis (`127.0.0.1:5187`) | `CalradiaAI.Contracts`, `CalradiaAI.GameData`, `CalradiaAI.Intelligence`; bundled `@microsoft/signalr 8.0.7` |
-| [`CalradiaAI.Tests/`](CalradiaAI.Tests/) | `net8.0-windows` | Desktop offline tests (5) + optional `--local` / `--foreground` harnesses | `CalradiaAI` |
+| [`CalradiaAI.Web/`](CalradiaAI.Web/) | `net10.0` (`Sdk.Web`) | Loopback ASP.NET Core + SignalR dashboard, roster viewer, live analysis & `/api/advisor/context` (`127.0.0.1:5187`) | `CalradiaAI.Advisor`, `CalradiaAI.Contracts`, `CalradiaAI.GameData`, `CalradiaAI.Intelligence`; bundled `@microsoft/signalr 8.0.7` |
+| [`CalradiaAI.Advisor.Tests/`](CalradiaAI.Advisor.Tests/) | `net10.0` | Shared Advisor DTO, prompt builder, truncation, escaping & status tests (9) | `CalradiaAI.Advisor` |
+| [`CalradiaAI.Tests/`](CalradiaAI.Tests/) | `net8.0-windows` | Desktop offline tests (7) + optional `--advisor-local` / `--local` / `--foreground` harnesses | `CalradiaAI` |
 | [`CalradiaAI.Contracts.Tests/`](CalradiaAI.Contracts.Tests/) | `net10.0` | Schema V1–V5 contract, validation, round-trip & size tests (50) | `CalradiaAI.Contracts`, `CalradiaAI.Web` |
 | [`CalradiaAI.GameBridge.Tests/`](CalradiaAI.GameBridge.Tests/) | `net10.0` | Logger, factory, publisher, regular/prisoner/Hero collectors & live HTTP E2E tests (80) | Linked GameBridge sources (TaleWorlds-free), `Contracts`, `Web` |
 | [`CalradiaAI.GameData.Tests/`](CalradiaAI.GameData.Tests/) | `net10.0` | Synthetic XML/repository/upgrade-tree tests (17) + live `v1.4.8.119303` read-only tests (2) | `CalradiaAI.GameData` |
 | [`CalradiaAI.Intelligence.Tests/`](CalradiaAI.Intelligence.Tests/) | `net10.0` | Synthetic composition & runtime Hero tests (26) + live dataset timing check (1) | `CalradiaAI.GameData`, `CalradiaAI.Intelligence` |
-| [`CalradiaAI.Web.Tests/`](CalradiaAI.Web.Tests/) | `net10.0` + Node.js | Web/SignalR/presentation/live-analysis C# integration tests (14) + `roster-viewer.test.cjs` DOM suite (36) | `CalradiaAI.Contracts`, `CalradiaAI.Web` |
+| [`CalradiaAI.Web.Tests/`](CalradiaAI.Web.Tests/) | `net10.0` + Node.js | Web/SignalR/presentation/live-analysis/advisor-context C# tests (15) + `roster-viewer.test.cjs` DOM suite (36) | `CalradiaAI.Advisor`, `CalradiaAI.Contracts`, `CalradiaAI.Web` |
 | [`docs/`](docs/) | Static HTML/CSS/JS | Public GitHub Pages landing page (`https://hzflora.github.io/calradia-ai/`) | None (zero CDN) |
 
 ---
@@ -138,21 +145,21 @@ flowchart LR
 
 | Subsystem | Status | Current Implementation | Integration State | Verification State | Remaining Work |
 |---|---|---|---|---|---|
-| **WPF Desktop Assistant** ([`CalradiaAI/`](CalradiaAI/)) | `[~]` | Text Q&A, cancellation/timeout, stage timings, F8 diagnostics log, settings loader (`settings.json` / `LocalSettings`). | Standalone; not connected to `CalradiaAI.Web`, `GameData`, or `Intelligence`. | Release build `0w/0e`; offline `CalradiaAI.Tests` **5/5 PASS**. Live GUI/hardware runs not formally logged in repo reports. | Wire live campaign & intelligence context (Phase 9); error/startup hardening (Phase 11); packaging (Phase 12). |
-| **Whisper STT** ([`SpeechServices.cs`](CalradiaAI/Services/SpeechServices.cs), [`AudioCapture.cs`](CalradiaAI/Services/AudioCapture.cs), [`HotkeyHook.cs`](CalradiaAI/Services/HotkeyHook.cs)) | `[~]` | Global non-consuming `F8` (`WH_KEYBOARD_LL`), 75 ms focus-loss watcher, NAudio 16 kHz mono PCM, `PcmSpeechDetector`, `whisper-cli.exe` (`-l tr -ng -t 6`), sound-marker regex cleanup, temp WAV disposal. | Integrated with WPF desktop assistant only. | Offline PCM & transcript cleaning tested in `CalradiaAI.Tests` (**5/5**); live `--local` test harness exists but no recorded CI/report run. | Connect voice Q&A to contextual AI advisor (Phase 9); clean setup/verification docs (Phase 12). |
+| **WPF Desktop Assistant** ([`CalradiaAI/`](CalradiaAI/)) | `[~]` | Text Q&A + Phase 7 `Canlı kampanya bağlamını kullan` toggle + `ContextStatus` + `AdvisorContextClient`, cancellation/timeout, stage timings, F8 diagnostics log, settings loader. | Typed questions fetch live context from `POST 127.0.0.1:5187/api/advisor/context` with graceful generic fallback; F8 voice remains context-independent until Phase 9. | Release build `0w/0e`; offline `CalradiaAI.Tests` **7/7 PASS**. Manual WPF + live Ollama run pending. | Complete manual WPF + Ollama verification (Phase 7); wire F8 voice context (Phase 9); hardening/packaging (Phases 11–12). |
+| **Whisper STT** ([`SpeechServices.cs`](CalradiaAI/Services/SpeechServices.cs), [`AudioCapture.cs`](CalradiaAI/Services/AudioCapture.cs), [`HotkeyHook.cs`](CalradiaAI/Services/HotkeyHook.cs)) | `[~]` | Global non-consuming `F8` (`WH_KEYBOARD_LL`), 75 ms focus-loss watcher, NAudio 16 kHz mono PCM, `PcmSpeechDetector`, `whisper-cli.exe` (`-l tr -ng -t 6`), sound-marker regex cleanup, temp WAV disposal. | Integrated with WPF desktop assistant only. | Offline PCM & transcript cleaning tested in `CalradiaAI.Tests` (**7/7**); live `--local` test harness exists but no recorded CI/report run. | Connect voice Q&A to contextual AI advisor (Phase 9); clean setup/verification docs (Phase 12). |
 | **Piper TTS** ([`SpeechServices.cs`](CalradiaAI/Services/SpeechServices.cs)) | `[~]` | `piper.exe` + `tr_TR-dfki-medium.onnx` synthesis to temp WAV and NAudio `WaveOutEvent` playback; independent enable toggle (`VoiceCheck`). | Integrated with WPF desktop assistant only. | Code + `--local` harness exist; **unverified compatibility** between `download-models.ps1` (unpinned `main`, requiring Piper `1.5+`) and `piper.exe` `2023.11.14-2` (`1.2.0`). | Pin compatible Piper engine/model versions (Phase 11/12); license review before any commercial redistribution. |
-| **Ollama Integration** ([`OllamaAdvisor.cs`](CalradiaAI/Services/OllamaAdvisor.cs)) | `[~]` | Loopback-only `http://127.0.0.1:11434` (`UseProxy=false`, `AllowAutoRedirect=false`), `qwen3.5:9b`, `think: false`, `stream: false`, `keep_alive: "0"`, `num_predict: 220`, `timeout: 90s`, `/api/tags` check, 4-turn rolling history. | Connected to WPF text/voice/image pipeline only; zero campaign telemetry or `Intelligence` context. | Offline HTTP stub tests (endpoint guard, payload shape, image bytes, body-read cancel & timeout recovery) pass in `CalradiaAI.Tests`; live `--local` harness exists. | Context-grounded prompt builder, token budgeting, and verified-data injection (Phase 7); Web/WPF advisor integration (Phases 7 & 9). |
+| **Ollama Integration** ([`OllamaAdvisor.cs`](CalradiaAI/Services/OllamaAdvisor.cs)) | `[~]` | Loopback-only `http://127.0.0.1:11434` (`UseProxy=false`, `AllowAutoRedirect=false`), `qwen3.5:9b`, `think: false`, `stream: false`, `keep_alive: "0"`, `num_predict: 220`, `timeout: 90s`, `/api/tags`, session-partitioned 4-turn history, integrated `AdvisorPromptBuilder`. | Connected to WPF typed-question context pipeline (`CalradiaAI.Advisor`) and existing voice/screenshot pipeline (sole Ollama client). | Offline HTTP stub tests (**7/7** in `CalradiaAI.Tests` + **9/9** in `CalradiaAI.Advisor.Tests`) pass; live `--advisor-local` harness added, **blocked on this machine because Ollama is not installed/running**. | Execute live `qwen3.5:9b` Scenarios A–F (`--advisor-local`) and manual WPF test (Phase 7); integrate F8 voice context (Phase 9). |
 | **Screenshot Capture** ([`ScreenReader.cs`](CalradiaAI/Services/ScreenReader.cs)) | `[~]` | Foreground `WindowSnapshot`, strict `TWApplication` window class + same-directory `TaleWorlds.Native.dll` verification, 3 s `PrintWindow` timeout + `CaptureSlot`, non-black pixel check, ≤ 1280 px JPEG scaling in memory. | Optional checkbox in WPF (`ScreenCheck`) attached to Ollama `/api/chat` `images[]`. | Offline window/launcher impersonation tests pass in `CalradiaAI.Tests`; `--foreground` live harness exists, no formal in-game report recorded. | Optional hybrid reasoning combining screenshot + live structured campaign telemetry (Phases 7 & 9). |
 | **GameData** ([`CalradiaAI.GameData/`](CalradiaAI.GameData/)) | `[x]` | Official singleplayer XML extractor (`Native`, `SandBoxCore`, `Sandbox`, `StoryMode`, opt-in `CustomBattle`), `TierCalculator`, `TroopClassifier`, `DatasetValidator`, SHA-256 manifest, atomic `%LOCALAPPDATA%` `gamedata.json`, indexed `TroopRepository`, cycle-safe `UpgradeTreeService`. | Referenced by `CalradiaAI.Intelligence` and `CalradiaAI.Web` (singleton `GameDataMetadataProvider`). Not yet referenced by WPF. | Release build `0w/0e`; `CalradiaAI.GameData.Tests` **19/19 PASS** (17 synthetic + 2 read-only live `v1.4.8.119303` tests: 1,583 troops, 324 combat troops, 1,111/1,111 TR keys, 132–165 ms load, 3–6 ms index). | Keep synced with any future Bannerlord patch updates; reuse shared repository for Phase 6 live analysis & Phase 7 advisor knowledge. |
 | **Contracts V1–V5** ([`CalradiaAI.Contracts/`](CalradiaAI.Contracts/)) | `[x]` | Zero-dependency `netstandard2.0` DTOs, validator, and RFC 8259 serializer supporting V1 (16 KiB), V2 regular roster (64 KiB), V3 prisoner roster (128 KiB), V4 Hero `isHero`/`runtimeDisplayName` (256 KiB), V5 Hero `runtimeCultureId` (384 KiB). | Shared between `CalradiaAI.GameBridge` and `CalradiaAI.Web`. Intentionally isolated from `CalradiaAI.Intelligence`. | Release build `0w/0e`; `CalradiaAI.Contracts.Tests` **50/50 PASS** across all versions, strict unknown/duplicate keys, overflow, and size caps. | Update outdated [`CalradiaAI.Contracts/README.md`](CalradiaAI.Contracts/README.md) (currently documents V1–V2 only); extend only if Phase 8 requires new telemetry fields. |
 | **GameBridge** ([`CalradiaAI.GameBridge/`](CalradiaAI.GameBridge/)) | `[x]` | Read-only Bannerlord `v1.4.8.119303` module: main-thread `Hero`/clan/gold/`MemberRoster`/`PrisonRoster`/`Hero.Culture` extraction, detached collectors, non-blocking single-slot `SnapshotPublisher` (4 s tick, V5 active + V1 `mainMenu`), dual RGL + `%LOCALAPPDATA%` file logger, safe `install-gamebridge.ps1`. | Actively publishes V5 snapshots to `CalradiaAI.Web` (`POST http://127.0.0.1:5187/api/snapshots`). | Release build `0w/0e` (0 TaleWorlds DLLs copied); `CalradiaAI.GameBridge.Tests` **80/80 PASS**; **user-confirmed manual in-game V5 verification on `2026-12-17`** (plus earlier GameBridge-3/Logging-1/GameBridge-4 real-game checks). | Bump `SubModule.xml` version metadata in Phase 12; evaluate additional read-only campaign APIs only in Phase 8. |
-| **Web Backend** ([`CalradiaAI.Web/`](CalradiaAI.Web/)) | `[x]` | ASP.NET Core 10 loopback server (`127.0.0.1:5187`), Host/Origin guards, `/api/health`, `/api/snapshot/latest`, `/api/snapshot/latest/roster-details`, `/api/snapshot/latest/army-analysis`, `POST /api/snapshots` (V1–V5), in-memory `SnapshotStore`, 10 s `StalenessMonitorService`, shared singleton `SharedGameDataRepositoryProvider`, `GameDataMetadataProvider`, `PartyRosterPresentationService`, `LiveSnapshotRosterAdapter`, `LiveArmyAnalysisService`. | Receives live V5 data from `GameBridge`, resolves GameData metadata, computes deterministic army analysis via `CalradiaAI.Intelligence`, serves browser dashboard. Not yet connected to `Ollama`. | Release build `0w/0e`; `CalradiaAI.Web.Tests` **14/14 PASS** (including shared-repo `LoadCount == 1`, 29-member real-save regression fixture, and all availability/freshness states); V5 reception confirmed during user's `2026-12-17` gameplay test. | Add Phase 7 AI advisor endpoint if Web chat is enabled. |
+| **Web Backend** ([`CalradiaAI.Web/`](CalradiaAI.Web/)) | `[x]` | ASP.NET Core 10 loopback server (`127.0.0.1:5187`), Host/Origin guards, `/api/health`, `/api/snapshot/latest`, `/api/snapshot/latest/roster-details`, `/api/snapshot/latest/army-analysis`, `POST /api/advisor/context`, `POST /api/snapshots` (V1–V5), in-memory `SnapshotStore`, 10 s `StalenessMonitorService`, shared singleton `SharedGameDataRepositoryProvider`, `GameDataMetadataProvider`, `PartyRosterPresentationService`, `LiveSnapshotRosterAdapter`, `LiveArmyAnalysisService`, `StaticGameDataRetriever`, `AdvisorContextService`. | Receives live V5 data from `GameBridge`, computes deterministic army analysis via `CalradiaAI.Intelligence`, serves browser dashboard, and supplies atomic context envelopes to WPF via `/api/advisor/context` (never calls Ollama). | Release build `0w/0e`; `CalradiaAI.Web.Tests` **15/15 PASS** + live `v1.4.8.119303` `gamedata.json` `/api/advisor/context` probe + user-confirmed V5/Phase 6 live gameplay verification. | Extend context payload only if Phase 8 verifies additional telemetry fields. |
 | **SignalR** ([`GameHub.cs`](CalradiaAI.Web/Hubs/GameHub.cs)) | `[x]` | `/hubs/game` hub broadcasting `StateSynced`, `SnapshotUpdated`, `ConnectionStateChanged`, `StaleStateChanged`; locally hosted `@microsoft/signalr 8.0.7` with automatic reconnect. | Powers live dashboard updates and coalesced open-modal refreshes across roster tabs and `Analiz`. | Verified end-to-end in `CalradiaAI.Web.Tests`, `roster-viewer.test.cjs`, user's live V5 session, and Phase 6 Chromium QA (live Partial refresh on `Analiz` without reload). | Maintain clean refresh semantics as future phases add advisor views. |
 | **Dashboard Frontend** ([`CalradiaAI.Web/wwwroot/`](CalradiaAI.Web/wwwroot/)) | `[x]` | Vanilla HTML/CSS/JS dark-navy/gold command UI, centralized `resolveDashboardPresentation`, accurate connection/stale/demo badges, zero `innerHTML`, zero CDNs, `prefers-reduced-motion`, 4-tab responsive modal (`Ordum`, `Yaralılar`, `Esirler`, `Analiz`). | Connected to Web REST (`/roster-details`, `/army-analysis`) + SignalR `/hubs/game`. | Automated C# + 36 Node.js DOM checks + Chromium visual QA across desktop/tablet/mobile (Web-2, Web-4 & Phase 6: `1440×900`, `1024×768`, `390×844`) + user's live V5 session (`2026-12-17`). | Keep `docs/` public site synced in Phase 12; add Phase 7 advisor UI if scoped into Web. |
-| **Roster Viewer** ([`PartyRosterPresentationService.cs`](CalradiaAI.Web/Services/PartyRosterPresentationService.cs), [`app.js`](CalradiaAI.Web/wwwroot/app.js)) | `[x]` | Interactive `#armyCardButton` opening accessible 4-tab modal (`Ordum`, `Yaralılar`, `Esirler`, `Analiz`), client-side search/role/sort, V5 runtime Hero names, `Özel` role, `Kahraman` kind, runtime Turkish culture (zero static fallback). | Fully integrated with V5 `SnapshotStore`, shared `ITroopRepository`, `LiveArmyAnalysisService`, and SignalR. | `roster-viewer.test.cjs` **36/36 PASS**; Web-4 4-viewport & Phase 6 3-viewport Chromium visual QA; **user-confirmed manual in-game V5 verification (`2026-12-17`)**. | Confirm live `Analiz` tab metrics against an actual Bannerlord `v1.4.8.119303` save (Phase 6 exit check). |
-| **Intelligence Engine** ([`CalradiaAI.Intelligence/`](CalradiaAI.Intelligence/)) | `[x]` | Pure deterministic `PartyCompositionAnalyzer` producing `ArmyCompositionReport`: headcount separation, runtime Hero identity & strict runtime culture precedence (`IsRuntimeHero`, `RuntimeDisplayName`, `RuntimeCultureId`), conflict/mixed-StringId diagnostics, combat role/tier/culture/capability distributions, weighted average tier, `DataQualityDiagnostics`, optional `ArmyCompositionProfile`. | References `CalradiaAI.GameData` only. **Wired into `CalradiaAI.Web`** via `LiveSnapshotRosterAdapter` + shared `ITroopRepository`. Not yet wired into WPF/Ollama. | Release build `0w/0e`; `CalradiaAI.Intelligence.Tests` **27/27 PASS** (26 synthetic + 1 live `v1.4.8.119303` dataset check). | Feed `ArmyCompositionReport` into Phase 7 context-aware local AI advisor. |
-| **Live Campaign Intelligence Integration** ([`LiveArmyAnalysisService.cs`](CalradiaAI.Web/Services/LiveArmyAnalysisService.cs)) | `[~]` | Implemented `SharedGameDataRepositoryProvider` (`LoadCount == 1`), `LiveSnapshotRosterAdapter` (regular roster only, excluding prisoners), `LiveArmyAnalysisService` (`profile: null`), `GET /api/snapshot/latest/army-analysis`, and 4th Turkish `Analiz` tab with live SignalR refresh. | Connected end-to-end inside `CalradiaAI.Web` (`SnapshotStore` → `LiveSnapshotRosterAdapter` → `PartyCompositionAnalyzer` → `Analiz` tab). | Release build `0w/0e`; **231/231** automated tests across 7 suites; live Chromium QA across `1440×900`, `1024×768`, `390×844` + SignalR Partial refresh (synthetic V5 demo fixture against real local `gamedata.json`). | **Pending only:** user manual verification against a real Bannerlord `v1.4.8.119303` save to mark Phase 6 `[x]`. |
-| **AI Advisor Integration (Live Context)** | `[ ]` | Not implemented yet (`OllamaAdvisor` only sees manual text/voice prompt + optional screenshot). | No connection between `SnapshotStore` / `Intelligence` / `GameData` and `OllamaAdvisor`. | Not applicable. | **Phases 7, 9, 10** — context aggregation, grounded Turkish prompting, voice-to-live-context pipeline, and verified-data-backed advisory workflows. |
+| **Roster Viewer** ([`PartyRosterPresentationService.cs`](CalradiaAI.Web/Services/PartyRosterPresentationService.cs), [`app.js`](CalradiaAI.Web/wwwroot/app.js)) | `[x]` | Interactive `#armyCardButton` opening accessible 4-tab modal (`Ordum`, `Yaralılar`, `Esirler`, `Analiz`), client-side search/role/sort, V5 runtime Hero names, `Özel` role, `Kahraman` kind, runtime Turkish culture (zero static fallback). | Fully integrated with V5 `SnapshotStore`, shared `ITroopRepository`, `LiveArmyAnalysisService`, and SignalR. | `roster-viewer.test.cjs` **36/36 PASS**; Web-4 4-viewport & Phase 6 3-viewport Chromium visual QA; **user-confirmed manual in-game V5 (`2026-12-17`) and Phase 6 live API verification**. | Maintain parity as future telemetry phases expand campaign context. |
+| **Intelligence Engine** ([`CalradiaAI.Intelligence/`](CalradiaAI.Intelligence/)) | `[x]` | Pure deterministic `PartyCompositionAnalyzer` producing `ArmyCompositionReport`: headcount separation, runtime Hero identity & strict runtime culture precedence (`IsRuntimeHero`, `RuntimeDisplayName`, `RuntimeCultureId`), conflict/mixed-StringId diagnostics, combat role/tier/culture/capability distributions, weighted average tier, `DataQualityDiagnostics`, optional `ArmyCompositionProfile`. | References `CalradiaAI.GameData` only. **Wired into `CalradiaAI.Web`** via `LiveSnapshotRosterAdapter` + shared `ITroopRepository`. Not yet wired into WPF/Ollama. | Release build `0w/0e`; `CalradiaAI.Intelligence.Tests` **27/27 PASS** (26 synthetic + 1 live `v1.4.8.119303` dataset check) + user-confirmed Phase 6 live Bannerlord analysis check. | Feed `ArmyCompositionReport` into Phase 7 context-aware local AI advisor. |
+| **Live Campaign Intelligence Integration** ([`LiveArmyAnalysisService.cs`](CalradiaAI.Web/Services/LiveArmyAnalysisService.cs)) | `[x]` | Implemented `SharedGameDataRepositoryProvider` (`LoadCount == 1`), `LiveSnapshotRosterAdapter` (regular roster only, excluding prisoners), `LiveArmyAnalysisService` (`profile: null`), `GET /api/snapshot/latest/army-analysis`, and 4th Turkish `Analiz` tab with live SignalR refresh (`e4d56e8`). | Connected end-to-end inside `CalradiaAI.Web` (`SnapshotStore` → `LiveSnapshotRosterAdapter` → `PartyCompositionAnalyzer` → `Analiz` tab). | Release build `0w/0e`; **231/231** automated tests across 7 suites; 3-viewport Chromium QA + SignalR Partial refresh; **user-confirmed manual live Bannerlord `v1.4.8.119303` verification** (`29` members / `26` combat / `3` Heroes / `0` wounded / `4.62` weighted avg tier). | Complete. Consumed by Phase 7 (`POST /api/advisor/context`). |
+| **AI Advisor Integration (Live Context)** ([`CalradiaAI.Advisor/`](CalradiaAI.Advisor/), [`AdvisorContextService.cs`](CalradiaAI.Web/Services/AdvisorContextService.cs), [`AdvisorContextClient.cs`](CalradiaAI/Services/AdvisorContextClient.cs)) | `[~]` | Implemented data-neutral `CalradiaAI.Advisor` (`AdvisorContextEnvelope`, `AdvisorPromptBuilder`, `AdvisorContextStatusResolver`), Web `POST /api/advisor/context` + `StaticGameDataRetriever` (`UpgradeTreeService`), WPF `AdvisorContextClient` + `Canlı kampanya bağlamını kullan` toggle + session-partitioned `OllamaAdvisor`. | Connected end-to-end for WPF typed questions (`WPF → Web /api/advisor/context → AdvisorPromptBuilder → OllamaAdvisor`); F8 voice intentionally unchanged until Phase 9. | Release build `0w/0e`; **243/243** automated tests (`Advisor.Tests` 9, `Web.Tests` 15, `CalradiaAI.Tests` 7) + real local `v1.4.8.119303` `gamedata.json` `/api/advisor/context` probe passing. **Live Ollama (`qwen3.5:9b`) Scenarios A–F and manual WPF run pending** (Ollama not installed on build machine). | Complete live local Ollama `--advisor-local` Scenarios A–F & manual WPF smoke test to mark Phase 7 `[x]`; connect F8 voice in Phase 9. |
 
 ### Documentation Inconsistencies Identified During Audit
 1. **Root [`README.md`](README.md):** Previously reflected Web-1 (`2c03225` / `3f2d86f`), claiming GameBridge HTTP publishing was unimplemented, Web Dashboard ran on demo data only, and payload limits were 16 KiB. *Updated minimally alongside this roadmap to align with current V5 reality and link to `ROADMAP.md`.*
@@ -237,12 +244,25 @@ Because GameBridge and the local Web dashboard evolved together through several 
 | **Bilgiç Arshul** | `khuzait` | `Kuzait` | User-confirmed verified (dynamic Hero absent from static GameData) |
 | **Baharat Tüccarı Janab** | `aserai` | `Aseray` | User-confirmed verified (dynamic Hero absent from static GameData) |
 
-**Additional User-Confirmed Observations (`2026-12-17`):**
+**Additional User-Confirmed Observations (`2026-12-17` — V5 Roster Viewer):**
 - Runtime Hero role displays **`Özel`** (`TroopRole.Special`).
 - Runtime Hero kind displays **`Kahraman`** (`TroopKind.Hero`).
 - Ordinary non-Hero troop cultures continue to localize accurately via `CalradiaAI.GameData`.
 - Dynamic Heroes absent from static `GameData` receive their live runtime culture without static fallback.
 - Geralt's runtime `vlandia` culture cleanly overrides static `main_hero` `battania` metadata in `gamedata.json`.
+
+### Phase 6 Live Army Analysis Verification (`2026-12-17` — User-Confirmed Live Bannerlord API Output)
+
+> **Evidence Boundary:** Supplied by the project owner from a live `GET /api/snapshot/latest/army-analysis` run against an actual Mount & Blade II: Bannerlord `v1.4.8.119303` campaign (`e4d56e8`), distinct from agent-executed automated tests (`231/231`) and synthetic Chromium QA. This live save had `capturedWoundedCount = 0`; wounded-member inclusion is separately verified by Phase 6 synthetic regression tests.
+
+| Verified Live Field / Metric | Value |
+|---|---|
+| `schemaVersion` / `source` / `dataFreshness` | `5` / `gameBridge` / `live` (`isDemo: false`, `isStale: false`, `isPartial: false`) |
+| `captureStatus` / `capturedTotalCount` / `capturedWoundedCount` / `analyzedMemberCount` | `Complete` / `29` / `0` / `29` (`hasCaptureDiscrepancy: false`, `GameDataVersion: v1.4.8.119303`) |
+| Totals (`Total` / `Combat` / `Heroes` / `Resolved` / `Unresolved`) | `29` / `26` / `3` / `29` / `0` |
+| Combat Roles & Weighted Average Tier | `Infantry: 9`, `Cavalry: 17`, `WeightedAverageCombatTier: 4.62` |
+| Culture Distribution (Resolved `29`) | `Vlandia: 20 (68.97%)`, `Mountain Bandits: 7 (24.14%)`, `Aserai: 1 (3.45%)`, `Khuzait: 1 (3.45%)` |
+| Runtime Heroes Verified | `Geralt` (`main_hero` → `vlandia` / `Vlandiya`), `Bilgiç Arshul` (`CharacterObject_2931` → `khuzait` / `Kuzait`), `Baharat Tüccarı Janab` (`CharacterObject_3766` → `aserai` / `Aseray`) |
 
 ---
 
@@ -252,9 +272,9 @@ Because GameBridge and the local Web dashboard evolved together through several 
 
 ---
 
-### Phase 6 — Live Campaign Intelligence Integration *(Active Phase — Awaiting Manual In-Game Verification)*
+### Phase 6 — Live Campaign Intelligence Integration *(Completed)*
 
-**Status:** `[~]` Implemented & browser-verified *(Release `0w/0e`, `231/231` automated tests passing across all 7 suites, live Chromium QA verified at `1440×900`, `1024×768`, `390×844` + SignalR Partial refresh; awaiting user manual verification against a real Bannerlord `v1.4.8.119303` save — see [`reports/PHASE-6-LIVE-CAMPAIGN-INTELLIGENCE-REPORT.md`](reports/PHASE-6-LIVE-CAMPAIGN-INTELLIGENCE-REPORT.md))*  
+**Status:** `[x]` Completed & verified *(commit `e4d56e8abd87d3159f002c67ddc98ff9f3b41657`; Release `0w/0e`, `231/231` automated tests passing across all 7 suites, 3-viewport Chromium QA + SignalR Partial refresh, and user-confirmed live Bannerlord `v1.4.8.119303` API verification — see Section 5 and [`reports/PHASE-6-LIVE-CAMPAIGN-INTELLIGENCE-REPORT.md`](reports/PHASE-6-LIVE-CAMPAIGN-INTELLIGENCE-REPORT.md))*  
 **Depends on:** V5 live telemetry pipeline (`[x]`), `CalradiaAI.GameData` (`[x]`), `CalradiaAI.Intelligence` (`[x]`)
 
 #### Objective
@@ -288,36 +308,36 @@ Connect the already implemented deterministic `CalradiaAI.Intelligence` engine (
 - [x] `CalradiaAI.Intelligence` retains zero references to `Contracts`, `GameBridge`, `TaleWorlds.*`, Web/SignalR, WPF, or Ollama.
 - [x] Automated tests prove runtime Hero culture overrides static culture in `CultureDistribution`, missing runtime Hero culture never falls back to static culture, prisoners never enter combat totals, and `Partial`/`Stale`/`Unavailable`/V1/missing-GameData states render honestly.
 - [x] Responsive browser visual verification confirms the `Analiz` tab renders cleanly across desktop (`1440×900`), tablet (`1024×768`), and mobile (`390×844`) viewports with zero console errors, plus live SignalR Partial refresh.
-- [ ] Manual user verification against a real Bannerlord `v1.4.8.119303` save confirms live `Analiz` metrics match the in-game party.
+- [x] Manual user verification against a real Bannerlord `v1.4.8.119303` save confirms live `Analiz` metrics match the in-game party *(project-owner verified on `2026-12-17`: live `gameBridge` V5 snapshot, `29` members / `26` combat / `3` Heroes / `0` wounded / `9` Infantry / `17` Cavalry / `4.62` weighted avg tier / `Vlandia 20`, `Mountain Bandits 7`, `Aserai 1`, `Khuzait 1`; wounded-member inclusion verified separately by automated regression tests)*.
 
 ---
 
-### Phase 7 — Context-Aware Local AI Advisor
+### Phase 7 — Context-Aware Local AI Advisor *(Active Phase — Awaiting Local Ollama & Manual WPF Verification)*
 
-**Status:** `[ ]` Not started  
-**Depends on:** Phase 6 (`[~]`), existing `OllamaAdvisor` (`[~]`), `CalradiaAI.GameData` (`[x]`)
+**Status:** `[~]` Implemented & offline/API-verified *(Release `0w/0e` across all 14 projects, `243/243` automated tests across all 8 suites, and real local `v1.4.8.119303` `gamedata.json` `/api/advisor/context` probe passed; **live local Ollama `qwen3.5:9b` integration tests and manual WPF typed-question verification remain pending** because Ollama is not installed/running on this execution machine — see [`reports/PHASE-7-CONTEXT-AWARE-LOCAL-ADVISOR-REPORT.md`](reports/PHASE-7-CONTEXT-AWARE-LOCAL-ADVISOR-REPORT.md))*  
+**Depends on:** Phase 6 (`[x]`), existing `OllamaAdvisor` (`[~]`), `CalradiaAI.GameData` (`[x]`)
 
 #### Objective
 Connect local Ollama (`qwen3.5:9b`, `think: false`) to validated live campaign snapshots, deterministic `CalradiaAI.Intelligence` reports, and static `CalradiaAI.GameData` knowledge (including `UpgradeTreeService`) to produce concise, source-grounded Turkish answers.
 
 #### Planned Deliverables
-- `[ ]` **Shared Context Aggregation & Prompt Builder:** Assemble bounded, structured Turkish/compact context blocks from:
+- `[x]` **Shared Context Aggregation & Prompt Builder:** Created data-neutral `CalradiaAI.Advisor` (`net8.0`, zero project/NuGet deps) with `AdvisorContextEnvelope`, `AdvisorJsonSerializer`, `AdvisorPromptBuilder`, and Web `AdvisorContextService` + `StaticGameDataRetriever` assembling bounded atomic single-snapshot context blocks from:
   - Verified live campaign summary (`playerName`, `clanName`, `gold`, `troopCount`, session freshness/age)
-  - Live `ArmyCompositionReport` (role/tier/culture/capability breakdowns, wounded counts, prisoner summary)
-  - Runtime Hero & companion roster entries (names, runtime cultures, wounded flags)
-  - Targeted static `GameData` lookups (troop stats/roles/equipment, `UpgradeTreeService` paths and static item-category requirements like `horse` vs `war_horse`)
-- `[ ]` **Freshness & uncertainty grounding:** Explicitly inform the prompt when data is `stale`, `partial`, `demo`, or unavailable so the model never presents stale/missing telemetry as live truth, and clearly separates static XML facts from live campaign state.
-- `[ ]` **Token budgeting & latency control:** Keep prompts compact for `qwen3.5:9b`, preserve `think: false`, configurable `num_predict`, timeout, cancellation, and `keep_alive` discipline so Bannerlord FPS stays protected.
-- `[ ]` **Graceful Ollama-unavailable handling:** Never crash Web or WPF when Ollama is stopped or `qwen3.5:9b` is missing; return structured, user-friendly Turkish guidance.
-- `[ ]` **Advisor API / Web chat surface (if scoped into Web) or shared Advisor library:** Decide whether the contextual advisor lives in a shared `net8.0` library (`CalradiaAI.Advisor`) consumed by both `CalradiaAI.Web` and `CalradiaAI` (WPF) to avoid duplicating prompt/HTTP logic.
-- `[ ]` **Unsupported-question guardrails:** Instruct and test the advisor to decline or state uncertainty cleanly when asked about uncaptured runtime state (e.g., live diplomacy or troop XP before Phase 8).
+  - Live `ArmyCompositionReport` via `ILiveArmyAnalysisService.GetArmyAnalysis(state)` (role/tier/culture/capability breakdowns, wounded counts, separate prisoner summary)
+  - Runtime Hero & companion roster entries (names, authoritative runtime cultures with zero static fallback, wounded counts)
+  - Targeted static `GameData` lookups (bounded to 5 matched troops, preserving ambiguity, `UpgradeTreeService` paths and distinct `horse` vs `war_horse` categories)
+- `[x]` **Freshness & uncertainty grounding:** Structured freshness flags (`live`, `demo`, `stale`, `partial`, `waiting`, `disconnected`, `noActiveCampaign`, `gameDataUnavailable`), explicit static-vs-runtime boundary notice, and untrusted-data escaping inside `[VERI_BASLANGIC]` / `[VERI_BITIS]`.
+- `[x]` **Token budgeting & latency control:** Deterministic character-budget enforcement (`MaxContextCharacters = 4500`, `IsTruncated` + truncation notice), preserved `think: false`, `stream: false`, `num_predict`, timeout, cancellation, and `keep_alive` policy, plus session-partitioned rolling history clearing.
+- `[x]` **Graceful Ollama-unavailable & Web-unavailable handling:** `AdvisorContextClient` (fixed `http://127.0.0.1:5187/api/advisor/context`, `UseProxy=false`, `AllowAutoRedirect=false`, 2.5 s timeout) degrades cleanly to generic local Ollama behavior when Web is stopped/unreachable, never reusing old campaign state.
+- `[x]` **Shared Advisor library & WPF typed-question integration:** Implemented `CalradiaAI.Advisor` shared by `CalradiaAI.Web` (`POST /api/advisor/context`, never calls Ollama) and `CalradiaAI` (WPF typed-question path with `Canlı kampanya bağlamını kullan` toggle + `ContextStatus`; sole Ollama HTTP client preserved; F8 voice path kept unchanged for Phase 9).
+- `[x]` **Unsupported-question guardrails:** System prompt explicitly forbids fabricating uncaptured runtime state (XP, live upgrade readiness, inventory horses, Hero skills/equipment, diplomacy, wars, food, morale) and keeps user questions strictly outside the system prompt.
 
 #### Exit / Acceptance Criteria
-- [ ] All affected projects build in `Release` (`0 warnings, 0 errors`).
-- [ ] Automated tests verify deterministic context serialization, token/character budget caps, stale/missing-data markers, zero hallucinated fields injected into prompts, and Ollama timeout/cancellation/offline error paths.
-- [ ] Live local Ollama integration tests verify grounded Turkish responses referencing actual synthetic V5 army & upgrade-tree facts (e.g., accurately citing troop counts, wounded count, Hero runtime culture, and static upgrade paths without claiming live XP readiness).
-- [ ] Zero external network calls; `http://127.0.0.1:11434` loopback restriction preserved.
-- [ ] Known LLM limitations (non-determinism, 9B reasoning limits, static-vs-runtime boundary) explicitly documented.
+- [x] All affected projects (all 14 repository projects) build in `Release` (`0 warnings, 0 errors`).
+- [x] Automated tests (**243/243 PASS** across 8 suites, incl. `CalradiaAI.Advisor.Tests` 9, `CalradiaAI.Web.Tests` 15, `CalradiaAI.Tests` 7) verify deterministic context serialization, character-budget caps, stale/partial/demo/missing-data markers, prompt-injection containment, session history isolation, zero fabricated fields, and offline/timeout/cancellation error paths.
+- [ ] Live local Ollama (`qwen3.5:9b`) integration tests (`--advisor-local` Scenarios A–F) and manual WPF typed-question smoke test verify grounded Turkish responses against actual running Ollama *(blocked on this execution machine: Ollama is not installed / `http://127.0.0.1:11434` unreachable)*.
+- [x] Zero external network calls; `http://127.0.0.1:11434` and `http://127.0.0.1:5187` loopback restrictions preserved with `UseProxy = false` and `AllowAutoRedirect = false`.
+- [x] Known LLM limitations (non-determinism, 9B reasoning limits, static-vs-runtime boundary) explicitly documented in [`reports/PHASE-7-CONTEXT-AWARE-LOCAL-ADVISOR-REPORT.md`](reports/PHASE-7-CONTEXT-AWARE-LOCAL-ADVISOR-REPORT.md).
 
 ---
 
@@ -355,7 +375,7 @@ Expand read-only Bannerlord runtime telemetry beyond gold and rosters—only whe
 ### Phase 9 — Integrated Voice and Contextual Interaction
 
 **Status:** `[ ]` Not started  
-**Depends on:** Existing WPF voice/vision pipeline (`[~]`), Phase 6 (`[~]`), Phase 7 (`[ ]`)
+**Depends on:** Existing WPF voice/vision pipeline (`[~]`), Phase 6 (`[x]`), Phase 7 (`[~]`)
 
 #### Objective
 Unify the existing WPF desktop voice assistant (`F8` → NAudio → Whisper → Ollama → Piper) with live campaign telemetry and contextual Intelligence—without duplicating the existing speech pipeline.
@@ -377,7 +397,7 @@ Unify the existing WPF desktop voice assistant (`F8` → NAudio → Whisper → 
 ### Phase 10 — Advanced Advisor Capabilities
 
 **Status:** `[ ]` Not started  
-**Depends on:** Phase 7 (`[ ]`), Phase 8 (`[ ]` for runtime-dependent advice), `UpgradeTreeService` (`[x]`)
+**Depends on:** Phase 7 (`[~]`), Phase 8 (`[ ]` for runtime-dependent advice), `UpgradeTreeService` (`[x]`)
 
 #### Objective
 Deliver structured, high-value Turkish advisory workflows—strictly bounded to verified runtime data and static game facts, with explicit assumptions and zero save/game mutation.
@@ -448,8 +468,8 @@ flowchart TD
   P4["Phase 4: GameData, Intelligence & Contracts V1-V5 [x]"]
   P5["Phase 5: GameBridge & Live Web Dashboard V5 [x]"]
 
-  P6["Phase 6: Live Campaign Intelligence Integration [~]"]
-  P7["Phase 7: Context-Aware Local AI Advisor [ ]"]
+  P6["Phase 6: Live Campaign Intelligence Integration [x]"]
+  P7["Phase 7: Context-Aware Local AI Advisor [~]"]
   P8["Phase 8: Strategic Campaign Context Expansion [ ]"]
   P9["Phase 9: Integrated Voice & Contextual Interaction [ ]"]
   P10["Phase 10: Advanced Advisor Capabilities [ ]"]
@@ -531,7 +551,8 @@ CalradiaAI is considered **complete for its `v1.0` local release** only when **e
 | `2026-12-16` | `CalradiaAI.Intelligence` isolated from `Contracts`, `GameBridge`, `TaleWorlds.*`, Web, WPF, and Ollama | Keeps army-composition analytics pure, deterministic, fast (`~11 µs`), and reusable across Web and WPF (`e90950e`). |
 | `2026-12-16` | Separate `PrisonerRoster` (V3) with no prisoner wounded count; never merged into `TroopCount` | Matches verified `v1.4.8.119303` IL (`MobileParty.AddPrisoner` has no wounded parameter; `TroopCount` = `MemberRoster.TotalManCount`) (`79f0bbc`). |
 | `2026-12-16` | Runtime Hero identity (`IsHero`, `RuntimeDisplayName` in V4) and runtime Hero culture (`RuntimeCultureId` in V5, `Hero.Culture` direct field) + universal Hero role `Special` (`Özel`) with zero static culture fallback | Resolves dynamically spawned companions (`CharacterObject_*`) and overrides inaccurate static `main_hero` culture (`battania` → live `vlandia`) without substituting Clan/Kingdom culture (`23c4e24`, `678cd52`). |
-| `2026-12-17` | Phase 6 shared singleton `SharedGameDataRepositoryProvider`, runtime-Hero-aware `CalradiaAI.Intelligence` (`(TroopStringId, IsRuntimeHero)` key), `profile: null` analysis endpoint, and native DOM/CSS `Analiz` tab | Avoids loading `gamedata.json` twice (`LoadCount == 1`), keeps `CalradiaAI.Intelligence` free of `Contracts`/`TaleWorlds.*`, prevents fake power scores/universal profiles, and preserves zero `innerHTML`/CDN boundaries (`reports/PHASE-6-LIVE-CAMPAIGN-INTELLIGENCE-REPORT.md`). |
+| `2026-12-17` | Phase 6 shared singleton `SharedGameDataRepositoryProvider`, runtime-Hero-aware `CalradiaAI.Intelligence` (`(TroopStringId, IsRuntimeHero)` key), `profile: null` analysis endpoint, and native DOM/CSS `Analiz` tab | Avoids loading `gamedata.json` twice (`LoadCount == 1`), keeps `CalradiaAI.Intelligence` free of `Contracts`/`TaleWorlds.*`, prevents fake power scores/universal profiles, and preserves zero `innerHTML`/CDN boundaries (`e4d56e8`, `reports/PHASE-6-LIVE-CAMPAIGN-INTELLIGENCE-REPORT.md`). |
+| `2026-12-17` | Phase 7 data-neutral `CalradiaAI.Advisor` (`net8.0`, zero deps), Web `POST /api/advisor/context` (atomic single `DashboardState`, no Ollama in Web), single `OllamaAdvisor` transport in WPF, session-partitioned history, and typed-only scope (F8 voice deferred to Phase 9) | Prevents duplicate Ollama HTTP clients and second `gamedata.json` loads, isolates untrusted dynamic data from system instructions, prevents cross-campaign history leakage, and preserves existing F8 voice stability (`reports/PHASE-7-CONTEXT-AWARE-LOCAL-ADVISOR-REPORT.md`). |
 
 ---
 
@@ -544,11 +565,13 @@ CalradiaAI is considered **complete for its `v1.0` local release** only when **e
 - [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) — Full third-party software, model, dataset, and TaleWorlds MTLA inventory
 
 ### Subsystem READMEs
+- [`CalradiaAI/README.md`](CalradiaAI/README.md) — WPF desktop assistant, local-only HTTP boundaries, and Phase 7 typed-question context integration
+- [`CalradiaAI.Advisor/README.md`](CalradiaAI.Advisor/README.md) — Data-neutral advisor context DTOs, `AdvisorPromptBuilder`, truncation, and trust boundaries
 - [`CalradiaAI.Contracts/README.md`](CalradiaAI.Contracts/README.md) — Contracts overview *(currently V1–V2; V3–V5 documented in reports below)*
 - [`CalradiaAI.GameData/README.md`](CalradiaAI.GameData/README.md) — XML extraction, `TroopRepository`, and `UpgradeTreeService`
 - [`CalradiaAI.Intelligence/README.md`](CalradiaAI.Intelligence/README.md) — Deterministic `PartyCompositionAnalyzer` API and metric semantics
 - [`CalradiaAI.GameBridge/README.en.md`](CalradiaAI.GameBridge/README.en.md) *(current V5 English)* · [`CalradiaAI.GameBridge/README.md`](CalradiaAI.GameBridge/README.md) *(original Turkish baseline)*
-- [`CalradiaAI.Web/README.en.md`](CalradiaAI.Web/README.en.md) *(current V5 + Phase 6 English)* · [`CalradiaAI.Web/README.md`](CalradiaAI.Web/README.md) *(original Turkish Web-1 baseline)*
+- [`CalradiaAI.Web/README.en.md`](CalradiaAI.Web/README.en.md) *(current V5 + Phase 6–7 English)* · [`CalradiaAI.Web/README.md`](CalradiaAI.Web/README.md) *(original Turkish Web-1 baseline)*
 
 ### Implementation Reports (`reports/`)
 - [`reports/GAMEDATA-3-IMPLEMENTATION-REPORT.md`](reports/GAMEDATA-3-IMPLEMENTATION-REPORT.md) — `TroopRepository`, `UpgradeTreeService`, and `CalradiaAI.Intelligence`
@@ -559,6 +582,7 @@ CalradiaAI is considered **complete for its `v1.0` local release** only when **e
 - [`reports/RUNTIME-HERO-IDENTITY-IMPLEMENTATION-REPORT.md`](reports/RUNTIME-HERO-IDENTITY-IMPLEMENTATION-REPORT.md) — Schema V4 runtime Hero identity across Contracts, GameBridge, and Web
 - [`reports/V5-RUNTIME-HERO-CULTURE-IMPLEMENTATION-REPORT.md`](reports/V5-RUNTIME-HERO-CULTURE-IMPLEMENTATION-REPORT.md) — Schema V5 runtime Hero culture, `Special` (`Özel`) role, and 221/221 test results
 - [`reports/PHASE-6-LIVE-CAMPAIGN-INTELLIGENCE-REPORT.md`](reports/PHASE-6-LIVE-CAMPAIGN-INTELLIGENCE-REPORT.md) — Phase 6 live army analysis, shared `ITroopRepository`, `Analiz` tab, 231/231 test results, and 3-viewport Chromium QA
+- [`reports/PHASE-7-CONTEXT-AWARE-LOCAL-ADVISOR-REPORT.md`](reports/PHASE-7-CONTEXT-AWARE-LOCAL-ADVISOR-REPORT.md) — Phase 7 `CalradiaAI.Advisor`, `POST /api/advisor/context`, WPF typed-question context integration, and 243/243 test results
 
 ### Living Document Maintenance Rules
 1. Update the top metadata table (`Last Updated`, `main @ <hash>`, `Current Active Phase`, `Next Planned Phase`) after every completed milestone or verification pass.

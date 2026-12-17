@@ -1,6 +1,8 @@
 using System.Net;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using CalradiaAI.Advisor.Models;
 using CalradiaAI.Contracts;
 using CalradiaAI.Web.Hubs;
 using CalradiaAI.Web.Models;
@@ -77,6 +79,8 @@ public static class WebDashboardApp
 
         builder.Services.AddSingleton<IPartyRosterPresentationService, PartyRosterPresentationService>();
         builder.Services.AddSingleton<ILiveArmyAnalysisService, LiveArmyAnalysisService>();
+        builder.Services.AddSingleton<IStaticGameDataRetriever, StaticGameDataRetriever>();
+        builder.Services.AddSingleton<IAdvisorContextService, AdvisorContextService>();
         builder.Services.AddHostedService<StalenessMonitorService>();
         builder.Services.AddSignalR().AddJsonProtocol(protocol =>
         {
@@ -165,6 +169,109 @@ public static class WebDashboardApp
         {
             httpContext.Response.Headers.CacheControl = "no-store";
             return Results.Ok(analysisService.GetLatestArmyAnalysis());
+        });
+
+        app.MapPost("/api/advisor/context", async (
+            HttpContext httpContext,
+            IAdvisorContextService advisorContextService,
+            CancellationToken cancellationToken) =>
+        {
+            httpContext.Response.Headers.CacheControl = "no-store";
+
+            var bodySizeFeature = httpContext.Features.Get<IHttpMaxRequestBodySizeFeature>();
+            if (bodySizeFeature is { IsReadOnly: false })
+            {
+                bodySizeFeature.MaxRequestBodySize = AdvisorContextConstants.MaxRequestBodyBytes;
+            }
+
+            if (httpContext.Request.ContentLength is > AdvisorContextConstants.MaxRequestBodyBytes)
+            {
+                httpContext.Response.Headers.Connection = "close";
+                return Results.Json(
+                    new { error = $"Request body cannot exceed {AdvisorContextConstants.MaxRequestBodyBytes} bytes." },
+                    statusCode: StatusCodes.Status413PayloadTooLarge);
+            }
+
+            byte[] payload;
+            try
+            {
+                var (bytes, tooLarge) = await ReadBoundedBodyAsync(
+                    httpContext.Request.Body,
+                    AdvisorContextConstants.MaxRequestBodyBytes,
+                    cancellationToken);
+
+                if (tooLarge)
+                {
+                    httpContext.Response.Headers.Connection = "close";
+                    return Results.Json(
+                        new { error = $"Request body cannot exceed {AdvisorContextConstants.MaxRequestBodyBytes} bytes." },
+                        statusCode: StatusCodes.Status413PayloadTooLarge);
+                }
+
+                payload = bytes;
+            }
+            catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
+            {
+                httpContext.Response.Headers.Connection = "close";
+                return Results.Json(
+                    new { error = $"Request body cannot exceed {AdvisorContextConstants.MaxRequestBodyBytes} bytes." },
+                    statusCode: StatusCodes.Status413PayloadTooLarge);
+            }
+
+            if (payload.Length == 0)
+            {
+                return Results.BadRequest(new { error = "Request body is required." });
+            }
+
+            string jsonText;
+            try
+            {
+                var strictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+                jsonText = strictUtf8.GetString(payload);
+            }
+            catch (DecoderFallbackException)
+            {
+                return Results.BadRequest(new { error = "Request body must be valid UTF-8." });
+            }
+
+            string? question;
+            try
+            {
+                using var doc = JsonDocument.Parse(jsonText);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    return Results.BadRequest(new { error = "Request body must be a JSON object." });
+                }
+
+                if (!doc.RootElement.TryGetProperty("question", out var questionProp) ||
+                    questionProp.ValueKind != JsonValueKind.String)
+                {
+                    return Results.BadRequest(new { error = "Field 'question' must be a non-empty string." });
+                }
+
+                question = questionProp.GetString();
+            }
+            catch (JsonException)
+            {
+                return Results.BadRequest(new { error = "Malformed JSON payload." });
+            }
+
+            var trimmedQuestion = question?.Trim();
+            if (string.IsNullOrWhiteSpace(trimmedQuestion))
+            {
+                return Results.BadRequest(new { error = "Field 'question' cannot be empty." });
+            }
+
+            if (trimmedQuestion.Length > AdvisorContextConstants.MaxQuestionLength)
+            {
+                return Results.BadRequest(new
+                {
+                    error = $"Field 'question' cannot exceed {AdvisorContextConstants.MaxQuestionLength} characters."
+                });
+            }
+
+            var envelope = advisorContextService.BuildContext(trimmedQuestion);
+            return Results.Ok(envelope);
         });
 
         app.MapPost("/api/snapshots", async (

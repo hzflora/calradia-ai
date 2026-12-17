@@ -3,13 +3,23 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Net;
+using System.Text;
 using System.Text.Json;
+using CalradiaAI.Advisor.Models;
+using CalradiaAI.Advisor.Prompting;
+using CalradiaAI.Advisor.Serialization;
 using CalradiaAI.Services;
 
 if (args.Contains("--child"))
 {
     File.WriteAllText(args[1], Environment.ProcessId.ToString());
     await Task.Delay(Timeout.Infinite);
+    return;
+}
+
+if (args.Contains("--advisor-local"))
+{
+    await RunLiveAdvisorOllamaScenariosAsync();
     return;
 }
 
@@ -48,7 +58,9 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Oyun penceresini başlatıcıdan ayırma", CheckWindowIdentity),
     ("Görüntü baytları ve yalnızca yerel Ollama isteği", CheckImageRequest),
     ("HTTP gövdesi iptali, zaman aşımı ve yeni istek", CheckCancellation),
-    ("Yerel yardımcı işlem iptalde kapanır", CheckProcessCancellation)
+    ("Yerel yardımcı işlem iptalde kapanır", CheckProcessCancellation),
+    ("Faz 7 AdvisorContextClient loopback, proxy/redirect, hata, zaman aşımı, iptal ve bozuk JSON testleri", CheckAdvisorContextClient),
+    ("Faz 7 OllamaAdvisor bağlamlı sistem istemi, oturum geçmişi yalıtımı, ekran görüntüsü ve ses yolu sınırı", CheckContextualOllamaAdvisor)
 };
 foreach (var test in tests)
 {
@@ -213,6 +225,286 @@ static async Task CheckProcessCancellation()
         cancel.Cancel();
         try { await run; } catch (OperationCanceledException) { }
     }
+}
+
+static async Task CheckAdvisorContextClient()
+{
+    Require(AdvisorContextClient.FixedContextEndpoint.AbsoluteUri == "http://127.0.0.1:5187/api/advisor/context",
+        "AdvisorContextClient sabit yerel adresi yanlış.");
+    Require(!AdvisorContextClient.DefaultUsesProxy, "AdvisorContextClient proxy kapalı olmalıdır.");
+    Require(!AdvisorContextClient.DefaultAllowsAutoRedirect, "AdvisorContextClient yönlendirme kapalı olmalıdır.");
+
+    var sample = BuildSampleAdvisorEnvelope("wpf-session-1");
+    var sampleJson = AdvisorJsonSerializer.SerializeEnvelope(sample);
+
+    // 1. Success path
+    using (var http = new HttpClient(new StubHandler(async (req, token) =>
+    {
+        Require(req.Method == HttpMethod.Post &&
+                req.RequestUri?.AbsoluteUri == "http://127.0.0.1:5187/api/advisor/context",
+            "Beklenmeyen bağlam isteği hedefi.");
+        var body = await req.Content!.ReadAsStringAsync(token);
+        using var doc = JsonDocument.Parse(body);
+        Require(doc.RootElement.GetProperty("question").GetString() == "Ordum nasıl?", "Soru gövdesi yanlış.");
+        return new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(sampleJson, Encoding.UTF8, "application/json")
+        };
+    })))
+    {
+        var client = new AdvisorContextClient(http);
+        var res = await client.TryGetContextAsync("  Ordum nasıl?  ");
+        Require(res.Succeeded && !res.WebUnreachable && res.Envelope is not null &&
+                res.Envelope.Campaign.SessionId == "wpf-session-1",
+            "Başarılı bağlam alımı başarısız.");
+    }
+
+    // 2. Web unreachable (HttpRequestException) -> graceful fallback
+    using (var http = new HttpClient(new StubHandler((_, _) => throw new HttpRequestException("Connection refused"))))
+    {
+        var client = new AdvisorContextClient(http);
+        var res = await client.TryGetContextAsync("Ordum nasıl?");
+        Require(!res.Succeeded && res.WebUnreachable && res.Envelope is null,
+            "Ulaşılamayan Web sunucusu güvenli geri dönüş sağlamalı.");
+    }
+
+    // 3. HTTP 500 -> graceful fallback
+    using (var http = new HttpClient(new StubHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)))))
+    {
+        var client = new AdvisorContextClient(http);
+        var res = await client.TryGetContextAsync("Ordum nasıl?");
+        Require(!res.Succeeded && res.WebUnreachable && res.Envelope is null, "HTTP 500 güvenli geri dönüş sağlamalı.");
+    }
+
+    // 4. Malformed JSON -> graceful fallback
+    using (var http = new HttpClient(new StubHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+    {
+        Content = new StringContent("{not-json", Encoding.UTF8, "application/json")
+    }))))
+    {
+        var client = new AdvisorContextClient(http);
+        var res = await client.TryGetContextAsync("Ordum nasıl?");
+        Require(!res.Succeeded && res.WebUnreachable && res.Envelope is null, "Bozuk JSON güvenli geri dönüş sağlamalı.");
+    }
+
+    // 5. Internal timeout -> graceful fallback
+    using (var http = new HttpClient(new StubHandler(async (_, token) =>
+    {
+        await Task.Delay(TimeSpan.FromSeconds(5), token);
+        return new HttpResponseMessage(HttpStatusCode.OK);
+    })))
+    {
+        var client = new AdvisorContextClient(http, TimeSpan.FromMilliseconds(120));
+        var res = await client.TryGetContextAsync("Ordum nasıl?");
+        Require(!res.Succeeded && res.WebUnreachable && res.FailureReason == "Timeout",
+            "Zaman aşımı güvenli geri dönüş sağlamalı.");
+    }
+
+    // 6. Caller cancellation -> propagates OperationCanceledException
+    using (var http = new HttpClient(new StubHandler(async (_, token) =>
+    {
+        await Task.Delay(TimeSpan.FromSeconds(5), token);
+        return new HttpResponseMessage(HttpStatusCode.OK);
+    })))
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(80));
+        var client = new AdvisorContextClient(http, TimeSpan.FromSeconds(5));
+        await Expect<OperationCanceledException>(() => client.TryGetContextAsync("Ordum nasıl?", cts.Token));
+    }
+}
+
+static async Task CheckContextualOllamaAdvisor()
+{
+    var capturedPayloads = new List<JsonDocument>();
+    byte[] frame = [0xff, 0xd8, 0x11, 0xff, 0xd9];
+
+    using var http = new HttpClient(new StubHandler(async (request, token) =>
+    {
+        Require(request.RequestUri?.Authority == "127.0.0.1:11434", "Ollama isteği yerel değil.");
+        if (request.RequestUri?.AbsolutePath == "/api/tags") return Tags();
+        var body = await request.Content!.ReadAsStringAsync(token);
+        capturedPayloads.Add(JsonDocument.Parse(body));
+        return Answer();
+    }));
+
+    try
+    {
+        var advisor = new OllamaAdvisor(new LocalSettings(), http);
+        var sessionA = BuildSampleAdvisorEnvelope("campaign-A");
+        var sessionB = BuildSampleAdvisorEnvelope("campaign-B");
+
+        // Turn 1: Typed question with Session A context + screenshot
+        await advisor.AskAsync("Ordum nasıl?", frame, sessionA);
+        Require(advisor.HistoryTurnCount == 1 && advisor.ActiveSessionPartitionKey == "campaign:gameBridge:campaign-A",
+            "Oturum A geçmişi kaydedilmedi.");
+
+        // Turn 2: Follow-up in SAME Session A keeps history (system + 2 history + 1 user = 4 messages)
+        await advisor.AskAsync("Peki süvariler?", null, sessionA);
+        Require(advisor.HistoryTurnCount == 2, "Aynı oturumda sohbet geçmişi korunmadı.");
+
+        // Turn 3: Switch to NEW campaign Session B -> previous Session A history MUST be cleared! (system + 1 user = 2 messages)
+        await advisor.AskAsync("Yeni kayıtta durum ne?", null, sessionB);
+        Require(advisor.HistoryTurnCount == 1 && advisor.ActiveSessionPartitionKey == "campaign:gameBridge:campaign-B",
+            "Oturum değişikliğinde eski kampanya geçmişi temizlenmedi.");
+
+        // Turn 4: Generic / voice-path / Web-unavailable call (context: null) -> clears Session B history & uses GenericSystemPrompt
+        await advisor.AskAsync("Genel soru", null);
+        Require(advisor.HistoryTurnCount == 1 && advisor.ActiveSessionPartitionKey == "generic",
+            "Genel moda geçişte eski kampanya geçmişi temizlenmedi.");
+
+        Require(capturedPayloads.Count == 4, "4 sohbet isteği bekleniyordu.");
+
+        // Inspect Turn 1 payload
+        var p1 = capturedPayloads[0].RootElement;
+        Require(!p1.GetProperty("think").GetBoolean() && !p1.GetProperty("stream").GetBoolean(), "think/stream ayarları bozuldu.");
+        var p1Msgs = p1.GetProperty("messages");
+        Require(p1Msgs.GetArrayLength() == 2, "İlk istekte 2 mesaj olmalı.");
+        var p1System = p1Msgs[0].GetProperty("content").GetString()!;
+        Require(p1System.Contains("[VERI_BASLANGIC]", StringComparison.Ordinal) &&
+                p1System.Contains("campaign-A", StringComparison.Ordinal) &&
+                p1System.Contains("Ekli oyun ekran görüntüsü", StringComparison.Ordinal) &&
+                !p1System.Contains("Ordum nasıl?", StringComparison.Ordinal),
+            "Sistem istemi bağlam/görüntü/soru yalıtımı kurallarına uymuyor.");
+        Require(p1Msgs[1].GetProperty("images")[0].GetBytesFromBase64().SequenceEqual(frame), "Ekran görüntüsü baytları eksik.");
+
+        // Inspect Turn 2 payload (history preserved in same session, screenshot not re-sent)
+        var p2Msgs = capturedPayloads[1].RootElement.GetProperty("messages");
+        Require(p2Msgs.GetArrayLength() == 4, "Aynı oturum ikinci soruda 4 mesaj olmalı.");
+        Require(!p2Msgs.EnumerateArray().Any(m => m.TryGetProperty("images", out _)), "Önceki görüntü tekrar gönderilmemeli.");
+
+        // Inspect Turn 3 payload (Session B isolated from Session A!)
+        var p3Msgs = capturedPayloads[2].RootElement.GetProperty("messages");
+        Require(p3Msgs.GetArrayLength() == 2, "Oturum B'ye geçince eski geçmiş silinmeli (yalnızca 2 mesaj).");
+        Require(p3Msgs[0].GetProperty("content").GetString()!.Contains("campaign-B", StringComparison.Ordinal),
+            "Oturum B bağlamı eksik.");
+
+        // Inspect Turn 4 payload (generic / voice path uses exact GenericSystemPrompt and cleared Session B history)
+        var p4Msgs = capturedPayloads[3].RootElement.GetProperty("messages");
+        Require(p4Msgs.GetArrayLength() == 2 &&
+                p4Msgs[0].GetProperty("content").GetString() == AdvisorPromptBuilder.GenericSystemPrompt,
+            "Genel/ses yolu GenericSystemPrompt ile ve eski kampanya geçmişi olmadan çalışmalı.");
+    }
+    finally
+    {
+        foreach (var doc in capturedPayloads) doc.Dispose();
+    }
+}
+
+static AdvisorContextEnvelope BuildSampleAdvisorEnvelope(string sessionId)
+{
+    var now = new DateTimeOffset(2026, 12, 17, 16, 0, 0, TimeSpan.Zero);
+    return new AdvisorContextEnvelope(
+        ContractVersion: AdvisorContextConstants.ContractVersion,
+        GeneratedAtUtc: now,
+        Campaign: new AdvisorCampaignContext(
+            HasActiveCampaign: true,
+            SchemaVersion: 5,
+            SessionId: sessionId,
+            GameState: "campaign",
+            Source: "gameBridge",
+            PlayerName: "Geralt",
+            ClanName: "of Rivia",
+            PlayerCulture: "Vlandiya",
+            Gold: 100000,
+            ParentTroopCount: 29,
+            CapturedAtUtc: now,
+            ReceivedAtUtc: now,
+            SnapshotAgeSeconds: 0.5,
+            ConnectionStatus: "connected",
+            DataFreshness: AdvisorDataFreshness.Live,
+            IsDemo: false,
+            IsStale: false,
+            IsPartial: false,
+            StatusMessageTr: "Canlı ve güncel kampanya verisi."),
+        ArmyAnalysis: new AdvisorArmyAnalysisContext(
+            Availability: AdvisorSectionAvailability.Available,
+            AvailabilityMessageTr: "Tam ve güncel veri.",
+            CaptureStatus: "complete",
+            CapturedTotalCount: 29,
+            CapturedWoundedCount: 0,
+            AnalyzedMemberCount: 29,
+            HasCaptureDiscrepancy: false,
+            CaptureDiscrepancyMessageTr: null,
+            TotalReportedMembers: 29,
+            CombatTroopCount: 26,
+            HeroCount: 3,
+            ResolvedCount: 29,
+            UnresolvedCount: 0,
+            TemplateCount: 0,
+            NonCombatCount: 0,
+            ObsoleteCount: 0,
+            WeightedAverageCombatTier: 4.62m,
+            MissingTierCombatTroopCount: 0,
+            TierCoveragePercentage: 100m,
+            RoleDistribution: new[] { new AdvisorRoleMetric("Cavalry", "Süvari", 17, 65.38m) },
+            TierDistribution: Array.Empty<AdvisorTierMetric>(),
+            CultureDistribution: new[] { new AdvisorCultureMetric("vlandia", "Vlandiya", false, 20, 19, 68.97m, 73.08m) },
+            EquipmentCapabilities: Array.Empty<AdvisorCapabilityMetric>(),
+            CapabilityOverlapNoticeTr: null,
+            Diagnostics: Array.Empty<AdvisorContextDiagnostic>()),
+        Heroes: new AdvisorHeroContext(
+            AdvisorSectionAvailability.Available, 3,
+            new[] { new AdvisorHeroEntry("main_hero", "Geralt", "vlandia", "Vlandiya", false, true, 1, 0) },
+            false, "3 kahraman"),
+        Prisoners: new AdvisorPrisonerContext(
+            AdvisorSectionAvailability.Available, "complete", 0, 0, Array.Empty<AdvisorPrisonerHeroEntry>(), false, "Esir bulunmuyor."),
+        GameData: new AdvisorGameDataContext(
+            true, null, "Hazır", "v1.4.8.119303", false, false,
+            Array.Empty<AdvisorStaticTroopFact>(), Array.Empty<AdvisorAmbiguousTroopMatch>(), Array.Empty<AdvisorUpgradeTreeSummary>(),
+            "Statik bilgi canlı XP kanıtlamaz.", false),
+        Diagnostics: Array.Empty<AdvisorContextDiagnostic>(),
+        IsTruncated: false,
+        TruncationNotes: Array.Empty<string>());
+}
+
+static async Task RunLiveAdvisorOllamaScenariosAsync()
+{
+    Console.WriteLine("=== Faz 7 Yerel Ollama (qwen3.5:9b) Entegrasyon Senaryoları (A-F) ===");
+    var settings = new LocalSettings();
+    var advisor = new OllamaAdvisor(settings);
+    await advisor.CheckAsync();
+
+    var webClient = new AdvisorContextClient();
+
+    // Scenarios A-D use live/demo context from CalradiaAI.Web (http://127.0.0.1:5187)
+    var scenarios = new (string Code, string Question)[]
+    {
+        ("A", "Ordumun mevcut kompozisyonu nasıl?"),
+        ("B", "Geralt'ın kültürü ne?"),
+        ("C", "Ordumda hangi kültürler var?"),
+        ("D", "Vlandiya Öncüsü hangi birliklere yükseltilebilir?")
+    };
+
+    foreach (var (code, question) in scenarios)
+    {
+        var fetch = await webClient.TryGetContextAsync(question);
+        Require(fetch.Succeeded && fetch.Envelope is not null,
+            $"Senaryo {code} için CalradiaAI.Web (http://127.0.0.1:5187) bağlamı alınamadı ({fetch.FailureReason}).");
+        var answer = await Measure($"Senaryo {code}", () => advisor.AskAsync(question, null, fetch.Envelope));
+        Console.WriteLine($"[{code}] Soru: {question}");
+        Console.WriteLine($"[{code}] Yanıt: {answer}");
+    }
+
+    // Scenario E: Stale context
+    var staleEnv = BuildSampleAdvisorEnvelope("stale-live-check");
+    staleEnv = staleEnv with
+    {
+        Campaign = staleEnv.Campaign with
+        {
+            DataFreshness = AdvisorDataFreshness.Stale,
+            ConnectionStatus = "stale",
+            IsStale = true,
+            SnapshotAgeSeconds = 45.0,
+            StatusMessageTr = "Son bilinen kampanya verisi; veri güncel değil."
+        }
+    };
+    var staleAnswer = await Measure("Senaryo E (Stale)", () => advisor.AskAsync("Şu anda kaç askerim var?", null, staleEnv));
+    Console.WriteLine($"[E] Yanıt (Stale): {staleAnswer}");
+
+    // Scenario F: Web unreachable / generic fallback (no old campaign values)
+    var genericAnswer = await Measure("Senaryo F (Genel)", () => advisor.AskAsync("Kuşatma öncesi genel olarak nelere dikkat etmeliyim?", null, context: null));
+    Console.WriteLine($"[F] Yanıt (Genel): {genericAnswer}");
+    Console.WriteLine("TÜM YEREL OLLAMA SENARYOLARI TAMAMLANDI.");
 }
 
 static HttpResponseMessage Tags() => Json("""{"models":[{"name":"qwen3.5:9b"}]}""");

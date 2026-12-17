@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="CalradiaAI.Tests" />
+    <ProjectReference Include="..\CalradiaAI.Advisor\CalradiaAI.Advisor.csproj" />
     <PackageReference Include="NAudio" Version="2.2.1" />
     <None Update="settings.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="models\**" CopyToOutputDirectory="PreserveNewest" />

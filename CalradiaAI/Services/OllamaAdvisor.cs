@@ -2,6 +2,8 @@ using System.IO;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
+using CalradiaAI.Advisor.Models;
+using CalradiaAI.Advisor.Prompting;
 
 namespace CalradiaAI.Services;
 
@@ -17,13 +19,10 @@ public sealed class OllamaAdvisor
     private readonly HttpClient _http;
     private readonly LocalSettings _config;
     private readonly List<object> _history = [];
-    private const string SystemPrompt = """
-        Sen Türkçe konuşan Mount & Blade II: Bannerlord danışmanısın.
-        En fazla 40 kelimeyle, kısa ve tamamlanmış cümlelerle yanıt ver.
-        Yalnızca kullanıcının verdiği bilgilere ve varsa görüntüde açıkça görülenlere dayan.
-        Görmediğin birlikleri, sayıları, modları veya mekanikleri varsayma.
-        Emin olmadığın ayrıntı yerine genel bir öneri ver. Görüntü okunmuyorsa bunu söyle.
-        """;
+    private string? _activeSessionPartitionKey;
+
+    internal int HistoryTurnCount => _history.Count / 2;
+    internal string? ActiveSessionPartitionKey => _activeSessionPartitionKey;
 
     public OllamaAdvisor(LocalSettings config) : this(config, LocalHttp) { }
 
@@ -31,6 +30,12 @@ public sealed class OllamaAdvisor
     {
         _config = config;
         _http = http;
+    }
+
+    public void ClearHistory()
+    {
+        _history.Clear();
+        _activeSessionPartitionKey = null;
     }
 
     public async Task CheckAsync(CancellationToken cancellationToken = default)
@@ -59,7 +64,14 @@ public sealed class OllamaAdvisor
             throw new InvalidOperationException($"Ollama'da '{_config.OllamaModel}' bulunamadı. 'ollama pull {_config.OllamaModel}' çalıştır.");
     }
 
-    public async Task<string> AskAsync(string question, byte[]? screenshot, CancellationToken cancellationToken = default)
+    public Task<string> AskAsync(string question, byte[]? screenshot, CancellationToken cancellationToken = default) =>
+        AskAsync(question, screenshot, context: null, cancellationToken);
+
+    public async Task<string> AskAsync(
+        string question,
+        byte[]? screenshot,
+        AdvisorContextEnvelope? context,
+        CancellationToken cancellationToken = default)
     {
         EnsureLocalEndpoint();
         var seconds = Math.Clamp(_config.OllamaTimeoutSeconds, 1, 300);
@@ -69,7 +81,19 @@ public sealed class OllamaAdvisor
         try
         {
             await CheckModelAsync(token).ConfigureAwait(false);
-            var messages = new List<object> { new { role = "system", content = SystemPrompt } };
+
+            var prompt = AdvisorPromptBuilder.Build(context, hasScreenshot: screenshot is not null);
+
+            // Isolate conversation history across campaign sessions and context-mode transitions
+            // so stale or cross-campaign facts can never leak into a new session or generic fallback.
+            if (_activeSessionPartitionKey is not null &&
+                !string.Equals(_activeSessionPartitionKey, prompt.SessionPartitionKey, StringComparison.Ordinal))
+            {
+                _history.Clear();
+            }
+            _activeSessionPartitionKey = prompt.SessionPartitionKey;
+
+            var messages = new List<object> { new { role = "system", content = prompt.SystemPrompt } };
             messages.AddRange(_history);
             messages.Add(screenshot is null
                 ? new { role = "user", content = question }
