@@ -1,10 +1,10 @@
 # CalradiaAI — Phase 7: Context-Aware Local AI Advisor Implementation Report
 
 **Date:** `2026-12-17`  
-**Milestone:** Phase 7 — Context-Aware Local AI Advisor  
-**Repository:** `https://github.com/hzflora/calradia-ai` (`main` @ `e4d56e8abd87d3159f002c67ddc98ff9f3b41657`)  
+**Milestone:** Phase 7 — Context-Aware Local AI Advisor *(including Phase 7 Response-Quality & Context-Accuracy Refinement)*  
+**Repository:** `https://github.com/hzflora/calradia-ai` (`main` @ `f84691582a951fa27a16072a948ba9518bf7cbac`)  
 **Target Environment:** Windows 11 · Mount & Blade II: Bannerlord `v1.4.8.119303` (`Compile Changeset: 119303`) · Local Ollama (`qwen3.5:9b`) · ASP.NET Core 10 (`net10.0`) · WPF (`.NET 8`, `net8.0-windows`) · `CalradiaAI.Advisor` (`net8.0`)  
-**Status:** `[~]` Implemented, Release-built across all 14 projects (`0 warnings, 0 errors`), verified across all 8 automated test suites (**243 / 243 PASS**), and verified against real local Bannerlord `v1.4.8.119303` `gamedata.json` via live `POST /api/advisor/context` probes. **Live local Ollama (`qwen3.5:9b`) integration runs and manual WPF typed-question smoke tests remain pending** because Ollama is not installed/running on this execution machine (`http://127.0.0.1:11434` unreachable).
+**Status:** `[~]` Implemented, refined, Release-built across all 14 projects (`0 warnings, 0 errors`), verified across all 8 automated test suites (**247 / 247 PASS**), and verified live against local Ollama (`qwen3.5:9b`, `num_predict=320`, `think: false`) across all six A–F scenarios with Bannerlord closed (`done_reason=stop`, `truncated=False`). **Four manual verification items remain pending** before marking Phase 7 `[x]`: WPF typed-question smoke test with live context enabled, WPF test with context disabled, WPF Web-unavailable fallback test, and simultaneous Bannerlord + Ollama GPU stability verification.
 
 ---
 
@@ -210,44 +210,62 @@ Content-Type: application/json; charset=utf-8
 - `CalradiaAI.GameData` (`net8.0`), `CalradiaAI.GameData.Tests` (`net10.0`)
 - `CalradiaAI.Intelligence` (`net8.0`), `CalradiaAI.Intelligence.Tests` (`net10.0`)
 
-### Automated Test Matrix (**243 / 243 PASS**)
+### Automated Test Matrix (**247 / 247 PASS**)
 
-| Suite | Target | Passed | Failed | Phase 7 Coverage |
+| Suite | Target | Passed | Failed | Phase 7 & Refinement Coverage |
 |---|---|---:|---:|---|
-| `CalradiaAI.Advisor.Tests` | `net10.0` | **9** | 0 | DTO JSON round-trip, deterministic 6-section prompt, character-budget truncation, stale/partial/demo/no-campaign/no-GameData markers, prompt-injection escaping, user-question exclusion, session partition keys, ambiguous/unknown static matches, Turkish status resolver |
-| `CalradiaAI.Web.Tests` (C#) | `net10.0` | **15** | 0 | Shared singleton `ITroopRepository` across metadata/analysis/retriever (`LoadCount == 1`), `POST /api/advisor/context` validation & size limits (`400`/`413`/`403`/`no-store`), single-snapshot consistency, V1/empty/Unavailable/Live 29-member/Stale/Demo+Partial/missing-GameData states, branching upgrades (`horse` vs `war_horse`), shortest path, ambiguity preservation, unknown & unrelated queries |
+| `CalradiaAI.Advisor.Tests` | `net10.0` | **12** | 0 | DTO JSON round-trip, deterministic 6-section prompt, character-budget truncation, stale (`UYARI_GUNCEL_DEGIL=EVET`)/partial/demo/no-campaign/no-GameData markers, prompt-injection escaping, user-question exclusion, session partition keys, ambiguous/unknown static matches, Turkish status resolver, **separated 29-active vs. 26-combat culture denominators**, **structured army-composition population labels**, **neutral absent-static-upgrade wording & `horse` vs. `war_horse` live-eligibility separation** |
+| `CalradiaAI.Web.Tests` (C#) | `net10.0` | **15** | 0 | Shared singleton `ITroopRepository` across metadata/analysis/retriever (`LoadCount == 1`), `POST /api/advisor/context` validation & size limits (`400`/`413`/`403`/`no-store`), single-snapshot consistency, **exact 29-active vs. 26-combat culture percentages (prisoners excluded)**, V1/empty/Unavailable/Live/Stale/Demo+Partial/missing-GameData states, branching upgrades (`horse` vs. `war_horse`), shortest path, ambiguity preservation, unknown & unrelated queries |
 | `CalradiaAI.Web.Tests/roster-viewer.test.cjs` | Node.js | **36** | 0 | Dashboard modal & `Analiz` tab regression |
-| `CalradiaAI.Tests` (WPF) | `net8.0-windows` | **7** | 0 | All 5 existing desktop checks + `AdvisorContextClient` (loopback, no-proxy, no-redirect, success, offline, HTTP 500, malformed JSON, timeout, cancellation) + `OllamaAdvisor` (context prompt, screenshot bytes, session A → B history clearing, generic/voice-path isolation, `think: false`) |
+| `CalradiaAI.Tests` (WPF) | `net8.0-windows` | **8** | 0 | All 5 existing desktop checks + `AdvisorContextClient` + `OllamaAdvisor` (context prompt, screenshot bytes, session history isolation, generic/voice-path boundary, `think: false`) + **default `OllamaMaxOutputTokens = 320`, custom token limit forwarding, and `done_reason == "length"` truncation detection (no invented status when omitted)** |
 | `CalradiaAI.Contracts.Tests` | `net10.0` | **50** | 0 | V1–V5 schema compatibility |
 | `CalradiaAI.GameBridge.Tests` | `net10.0` | **80** | 0 | Logger, collectors, Hero identity/culture, loopback HTTP publisher |
 | `CalradiaAI.GameData.Tests` | `net10.0` | **19** | 0 | Synthetic + read-only live `v1.4.8.119303` XML & upgrade-tree tests |
 | `CalradiaAI.Intelligence.Tests` | `net10.0` | **27** | 0 | Deterministic composition & runtime Hero tests |
-| **Total** | — | **243** | **0** | **100% passing (0 warnings, 0 errors)** |
+| **Total** | — | **247** | **0** | **100% passing (0 warnings, 0 errors)** |
 
 ---
 
-## 8. Local Ollama Integration & Manual Verification Status
+## 8. Phase 7 Quality Refinement & Live Local Ollama (`qwen3.5:9b`) Verification
 
-### Blocker Observed During Agent Execution
-- Probed `http://127.0.0.1:11434/api/tags`, `Get-Command ollama`, and `%LOCALAPPDATA%\Programs\Ollama\ollama.exe`: **Ollama is not installed or running in this execution environment.**
-- Per Phase 7 truthfulness rules, **live `qwen3.5:9b` integration verification is NOT claimed as completed**, and Phase 7 remains **`[~]`** in [`ROADMAP.md`](../ROADMAP.md).
-- An automated local harness (`--advisor-local`) has been added to [`CalradiaAI.Tests/Program.cs`](../CalradiaAI.Tests/Program.cs) to run Scenarios A–F directly against `http://127.0.0.1:5187` and `http://127.0.0.1:11434` (`qwen3.5:9b`) once Ollama is started.
+### 8.1 Initial Real-Model Run Findings (Baseline `f846915`, `num_predict = 220`, Bannerlord Closed)
 
-### Manual Smoke Test Checklist for the Project Owner (No Bannerlord / GameBridge Reinstall Needed)
-1. Start `CalradiaAI.Web` in Release: `dotnet run --project .\CalradiaAI.Web\CalradiaAI.Web.csproj -c Release`.
-2. Start local Ollama with `qwen3.5:9b` (`ollama pull qwen3.5:9b` if needed).
-3. Launch Mount & Blade II: Bannerlord `v1.4.8.119303` with the existing V5 `CalradiaAI.GameBridge` enabled and load your campaign.
-4. Optional automated Ollama probe (Scenarios A–F): `dotnet .\CalradiaAI.Tests\bin\Release\net8.0-windows\CalradiaAI.Tests.dll --advisor-local`.
-5. Launch the WPF assistant (`.\CalradiaAI\bin\Release\net8.0-windows\CalradiaAI.exe`) with `Canlı kampanya bağlamını kullan` enabled.
-6. Ask typed questions and verify grounded concise Turkish answers:
-   - `Ordumun mevcut kompozisyonu nasıl?` (29 total, 26 combat, 3 Heroes, 9 Infantry, 17 Cavalry)
-   - `Geralt'ın kültürü ne?` (Vlandiya — never static Batanya)
-   - `Ordumda hangi kültürler var?` (Vlandiya 20, Dağ Haydutları 7, Aseray 1, Kuzait 1)
-   - `Vlandiya Öncüsü hangi birliklere yükseltilebilir?` (no live XP/inventory claim; accurately reflects static `UpgradeTreeService`)
-7. Stop `CalradiaAI.Web`, ask a general Bannerlord question, and confirm amber fallback status (`Web paneline bağlanılamadı; genel yanıt hazırlanıyor.`) + generic local Ollama answer without old campaign numbers.
-8. Restart `CalradiaAI.Web`, let a snapshot age > 10 s (or post a Partial demo snapshot), and confirm stale/partial warning status and honest model phrasing (`son bilinen veri` / `kısmi`).
-9. Uncheck `Canlı kampanya bağlamını kullan` and confirm `Kampanya bağlamı kapalı.` + generic behavior.
-10. Verify `F8` voice Q&A remains unchanged (context-independent in Phase 7).
+On the project owner's Windows machine with local `qwen3.5:9b`, all six A–F scenarios returned HTTP 200 but revealed three quality defects:
+
+| Scenario | Question | Baseline Duration | Baseline Finding |
+|---|---|---:|---|
+| **A** | `Ordumun mevcut kompozisyonu nasıl?` | 3.34 s | Truncated mid-culture-distribution at the 220-token limit |
+| **B** | `Geralt'ın kültürü ne?` | 4.70 s | Correct (`Vlandia`) |
+| **C** | `Ordumda hangi kültürler var?` | 6.41 s | Denominator inconsistency & omitted Heroes from main distribution due to overloaded prompt line (`KulturDagilimi(Payda=29): Vlandiya=20 (%68.97, Savasci=19)`) |
+| **D** | `Vlandiya Öncüsü hangi birliklere yükseltilebilir?` | 6.58 s | Static path broadly right, but wording implied final-tier / overstated live ineligibility because prompt text said `(son kademe veya yukseltme hedefi yok)` |
+| **E** | `Şu anda kaç askerim var?` (Stale) | 5.14 s | Correctly flagged data as stale |
+| **F** | Generic question without campaign context | 4.83 s | Generic answer succeeded |
+
+### 8.2 Refinement Changes Made
+1. **Population & Denominator Separation ([`AdvisorPromptBuilder.cs`](../CalradiaAI.Advisor/Prompting/AdvisorPromptBuilder.cs)):** Replaced the single overloaded culture line with two explicitly denominated lines (`AktifUyeKulturDagilimi(KahramanlarDahil_EsirlerHaric, Payda=29)` and `SavasciBirlikKulturDagilimi(KahramanlarHaric_EsirlerHaric, Payda=26)`), explicitly labeled active vs. combat vs. Hero vs. prisoner groups, and mandated default all-member culture reporting (excluding prisoners) unless the user specifically asks for combat troops only.
+2. **Output Token Budget & Explicit Truncation Detection ([`LocalSettings.cs`](../CalradiaAI/Services/LocalSettings.cs), [`settings.example.json`](../CalradiaAI/settings.example.json), [`OllamaAdvisor.cs`](../CalradiaAI/Services/OllamaAdvisor.cs)):** Raised default `OllamaMaxOutputTokens` from `220` to **`320`** (clamped safely `16..4096`), tightened army composition prompt structure to 6–7 concise lines, and added `done_reason == "length"` inspection in `OllamaAdvisor` (appending `[Not: Yanıt çıktı uzunluk sınırına ulaştığı için kesildi.]` only when Ollama actually reports `done_reason: "length"`, never inventing a completion status when omitted). *(Note: if a local gitignored `CalradiaAI/settings.json` explicitly sets `OllamaMaxOutputTokens: 220`, update or remove that local override to use `320`.)*
+3. **Neutral Static-vs-Live Upgrade Wording ([`AdvisorPromptBuilder.cs`](../CalradiaAI.Advisor/Prompting/AdvisorPromptBuilder.cs)):** Removed `(son kademe veya yukseltme hedefi yok)` and replaced it with `"Mevcut statik oyun verilerinde bu birlik için tanımlı bir yükseltme yolu bulunamadı."` + `CanliYukseltmeUygunlugu=Bilinmiyor`, keeping `horse` vs. `war_horse` distinct.
+4. **High-Salience Stale/Demo/Partial Header Warnings:** Elevated `ÖNCELİKLİ TAZELİK VE KAYNAK KURALI` to the top of the system prompt and added explicit `UYARI_GUNCEL_DEGIL=EVET`, `UYARI_DEMO=EVET`, and `UYARI_KISMI=EVET` markers at the top of Section 1 after an intermediate refinement run showed Scenario E omitting the stale caveat when buried at the bottom.
+
+### 8.3 Post-Refinement Live Local Ollama (`qwen3.5:9b`) Results (Bannerlord Closed)
+
+Executed against live `CalradiaAI.Web` (`Release`, loaded real local `v1.4.8.119303` `gamedata.json`, seeded with the verified 29-member V5 fixture + 4 separate prisoners) → `AdvisorContextClient` → `OllamaAdvisor` (`qwen3.5:9b`, `num_predict=320`, `temp=0.3`, `think: false`):
+
+| Scenario | Duration | `done_reason` | `truncated` | Observed Result |
+|---|---:|---|---|---|
+| **A** (`Ordumun mevcut kompozisyonu nasıl?`) | 5.93 s | `stop` | `False` | Complete 6-line summary: 29 active (3 Heroes incl., 4 prisoners excl.), 26 combat, 3 Heroes w/ runtime cultures, 65.38% Cavalry / 34.62% Infantry, T5/T4/T3 + avg 4.62, all 4 cultures on active-member denominator *(model rounded percentages to `%69 / %24 / %4` in summary form)* |
+| **B** (`Geralt'ın kültürü ne?`) | 4.37 s | `stop` | `False` | `Geralt'ın çalışma zamanı kültürü Vlandiya'dır.` |
+| **C** (`Ordumda hangi kültürler var?`) | 5.50 s | `stop` | `False` | Exact all-member breakdown (denominator `29`, Heroes included, prisoners excluded): `Vlandiya: 20 (%68.97)`, `Dağ Haydutları: 7 (%24.14)`, `Aseray: 1 (%3.45)`, `Kuzait: 1 (%3.45)` |
+| **D** (`Vlandiya Öncüsü hangi birliklere yükseltilebilir?`) | 6.00 s | `stop` | `False` | Used exact neutral wording (`Mevcut statik oyun verilerinde "Vlandiya Öncüsü" için tanımlı bir yükseltme yolu bulunamadı.`) and clearly distinguished unavailable live XP/mount/equipment conditions without claiming final-tier or live eligibility |
+| **E** (`Şu anda kaç askerim var?` · Stale 45 s) | 5.12 s | `stop` | `False` | First sentence explicitly stated: `Veriler güncel değil; 45 saniye önce yakalanan son bilinen değerlerdir.` + separated 29 active (esirler hariç), 26 combat, 3 Heroes |
+| **F** (Generic siege question, no context) | 4.12 s | `stop` | `False` | Clean generic Bannerlord siege advice with zero old campaign data |
+
+### 8.4 Remaining Manual Verification Items (Pending)
+All live Ollama runs above executed with **Bannerlord closed**. Phase 7 remains **`[~]`** until these four manual checks are explicitly verified:
+1. **WPF typed-question smoke test** with `Canlı kampanya bağlamını kullan` enabled against live Web + Bannerlord.
+2. **WPF test** with `Canlı kampanya bağlamını kullan` disabled (confirming generic behavior + neutral status).
+3. **WPF Web-service-unavailable fallback test** (stopping `CalradiaAI.Web`, confirming amber fallback status and generic local Ollama reply without old campaign numbers).
+4. **Simultaneous Bannerlord + Ollama operation**, including GPU stability *(any earlier Direct3D device-context issue remains unverified and its root cause is not claimed known or resolved)*.
 
 ---
 
@@ -286,7 +304,8 @@ Content-Type: application/json; charset=utf-8
 
 ## 10. Known Limitations & Deferred Work
 
-- **Live Ollama (`qwen3.5:9b`) Non-Determinism & Pending Verification:** Output grounding is bounded by prompt instructions and 9B reasoning capacity; live execution awaits an environment with Ollama running `qwen3.5:9b`.
+- **Simultaneous Bannerlord + Ollama GPU Coexistence Unverified:** All live `qwen3.5:9b` A–F tests ran with Bannerlord closed; simultaneous Direct3D/GPU behavior under Bannerlord + Ollama has not been verified and no speculative GPU changes were made.
+- **Probabilistic 9B Model Rounding/Wording:** `qwen3.5:9b` occasionally rounds decimal percentages in ultra-compact summaries (e.g., `%69 / %24 / %4` in Scenario A while giving exact `%68.97 / %24.14 / %3.45` in Scenario C).
 - **Static vs. Runtime Upgrade Readiness:** Static `UpgradeTreeService` paths and `horse`/`war_horse` categories do not prove live XP or inventory readiness (deferred to Phase 8 API audit).
 - **F8 Voice Context:** Intentionally deferred to Phase 9 so voice interaction stays stable during Phase 7.
 - **No Web Chat Surface:** Ollama remains exclusively in WPF to prevent duplicate LLM transports.
@@ -296,6 +315,6 @@ Content-Type: application/json; charset=utf-8
 ## 11. Suggested Manual Git Staging & Commit Command (Not Executed)
 
 ```powershell
-git add ROADMAP.md README.md CalradiaAI.Advisor/ CalradiaAI.Advisor.Tests/ CalradiaAI.Web/CalradiaAI.Web.csproj CalradiaAI.Web/Program.cs CalradiaAI.Web/README.en.md CalradiaAI.Web/Services/LiveArmyAnalysisService.cs CalradiaAI.Web/Services/StaticGameDataRetriever.cs CalradiaAI.Web/Services/AdvisorContextService.cs CalradiaAI.Web.Tests/Program.cs CalradiaAI.Web.Tests/AdvisorContextTests.cs CalradiaAI/CalradiaAI.csproj CalradiaAI/README.md CalradiaAI/Services/AdvisorContextClient.cs CalradiaAI/Services/OllamaAdvisor.cs CalradiaAI/MainWindow.xaml CalradiaAI/MainWindow.xaml.cs CalradiaAI.Tests/Program.cs reports/PHASE-7-CONTEXT-AWARE-LOCAL-ADVISOR-REPORT.md
-git commit -m "feat(phase7): add CalradiaAI.Advisor, /api/advisor/context, and WPF typed-question context integration"
+git add ROADMAP.md README.md CalradiaAI.Advisor/Prompting/AdvisorPromptBuilder.cs CalradiaAI.Advisor.Tests/Program.cs CalradiaAI/Services/LocalSettings.cs CalradiaAI/settings.example.json CalradiaAI/Services/OllamaAdvisor.cs CalradiaAI.Tests/Program.cs CalradiaAI.Web.Tests/AdvisorContextTests.cs reports/PHASE-7-CONTEXT-AWARE-LOCAL-ADVISOR-REPORT.md
+git commit -m "fix(phase7): refine advisor population denominators, 320-token limit, and static upgrade wording"
 ```

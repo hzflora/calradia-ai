@@ -9,6 +9,6 @@
   "MaxSpeechSeconds": 30,
   "OllamaKeepAlive": "0",
   "OllamaTimeoutSeconds": 90,
-  "OllamaMaxOutputTokens": 220,
+  "OllamaMaxOutputTokens": 320,
   "OllamaTemperature": 0.3
 }

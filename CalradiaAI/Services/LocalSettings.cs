@@ -15,7 +15,7 @@ public sealed class LocalSettings
     public int MaxSpeechSeconds { get; set; } = 30;
     public string OllamaKeepAlive { get; set; } = "0";
     public int OllamaTimeoutSeconds { get; set; } = 90;
-    public int OllamaMaxOutputTokens { get; set; } = 220;
+    public int OllamaMaxOutputTokens { get; set; } = 320;
     public double OllamaTemperature { get; set; } = 0.3;
 
     public static LocalSettings Load()

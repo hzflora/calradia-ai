@@ -21,8 +21,13 @@ public sealed class OllamaAdvisor
     private readonly List<object> _history = [];
     private string? _activeSessionPartitionKey;
 
+    public const string LengthTruncationNoticeTr =
+        "[Not: Yanıt çıktı uzunluk sınırına ulaştığı için kesildi.]";
+
     internal int HistoryTurnCount => _history.Count / 2;
     internal string? ActiveSessionPartitionKey => _activeSessionPartitionKey;
+    internal string? LastDoneReason { get; private set; }
+    internal bool LastResponseWasTruncatedByLength { get; private set; }
 
     public OllamaAdvisor(LocalSettings config) : this(config, LocalHttp) { }
 
@@ -74,7 +79,10 @@ public sealed class OllamaAdvisor
         CancellationToken cancellationToken = default)
     {
         EnsureLocalEndpoint();
+        LastDoneReason = null;
+        LastResponseWasTruncatedByLength = false;
         var seconds = Math.Clamp(_config.OllamaTimeoutSeconds, 1, 300);
+        var maxOutputTokens = Math.Clamp(_config.OllamaMaxOutputTokens, 16, 4096);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(seconds));
         var token = deadline.Token;
@@ -106,7 +114,7 @@ public sealed class OllamaAdvisor
                 stream = false,
                 think = false,
                 keep_alive = _config.OllamaKeepAlive,
-                options = new { temperature = _config.OllamaTemperature, num_predict = _config.OllamaMaxOutputTokens }
+                options = new { temperature = _config.OllamaTemperature, num_predict = maxOutputTokens }
             };
             var request = new HttpRequestMessage(HttpMethod.Post, new Uri(LocalEndpoint, "/api/chat"))
                 { Content = JsonContent.Create(body) };
@@ -120,11 +128,25 @@ public sealed class OllamaAdvisor
                 throw new InvalidDataException("Ollama boş yanıt döndürdü.");
 
             var text = content.GetString()!.Trim();
+            string? doneReason = null;
+            if (doc.RootElement.TryGetProperty("done_reason", out var doneReasonProp) &&
+                doneReasonProp.ValueKind == JsonValueKind.String)
+            {
+                doneReason = doneReasonProp.GetString();
+            }
+
+            LastDoneReason = doneReason;
+            LastResponseWasTruncatedByLength = string.Equals(doneReason, "length", StringComparison.OrdinalIgnoreCase);
+
+            var finalAnswer = LastResponseWasTruncatedByLength
+                ? $"{text}\n\n{LengthTruncationNoticeTr}"
+                : text;
+
             token.ThrowIfCancellationRequested();
             _history.Add(new { role = "user", content = question });
             _history.Add(new { role = "assistant", content = text });
             if (_history.Count > 8) _history.RemoveRange(0, 2);
-            return text;
+            return finalAnswer;
         }
         catch (Exception ex) when (ex is OperationCanceledException or IOException or HttpRequestException)
         {

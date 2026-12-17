@@ -13,7 +13,10 @@ var tests = new (string Name, Action Run)[]
     ("User question is never placed into system prompt", CheckUserQuestionExclusion),
     ("Session partition key isolation across campaigns and fallback modes", CheckSessionPartitionKeys),
     ("Ambiguous and unknown static troop matches represented honestly", CheckAmbiguousAndUnknownStaticMatches),
-    ("WPF Turkish context status resolver accuracy (no misleading live state)", CheckStatusResolver)
+    ("WPF Turkish context status resolver accuracy (no misleading live state)", CheckStatusResolver),
+    ("Population & culture denominator separation (29 active vs 26 combat, prisoners excluded)", CheckPopulationAndCultureDenominators),
+    ("Army composition population labels, role/tier combat denominators, and structured rules", CheckArmyCompositionPromptStructure),
+    ("Static upgrade path vs live eligibility distinction (absent path + horse vs war_horse)", CheckStaticVsLiveUpgradeSemantics)
 };
 
 foreach (var test in tests)
@@ -101,7 +104,8 @@ static void CheckFreshnessAndAvailabilityMarkers()
         }
     };
     var stalePrompt = AdvisorPromptBuilder.Build(stale);
-    Require(stalePrompt.ContextBlock.Contains("GuncelDegil(Stale)=evet", StringComparison.Ordinal), "Stale flag missing.");
+    Require(stalePrompt.ContextBlock.Contains("GuncelDegil(Stale)=evet", StringComparison.Ordinal) &&
+            stalePrompt.ContextBlock.Contains("UYARI_GUNCEL_DEGIL=EVET", StringComparison.Ordinal), "Stale flag or top warning missing.");
 
     // Partial + Demo
     var partialDemo = BuildSampleLiveEnvelope() with
@@ -297,6 +301,109 @@ static void CheckStatusResolver()
     Require(noGameData.Kind == AdvisorContextStatusKind.Warning &&
             noGameData.LabelTr == "Yerel GameData kullanılamıyor.",
         "Missing GameData status mismatch.");
+}
+
+static void CheckPopulationAndCultureDenominators()
+{
+    var env = BuildSampleLiveEnvelope();
+    var prompt = AdvisorPromptBuilder.Build(env);
+    var block = prompt.ContextBlock;
+
+    // 1. All-member culture line uses denominator 29 (includes 3 Heroes, excludes 4 prisoners)
+    var activeLine = block.Split('\n').FirstOrDefault(l => l.Contains("AktifUyeKulturDagilimi", StringComparison.Ordinal));
+    Require(activeLine is not null, "Missing AktifUyeKulturDagilimi line.");
+    Require(activeLine!.Contains("KahramanlarDahil_EsirlerHaric, Payda=29", StringComparison.Ordinal),
+        $"Active culture line missing denominator 29: {activeLine}");
+    Require(activeLine.Contains("\"Vlandiya\"=20 (%68.97)", StringComparison.Ordinal) &&
+            activeLine.Contains("\"Dağ Haydutları\"=7 (%24.14)", StringComparison.Ordinal) &&
+            activeLine.Contains("\"Aseray\"=1 (%3.45)", StringComparison.Ordinal) &&
+            activeLine.Contains("\"Kuzait\"=1 (%3.45)", StringComparison.Ordinal),
+        $"Active culture distribution mismatch: {activeLine}");
+    Require(!activeLine.Contains("Savasci=", StringComparison.Ordinal),
+        "Active culture line must not mix combat counts into the all-member percentage line.");
+
+    // 2. Combat-only culture line uses denominator 26 (excludes 3 Heroes and 4 prisoners)
+    var combatLine = block.Split('\n').FirstOrDefault(l => l.Contains("SavasciBirlikKulturDagilimi", StringComparison.Ordinal));
+    Require(combatLine is not null, "Missing SavasciBirlikKulturDagilimi line.");
+    Require(combatLine!.Contains("KahramanlarHaric_EsirlerHaric, Payda=26", StringComparison.Ordinal),
+        $"Combat culture line missing denominator 26: {combatLine}");
+    Require(combatLine.Contains("\"Vlandiya\"=19 (%73.08)", StringComparison.Ordinal) &&
+            combatLine.Contains("\"Dağ Haydutları\"=7 (%26.92)", StringComparison.Ordinal) &&
+            combatLine.Contains("\"Aseray\"=0 (%0.00)", StringComparison.Ordinal) &&
+            combatLine.Contains("\"Kuzait\"=0 (%0.00)", StringComparison.Ordinal),
+        $"Combat culture distribution mismatch: {combatLine}");
+
+    // 3. System rules explicitly enforce default all-member culture with prisoners excluded
+    Require(prompt.SystemPrompt.Contains("AktifUyeKulturDagilimi", StringComparison.Ordinal) &&
+            prompt.SystemPrompt.Contains("SavasciBirlikKulturDagilimi", StringComparison.Ordinal) &&
+            prompt.SystemPrompt.Contains("esirlerin hariç tutulduğunu", StringComparison.OrdinalIgnoreCase),
+        "System prompt missing explicit population/denominator culture rules.");
+}
+
+static void CheckArmyCompositionPromptStructure()
+{
+    var env = BuildSampleLiveEnvelope();
+    var prompt = AdvisorPromptBuilder.Build(env);
+    var block = prompt.ContextBlock;
+
+    Require(block.Contains("AktifBirlikUyeleri(KahramanlarDahil_EsirlerHaric)=29", StringComparison.Ordinal),
+        "Active party member count (29) not explicitly separated.");
+    Require(block.Contains("SavasciBirlikler(KahramanlarHaric_EsirlerHaric)=26", StringComparison.Ordinal),
+        "Combat troop count (26) not explicitly separated.");
+    Require(block.Contains("Kahramanlar(AyriGrup)=3", StringComparison.Ordinal),
+        "Hero count (3) not explicitly separated.");
+    Require(block.Contains("SavasciRolDagilimi(KahramanlarHaric_EsirlerHaric, Payda=26):", StringComparison.Ordinal),
+        "Combat role distribution must explicitly state combat denominator 26.");
+    Require(block.Contains("SavasciSeviyeDagilimi(KahramanlarHaric_EsirlerHaric, Payda=26):", StringComparison.Ordinal),
+        "Combat tier distribution must explicitly state combat denominator 26.");
+    Require(block.Contains("SavasciAgirlikliOrtSeviye(Payda=26)=4.62", StringComparison.Ordinal),
+        "Weighted average combat tier must explicitly reference combat denominator 26.");
+    Require(prompt.SystemPrompt.Contains("Tüm aktif üyeleri asla \"savaşçı birlik\" diye adlandırma", StringComparison.Ordinal),
+        "Missing guardrail forbidding calling all active members combat troops.");
+}
+
+static void CheckStaticVsLiveUpgradeSemantics()
+{
+    // 1. Absent static upgrade path (e.g., vlandian_vanguard) must NOT claim final-tier or live ineligibility
+    var absentEnv = BuildSampleLiveEnvelope();
+    var absentPrompt = AdvisorPromptBuilder.Build(absentEnv);
+    Require(absentPrompt.ContextBlock.Contains("StatikDogrudanYukseltmeYolu=Bulunamadi", StringComparison.Ordinal),
+        "Absent static upgrade path marker missing.");
+    Require(absentPrompt.ContextBlock.Contains(AdvisorPromptBuilder.AbsentStaticUpgradeNoticeTr, StringComparison.Ordinal),
+        "Required neutral Turkish absent-static-upgrade wording missing.");
+    Require(!absentPrompt.ContextBlock.Contains("son kademe", StringComparison.OrdinalIgnoreCase),
+        "Prompt data must not label an absent static path as 'son kademe'.");
+    Require(absentPrompt.ContextBlock.Contains("CanliYukseltmeUygunlugu=Bilinmiyor", StringComparison.Ordinal),
+        "Live upgrade eligibility must explicitly be marked unknown.");
+
+    // 2. Present branching static upgrade path preserves distinct horse vs war_horse AND keeps live eligibility unknown
+    var branchTree = new AdvisorUpgradeTreeSummary(
+        SourceStringId: "vlandian_squire",
+        SourceName: "Vlandiya Yaveri",
+        DirectUpgrades: new[]
+        {
+            new AdvisorDirectUpgradeOption("vlandian_gallant", "Vlandiya Yiğidi", "Süvari", 3, "horse", true),
+            new AdvisorDirectUpgradeOption("vlandian_champion", "Vlandiya Şampiyonu", "Süvari", 5, "war_horse", true)
+        },
+        ShortestPath: null,
+        ReachableTroopCount: 4,
+        ReachableSample: Array.Empty<AdvisorReachableTroopSummary>(),
+        Diagnostics: Array.Empty<string>(),
+        IsTruncated: false);
+
+    var branchEnv = absentEnv with
+    {
+        GameData = absentEnv.GameData with
+        {
+            UpgradeTrees = new[] { branchTree }
+        }
+    };
+    var branchPrompt = AdvisorPromptBuilder.Build(branchEnv);
+    Require(branchPrompt.ContextBlock.Contains("StatikDogrudanHedefler:", StringComparison.Ordinal) &&
+            branchPrompt.ContextBlock.Contains("gerekli_esya=\"horse\"", StringComparison.Ordinal) &&
+            branchPrompt.ContextBlock.Contains("gerekli_esya=\"war_horse\"", StringComparison.Ordinal) &&
+            branchPrompt.ContextBlock.Contains("CanliYukseltmeUygunlugu=Bilinmiyor", StringComparison.Ordinal),
+        "Branching static upgrade path must preserve horse vs war_horse and mark live eligibility unknown.");
 }
 
 static AdvisorContextEnvelope BuildSampleLiveEnvelope()

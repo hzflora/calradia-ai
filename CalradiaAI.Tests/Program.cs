@@ -60,7 +60,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("HTTP gövdesi iptali, zaman aşımı ve yeni istek", CheckCancellation),
     ("Yerel yardımcı işlem iptalde kapanır", CheckProcessCancellation),
     ("Faz 7 AdvisorContextClient loopback, proxy/redirect, hata, zaman aşımı, iptal ve bozuk JSON testleri", CheckAdvisorContextClient),
-    ("Faz 7 OllamaAdvisor bağlamlı sistem istemi, oturum geçmişi yalıtımı, ekran görüntüsü ve ses yolu sınırı", CheckContextualOllamaAdvisor)
+    ("Faz 7 OllamaAdvisor bağlamlı sistem istemi, oturum geçmişi yalıtımı, ekran görüntüsü ve ses yolu sınırı", CheckContextualOllamaAdvisor),
+    ("Faz 7 çıktı belirteç sınırı (varsayılan 320, yapılandırılabilirlik) ve done_reason kesilme tespiti", CheckOutputTokenConfigAndTruncationDetection)
 };
 foreach (var test in tests)
 {
@@ -144,7 +145,7 @@ static async Task CheckImageRequest()
         Require(root.GetProperty("model").GetString() == "qwen3.5:9b", "Model yanlış.");
         Require(!root.GetProperty("think").GetBoolean() && !root.GetProperty("stream").GetBoolean(), "Model ayarları yanlış.");
         Require(root.GetProperty("keep_alive").GetString() == "0" &&
-            root.GetProperty("options").GetProperty("num_predict").GetInt32() == 220, "Kısa yanıt ayarları yanlış.");
+            root.GetProperty("options").GetProperty("num_predict").GetInt32() == 320, "Kısa yanıt ayarları yanlış.");
         var messages = root.GetProperty("messages");
         if (chats++ == 0)
         {
@@ -457,10 +458,58 @@ static AdvisorContextEnvelope BuildSampleAdvisorEnvelope(string sessionId)
         TruncationNotes: Array.Empty<string>());
 }
 
+static async Task CheckOutputTokenConfigAndTruncationDetection()
+{
+    var defaults = new LocalSettings();
+    Require(defaults.OllamaMaxOutputTokens == 320, $"Varsayılan OllamaMaxOutputTokens 320 olmalı, bulunan: {defaults.OllamaMaxOutputTokens}.");
+
+    var seenNumPredict = new List<int>();
+    var callIndex = 0;
+    using var http = new HttpClient(new StubHandler(async (request, token) =>
+    {
+        if (request.RequestUri?.AbsolutePath == "/api/tags") return Tags();
+        using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+        var root = body.RootElement;
+        Require(!root.GetProperty("think").GetBoolean() && !root.GetProperty("stream").GetBoolean(), "think/stream ayarları yanlış.");
+        seenNumPredict.Add(root.GetProperty("options").GetProperty("num_predict").GetInt32());
+
+        return (callIndex++) switch
+        {
+            0 => Json("""{"message":{"content":"Kısmi yanıt"},"done_reason":"length"}"""),
+            1 => Json("""{"message":{"content":"Tam yanıt."},"done_reason":"stop"}"""),
+            _ => Json("""{"message":{"content":"Alan yok."}}""")
+        };
+    }));
+
+    // 1. Default 320 + done_reason: "length" -> explicit truncation notice, never silent
+    var defaultAdvisor = new OllamaAdvisor(new LocalSettings(), http);
+    var truncatedReply = await defaultAdvisor.AskAsync("Ordum nasıl?", null);
+    Require(seenNumPredict[0] == 320, $"Varsayılan num_predict 320 iletilmedi: {seenNumPredict[0]}.");
+    Require(defaultAdvisor.LastDoneReason == "length" && defaultAdvisor.LastResponseWasTruncatedByLength,
+        "done_reason='length' tespit edilmedi.");
+    Require(truncatedReply.Contains(OllamaAdvisor.LengthTruncationNoticeTr, StringComparison.Ordinal),
+        "Uzunluk kesilme uyarısı yanıta eklenmedi.");
+
+    // 2. Custom configured limit (400) + done_reason: "stop" -> no truncation notice
+    var customAdvisor = new OllamaAdvisor(new LocalSettings { OllamaMaxOutputTokens = 400 }, http);
+    var completeReply = await customAdvisor.AskAsync("Geralt'ın kültürü ne?", null);
+    Require(seenNumPredict[1] == 400, $"Özel num_predict 400 iletilmedi: {seenNumPredict[1]}.");
+    Require(customAdvisor.LastDoneReason == "stop" && !customAdvisor.LastResponseWasTruncatedByLength,
+        "done_reason='stop' yanlış kesilme olarak işaretlendi.");
+    Require(completeReply == "Tam yanıt.", "Tamamlanan yanıta beklenmeyen metin eklendi.");
+
+    // 3. Missing done_reason -> never invent a completion status
+    var noReasonReply = await customAdvisor.AskAsync("Genel soru", null);
+    Require(customAdvisor.LastDoneReason is null && !customAdvisor.LastResponseWasTruncatedByLength,
+        "API done_reason vermediğinde tamamlanma durumu uydurulmamalı.");
+    Require(noReasonReply == "Alan yok.", "done_reason olmadan gelen yanıt bozuldu.");
+}
+
 static async Task RunLiveAdvisorOllamaScenariosAsync()
 {
     Console.WriteLine("=== Faz 7 Yerel Ollama (qwen3.5:9b) Entegrasyon Senaryoları (A-F) ===");
     var settings = new LocalSettings();
+    Console.WriteLine($"Model={settings.OllamaModel} | num_predict={settings.OllamaMaxOutputTokens} | temp={settings.OllamaTemperature}");
     var advisor = new OllamaAdvisor(settings);
     await advisor.CheckAsync();
 
@@ -477,15 +526,18 @@ static async Task RunLiveAdvisorOllamaScenariosAsync()
 
     foreach (var (code, question) in scenarios)
     {
+        advisor.ClearHistory();
         var fetch = await webClient.TryGetContextAsync(question);
         Require(fetch.Succeeded && fetch.Envelope is not null,
             $"Senaryo {code} için CalradiaAI.Web (http://127.0.0.1:5187) bağlamı alınamadı ({fetch.FailureReason}).");
         var answer = await Measure($"Senaryo {code}", () => advisor.AskAsync(question, null, fetch.Envelope));
         Console.WriteLine($"[{code}] Soru: {question}");
+        Console.WriteLine($"[{code}] done_reason={advisor.LastDoneReason ?? "none"} | truncated={advisor.LastResponseWasTruncatedByLength}");
         Console.WriteLine($"[{code}] Yanıt: {answer}");
     }
 
     // Scenario E: Stale context
+    advisor.ClearHistory();
     var staleEnv = BuildSampleAdvisorEnvelope("stale-live-check");
     staleEnv = staleEnv with
     {
@@ -499,10 +551,13 @@ static async Task RunLiveAdvisorOllamaScenariosAsync()
         }
     };
     var staleAnswer = await Measure("Senaryo E (Stale)", () => advisor.AskAsync("Şu anda kaç askerim var?", null, staleEnv));
+    Console.WriteLine($"[E] done_reason={advisor.LastDoneReason ?? "none"} | truncated={advisor.LastResponseWasTruncatedByLength}");
     Console.WriteLine($"[E] Yanıt (Stale): {staleAnswer}");
 
     // Scenario F: Web unreachable / generic fallback (no old campaign values)
+    advisor.ClearHistory();
     var genericAnswer = await Measure("Senaryo F (Genel)", () => advisor.AskAsync("Kuşatma öncesi genel olarak nelere dikkat etmeliyim?", null, context: null));
+    Console.WriteLine($"[F] done_reason={advisor.LastDoneReason ?? "none"} | truncated={advisor.LastResponseWasTruncatedByLength}");
     Console.WriteLine($"[F] Yanıt (Genel): {genericAnswer}");
     Console.WriteLine("TÜM YEREL OLLAMA SENARYOLARI TAMAMLANDI.");
 }

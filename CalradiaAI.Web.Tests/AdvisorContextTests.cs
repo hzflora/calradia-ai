@@ -229,7 +229,34 @@ internal static class AdvisorContextTests
                 liveEnv.ArmyAnalysis.WeightedAverageCombatTier == 4.62m &&
                 liveEnv.ArmyAnalysis.RoleDistribution.First(r => r.Role == "Infantry").Count == 9 &&
                 liveEnv.ArmyAnalysis.RoleDistribution.First(r => r.Role == "Cavalry").Count == 17 &&
-                liveEnv.ArmyAnalysis.CultureDistribution.First(c => c.CultureId == "vlandia").TotalResolvedCount == 20 &&
+                liveEnv.ArmyAnalysis.CultureDistribution.First(c => c.CultureId == "vlandia") is
+                {
+                    TotalResolvedCount: 20,
+                    CombatTroopCount: 19,
+                    PercentageOfResolvedMembers: 68.97m,
+                    PercentageOfCombatTroops: 73.08m
+                } &&
+                liveEnv.ArmyAnalysis.CultureDistribution.First(c => c.CultureId == "mountain_bandits") is
+                {
+                    TotalResolvedCount: 7,
+                    CombatTroopCount: 7,
+                    PercentageOfResolvedMembers: 24.14m,
+                    PercentageOfCombatTroops: 26.92m
+                } &&
+                liveEnv.ArmyAnalysis.CultureDistribution.First(c => c.CultureId == "aserai") is
+                {
+                    TotalResolvedCount: 1,
+                    CombatTroopCount: 0,
+                    PercentageOfResolvedMembers: 3.45m,
+                    PercentageOfCombatTroops: 0.00m
+                } &&
+                liveEnv.ArmyAnalysis.CultureDistribution.First(c => c.CultureId == "khuzait") is
+                {
+                    TotalResolvedCount: 1,
+                    CombatTroopCount: 0,
+                    PercentageOfResolvedMembers: 3.45m,
+                    PercentageOfCombatTroops: 0.00m
+                } &&
                 liveEnv.Heroes.TotalHeroCount == 3 &&
                 liveEnv.Heroes.Entries.First(h => h.StringId == "main_hero").CultureId == "vlandia" &&
                 liveEnv.Heroes.Entries.First(h => h.StringId == "main_hero").CultureDisplayNameTr == "Vlandiya" &&
