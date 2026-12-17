@@ -22,7 +22,8 @@ public static class WebDashboardApp
         TimeProvider? timeProvider = null,
         int? portOverride = null,
         string? contentRootOverride = null,
-        IGameDataMetadataProvider? metadataProviderOverride = null)
+        IGameDataMetadataProvider? metadataProviderOverride = null,
+        IGameDataRepositoryProvider? repositoryProviderOverride = null)
     {
         var webOptions = new WebApplicationOptions
         {
@@ -51,6 +52,20 @@ public static class WebDashboardApp
         builder.Services.AddSingleton(effectiveOptions);
         builder.Services.AddSingleton(effectiveTimeProvider);
         builder.Services.AddSingleton<SnapshotStore>();
+
+        if (repositoryProviderOverride is not null)
+        {
+            builder.Services.AddSingleton(repositoryProviderOverride);
+        }
+        else if (metadataProviderOverride is GameDataMetadataProvider concreteMetadata)
+        {
+            builder.Services.AddSingleton(concreteMetadata.RepositoryProvider);
+        }
+        else
+        {
+            builder.Services.AddSingleton<IGameDataRepositoryProvider, SharedGameDataRepositoryProvider>();
+        }
+
         if (metadataProviderOverride is not null)
         {
             builder.Services.AddSingleton(metadataProviderOverride);
@@ -59,7 +74,9 @@ public static class WebDashboardApp
         {
             builder.Services.AddSingleton<IGameDataMetadataProvider, GameDataMetadataProvider>();
         }
+
         builder.Services.AddSingleton<IPartyRosterPresentationService, PartyRosterPresentationService>();
+        builder.Services.AddSingleton<ILiveArmyAnalysisService, LiveArmyAnalysisService>();
         builder.Services.AddHostedService<StalenessMonitorService>();
         builder.Services.AddSignalR().AddJsonProtocol(protocol =>
         {
@@ -142,6 +159,12 @@ public static class WebDashboardApp
         {
             httpContext.Response.Headers.CacheControl = "no-store";
             return Results.Ok(presentationService.GetLatestRosterDetails());
+        });
+
+        app.MapGet("/api/snapshot/latest/army-analysis", (HttpContext httpContext, ILiveArmyAnalysisService analysisService) =>
+        {
+            httpContext.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(analysisService.GetLatestArmyAnalysis());
         });
 
         app.MapPost("/api/snapshots", async (

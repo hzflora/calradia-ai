@@ -3,6 +3,10 @@
 
   const EMPTY_PLACEHOLDER = "—";
   const numberFormatter = new Intl.NumberFormat("tr-TR");
+  const decimalFormatter = new Intl.NumberFormat("tr-TR", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  });
   const dateTimeFormatter = new Intl.DateTimeFormat("tr-TR", {
     year: "numeric",
     month: "2-digit",
@@ -19,6 +23,18 @@
   function formatOptionalNumber(value) {
     return typeof value === "number" && Number.isFinite(value)
       ? numberFormatter.format(value)
+      : EMPTY_PLACEHOLDER;
+  }
+
+  function formatOptionalDecimal(value) {
+    return typeof value === "number" && Number.isFinite(value)
+      ? decimalFormatter.format(value)
+      : EMPTY_PLACEHOLDER;
+  }
+
+  function formatPercentage(value) {
+    return typeof value === "number" && Number.isFinite(value)
+      ? `%${decimalFormatter.format(value)}`
       : EMPTY_PLACEHOLDER;
   }
 
@@ -652,6 +668,112 @@
     };
   }
 
+  function resolveAnalysisTabState(analysis, analysisError) {
+    if (analysisError) {
+      return {
+        canShowReport: false,
+        emptyMessage: analysisError,
+        captureTagText: "Analiz alınamadı",
+        captureTagVariant: "disconnected",
+        contextText: "Ordu kompozisyonu analizi yerel sunucudan okunamadı."
+      };
+    }
+
+    if (!analysis) {
+      return {
+        canShowReport: false,
+        emptyMessage: "Aktif kampanya yok.",
+        captureTagText: "Durum bekleniyor",
+        captureTagVariant: "waiting",
+        contextText: "Canlı ordu kompozisyonu analizi (yalnızca düzenli birlikler; esirler hariç)."
+      };
+    }
+
+    switch (analysis.availability) {
+      case "noActiveCampaign":
+        return {
+          canShowReport: false,
+          emptyMessage: "Aktif kampanya yok.",
+          captureTagText: "Aktif kampanya yok",
+          captureTagVariant: "waiting",
+          contextText: "Bannerlord'da kampanya yüklendiğinde ordu analizi burada görünür."
+        };
+      case "notIncludedInSchema":
+        return {
+          canShowReport: false,
+          emptyMessage: "Veri bu snapshot sürümünde bulunmuyor.",
+          captureTagText: `Şema v${analysis.schemaVersion || "?"} · Analiz yok`,
+          captureTagVariant: "waiting",
+          contextText: "Ordu kompozisyonu analizi Contracts v2 ve üzeri birlik verisi gerektirir."
+        };
+      case "rosterUnavailable":
+        return {
+          canShowReport: false,
+          emptyMessage: "Birlik verisi alınamıyor.",
+          captureTagText: "Birlik verisi alınamıyor",
+          captureTagVariant: "disconnected",
+          contextText: "Düzenli birlik listesi bu anlık görüntüde okunamadığı için analiz üretilmedi."
+        };
+      case "gameDataUnavailable":
+        return {
+          canShowReport: false,
+          emptyMessage: "GameData kullanılamıyor.",
+          captureTagText: "GameData eksik",
+          captureTagVariant: "stale",
+          contextText: "Yerel GameData bilgi tabanı yüklenemediği için deterministik ordu analizi yapılamıyor."
+        };
+      case "invalidInput":
+        return {
+          canShowReport: false,
+          emptyMessage: "Analiz hazırlanamadı.",
+          captureTagText: "Analiz hatası",
+          captureTagVariant: "disconnected",
+          contextText: "Birlik giriş verisi doğrulamadan geçemediği için analiz üretilmedi."
+        };
+      case "available": {
+        const isPartial = Boolean(analysis.isPartial);
+        const isStale = Boolean(analysis.isStale);
+        const isEmptyArmy = Boolean(
+          analysis.report &&
+          analysis.report.totals &&
+          analysis.report.totals.totalReportedMembers === 0
+        );
+
+        let tagText = "Tam ve güncel veri";
+        let tagVariant = "connected";
+        if (isPartial && isStale) {
+          tagText = "Kısmi · Güncel değil";
+          tagVariant = "stale";
+        } else if (isPartial) {
+          tagText = "Kısmi birlik verisi";
+          tagVariant = "stale";
+        } else if (isStale) {
+          tagText = "Veri güncel değil";
+          tagVariant = "stale";
+        } else if (isEmptyArmy) {
+          tagText = "Gerçekten boş ordu";
+          tagVariant = "connected";
+        }
+
+        return {
+          canShowReport: Boolean(analysis.report),
+          emptyMessage: "Analiz hazırlanamadı.",
+          captureTagText: tagText,
+          captureTagVariant: tagVariant,
+          contextText: "CalradiaAI.Intelligence deterministik ordu kompozisyonu analizi (yaralılar dahil, esirler hariç)"
+        };
+      }
+      default:
+        return {
+          canShowReport: false,
+          emptyMessage: "Analiz hazırlanamadı.",
+          captureTagText: "Durum belirsiz",
+          captureTagVariant: "disconnected",
+          contextText: "Ordu kompozisyonu analizi durumu doğrulanamadı."
+        };
+    }
+  }
+
   function computeSnapshotFingerprint(serverState) {
     if (!serverState) {
       return "none";
@@ -695,10 +817,12 @@
       tabArmy: doc.getElementById("tabArmy"),
       tabWounded: doc.getElementById("tabWounded"),
       tabPrisoners: doc.getElementById("tabPrisoners"),
+      tabAnalysis: doc.getElementById("tabAnalysis"),
       tabArmyCount: doc.getElementById("tabArmyCount"),
       tabWoundedCount: doc.getElementById("tabWoundedCount"),
       tabPrisonersCount: doc.getElementById("tabPrisonersCount"),
       capturePill: doc.getElementById("rosterCapturePill"),
+      controlsBar: doc.getElementById("rosterControlsBar"),
       searchInput: doc.getElementById("rosterSearchInput"),
       roleFilterWrap: doc.getElementById("rosterRoleFilterWrap"),
       roleFilter: doc.getElementById("rosterRoleFilter"),
@@ -710,14 +834,15 @@
       emptyState: doc.getElementById("rosterEmptyState"),
       tableWrap: doc.getElementById("rosterTableWrap"),
       tableHead: doc.getElementById("rosterTableHead"),
-      tableBody: doc.getElementById("rosterTableBody")
+      tableBody: doc.getElementById("rosterTableBody"),
+      analysisWrap: doc.getElementById("rosterAnalysisWrap")
     };
 
     if (!els.trigger || !els.backdrop || !els.modal) {
       return null;
     }
 
-    const tabs = [els.tabArmy, els.tabWounded, els.tabPrisoners].filter(Boolean);
+    const tabs = [els.tabArmy, els.tabWounded, els.tabPrisoners, els.tabAnalysis].filter(Boolean);
 
     let isOpen = false;
     let activeTab = "army";
@@ -735,6 +860,15 @@
     let fetchInFlight = false;
     let fetchQueued = false;
     let lastFingerprint = null;
+
+    // Independent state for the on-demand Analiz tab
+    let analysisData = null;
+    let analysisError = null;
+    let analysisLoading = false;
+    let analysisInFlight = false;
+    let analysisQueued = false;
+    let analysisRequestSeq = 0;
+    let lastAnalysisFingerprint = null;
 
     function getFocusableElements() {
       if (!els.modal || typeof els.modal.querySelectorAll !== "function") {
@@ -774,7 +908,8 @@
       const tabMap = {
         army: els.tabArmy,
         wounded: els.tabWounded,
-        prisoners: els.tabPrisoners
+        prisoners: els.tabPrisoners,
+        analysis: els.tabAnalysis
       };
       for (let i = 0; i < tabs.length; i += 1) {
         const tabBtn = tabs[i];
@@ -788,11 +923,18 @@
         els.tabPanel.setAttribute("aria-labelledby", tabMap[activeTab].id);
       }
 
-      if (els.roleFilterWrap) {
-        els.roleFilterWrap.hidden = activeTab === "prisoners";
+      const isAnalysis = activeTab === "analysis";
+      if (els.controlsBar) {
+        els.controlsBar.hidden = isAnalysis;
       }
 
-      syncSortOptions();
+      if (els.roleFilterWrap) {
+        els.roleFilterWrap.hidden = isAnalysis || activeTab === "prisoners";
+      }
+
+      if (!isAnalysis) {
+        syncSortOptions();
+      }
     }
 
     function renderHeaderAndFreshness(details) {
@@ -1053,7 +1195,12 @@
         els.tabContext.textContent = tabState.contextText;
       }
 
+      if (els.analysisWrap) {
+        els.analysisWrap.hidden = true;
+      }
+
       if (isLoading && !details) {
+        els.loadingState.textContent = "Birlik detayları yükleniyor…";
         els.loadingState.hidden = false;
         els.emptyState.hidden = true;
         els.tableWrap.hidden = true;
@@ -1197,14 +1344,516 @@
       }
     }
 
+    function createAnalysisBanner(variant, titleText, detailText) {
+      const box = doc.createElement("div");
+      box.className = `analysis-banner analysis-banner--${variant}`;
+      const title = doc.createElement("strong");
+      title.className = "analysis-banner__title";
+      title.textContent = titleText;
+      box.appendChild(title);
+      if (detailText) {
+        const detail = doc.createElement("span");
+        detail.className = "analysis-banner__detail";
+        detail.textContent = detailText;
+        box.appendChild(detail);
+      }
+      return box;
+    }
+
+    function createAnalysisBarRow(labelText, valueText, percentage, fillModifier) {
+      const row = doc.createElement("div");
+      row.className = "analysis-bar-row";
+
+      const meta = doc.createElement("div");
+      meta.className = "analysis-bar-row__meta";
+
+      const name = doc.createElement("span");
+      name.className = "analysis-bar-row__name";
+      name.textContent = labelText;
+      meta.appendChild(name);
+
+      const vals = doc.createElement("span");
+      vals.className = "analysis-bar-row__vals";
+      vals.textContent = valueText;
+      meta.appendChild(vals);
+
+      const track = doc.createElement("div");
+      track.className = "analysis-bar-track";
+
+      const fill = doc.createElement("div");
+      fill.className = fillModifier ? `analysis-bar-fill analysis-bar-fill--${fillModifier}` : "analysis-bar-fill";
+      const clamped = typeof percentage === "number" && Number.isFinite(percentage)
+        ? Math.min(100, Math.max(0, percentage))
+        : 0;
+      if (fill.style) {
+        fill.style.width = `${clamped}%`;
+      }
+      track.appendChild(fill);
+
+      row.appendChild(meta);
+      row.appendChild(track);
+      return row;
+    }
+
+    function createAnalysisCard(titleText, denomText, fullWidth) {
+      const card = doc.createElement("section");
+      card.className = fullWidth ? "analysis-card analysis-card--full" : "analysis-card";
+
+      const head = doc.createElement("div");
+      head.className = "analysis-card__head";
+
+      const h3 = doc.createElement("h3");
+      h3.className = "analysis-card__title";
+      h3.textContent = titleText;
+      head.appendChild(h3);
+
+      if (denomText) {
+        const denom = doc.createElement("span");
+        denom.className = "analysis-card__denom";
+        denom.textContent = denomText;
+        head.appendChild(denom);
+      }
+
+      card.appendChild(head);
+      return card;
+    }
+
+    function renderAnalysisTab() {
+      const tabState = resolveAnalysisTabState(analysisData, analysisError);
+
+      if (els.capturePill) {
+        els.capturePill.className = `telemetry-tag telemetry-tag--${tabState.captureTagVariant}`;
+        els.capturePill.textContent = tabState.captureTagText;
+      }
+      if (els.tabContext) {
+        els.tabContext.textContent = tabState.contextText;
+      }
+      if (els.resultMeta) {
+        els.resultMeta.textContent = analysisData && analysisData.report && analysisData.report.profileState
+          ? analysisData.report.profileState.descriptionTr
+          : "";
+      }
+
+      els.tableWrap.hidden = true;
+
+      if (analysisLoading && !analysisData) {
+        els.loadingState.textContent = "Ordu analizi yükleniyor…";
+        els.loadingState.hidden = false;
+        els.emptyState.hidden = true;
+        if (els.analysisWrap) els.analysisWrap.hidden = true;
+        return;
+      }
+
+      els.loadingState.hidden = true;
+
+      if (!tabState.canShowReport || !els.analysisWrap) {
+        if (els.analysisWrap) els.analysisWrap.hidden = true;
+        els.emptyState.hidden = false;
+        els.emptyState.textContent = tabState.emptyMessage;
+        return;
+      }
+
+      els.emptyState.hidden = true;
+      els.analysisWrap.hidden = false;
+      els.analysisWrap.replaceChildren();
+
+      const report = analysisData.report;
+      const totals = report.totals;
+      const rc = analysisData.rosterContext || {};
+      const gdc = analysisData.gameDataContext || {};
+
+      // 1. Freshness, Partial, Demo, or Empty-Army status banners
+      if (analysisData.isStale) {
+        els.analysisWrap.appendChild(createAnalysisBanner(
+          "warn",
+          "Veri güncel değil",
+          "Son bilinen kampanya verisi üzerinden hesaplandı; güncel Bannerlord durumu garanti edilemez."
+        ));
+      }
+
+      if (analysisData.isPartial) {
+        const capText = typeof rc.capturedTotalCount === "number" && typeof rc.parentTroopCount === "number"
+          ? `Yakalanan ${numberFormatter.format(rc.capturedTotalCount)} / Toplam ${numberFormatter.format(rc.parentTroopCount)} üye analiz edildi.`
+          : "Yalnızca yakalanabilen kayıtlar analiz edildi.";
+        els.analysisWrap.appendChild(createAnalysisBanner(
+          "warn",
+          "Kısmi birlik verisi",
+          `${capText} Tam ordu kompozisyonunu temsil etmeyebilir.`
+        ));
+      }
+
+      if (totals.totalReportedMembers === 0 && !analysisData.isPartial) {
+        els.analysisWrap.appendChild(createAnalysisBanner(
+          "info",
+          "Gerçekten boş ordu",
+          "Ana birlikte 0 üye bildirildi; tüm dağılımlar gerçek sıfır olarak gösteriliyor."
+        ));
+      } else if (!analysisData.isPartial && !analysisData.isStale) {
+        els.analysisWrap.appendChild(createAnalysisBanner(
+          "ok",
+          analysisData.isDemo ? "Tam demo verisi" : "Tam ve güncel veri",
+          analysisData.isDemo
+            ? "Sentetik demo anlık görüntüsü üzerinden deterministik analiz üretildi."
+            : "Tüm düzenli birlik üyeleri eksiksiz yakalandı (yaralılar dahil, esirler hariç)."
+        ));
+      }
+
+      // 2. Compact KPI Summary Grid
+      const kpiGrid = doc.createElement("div");
+      kpiGrid.className = "analysis-kpi-grid";
+
+      const kpis = [
+        {
+          label: "Toplam Üye",
+          value: formatOptionalNumber(totals.totalReportedMembers),
+          sub: `Çözümlenen: ${formatOptionalNumber(totals.resolvedCount)} · Bilinmeyen: ${formatOptionalNumber(totals.unresolvedCount)}`,
+          gold: false
+        },
+        {
+          label: "Savaşçı Birlik",
+          value: formatOptionalNumber(totals.combatTroopCount),
+          sub: "Rol, seviye ve yetenek paydası",
+          gold: false
+        },
+        {
+          label: "Kahraman",
+          value: formatOptionalNumber(totals.heroCount),
+          sub: "Savaşçı paydası dışında · Kültürde dahil",
+          gold: true
+        },
+        {
+          label: "Ağırlıklı Ort. Seviye",
+          value: formatOptionalDecimal(report.tierDistribution.weightedAverageCombatTier),
+          sub: `Kapsam: ${formatPercentage(report.tierDistribution.tierCoveragePercentage)} (${formatOptionalNumber(report.tierDistribution.knownTierCombatTroopCount)}/${formatOptionalNumber(report.tierDistribution.combatTroopDenominator)})`,
+          gold: true
+        }
+      ];
+
+      for (let i = 0; i < kpis.length; i += 1) {
+        const k = doc.createElement("div");
+        k.className = "analysis-kpi";
+
+        const lbl = doc.createElement("span");
+        lbl.className = "analysis-kpi__label";
+        lbl.textContent = kpis[i].label;
+        k.appendChild(lbl);
+
+        const val = doc.createElement("strong");
+        val.className = kpis[i].gold ? "analysis-kpi__value analysis-kpi__value--gold" : "analysis-kpi__value";
+        val.textContent = kpis[i].value;
+        k.appendChild(val);
+
+        const sub = doc.createElement("span");
+        sub.className = "analysis-kpi__sub";
+        sub.textContent = kpis[i].sub;
+        k.appendChild(sub);
+
+        kpiGrid.appendChild(k);
+      }
+      els.analysisWrap.appendChild(kpiGrid);
+
+      // Secondary headcount strip if template/non-combat/obsolete exist
+      if (totals.templateCount > 0 || totals.nonCombatCount > 0 || totals.obsoleteCount > 0) {
+        const otherNote = doc.createElement("p");
+        otherNote.className = "analysis-note";
+        otherNote.textContent = `Diğer çözümlenen sınıflar — Savaş Dışı: ${formatOptionalNumber(totals.nonCombatCount)} · Şablon: ${formatOptionalNumber(totals.templateCount)} · Eski: ${formatOptionalNumber(totals.obsoleteCount)}`;
+        els.analysisWrap.appendChild(otherNote);
+      }
+
+      // 3. Main 2-column analysis cards grid
+      const grid = doc.createElement("div");
+      grid.className = "analysis-grid";
+
+      // 3a. Combat Role Distribution
+      const roleCard = createAnalysisCard(
+        "Savaşçı Rol Dağılımı",
+        report.roleDistribution.denominatorLabelTr,
+        false
+      );
+      const roleList = doc.createElement("div");
+      roleList.className = "analysis-bar-list";
+      const roleEntries = report.roleDistribution.entries || [];
+      for (let i = 0; i < roleEntries.length; i += 1) {
+        const item = roleEntries[i];
+        const valueText = `${formatOptionalNumber(item.count)} · ${formatPercentage(item.percentage)}`;
+        const mod = item.role === "Unknown" ? "muted" : (item.count > 0 ? "" : "muted");
+        roleList.appendChild(createAnalysisBarRow(item.roleLabelTr || item.role, valueText, item.percentage, mod));
+      }
+      roleCard.appendChild(roleList);
+      grid.appendChild(roleCard);
+
+      // 3b. Culture Distribution
+      const cultureCard = createAnalysisCard(
+        "Kültür Dağılımı",
+        report.cultureDistribution.primaryDenominatorLabelTr,
+        false
+      );
+      const cultureList = doc.createElement("div");
+      cultureList.className = "analysis-bar-list";
+      const cultureEntries = report.cultureDistribution.entries || [];
+      if (cultureEntries.length === 0) {
+        const emptyCult = doc.createElement("span");
+        emptyCult.className = "analysis-card__denom";
+        emptyCult.textContent = "Çözümlenen kültür kaydı bulunmuyor.";
+        cultureList.appendChild(emptyCult);
+      } else {
+        for (let i = 0; i < cultureEntries.length; i += 1) {
+          const c = cultureEntries[i];
+          const label = c.displayNameTr || c.cultureId || "Bilinmiyor / Eksik";
+          const valueText = `${formatOptionalNumber(c.totalResolvedCount)} · ${formatPercentage(c.percentageOfResolvedMembers)}`;
+          const mod = c.isUnknownOrMissing ? "muted" : "silver";
+          cultureList.appendChild(createAnalysisBarRow(label, valueText, c.percentageOfResolvedMembers, mod));
+        }
+      }
+      cultureCard.appendChild(cultureList);
+      grid.appendChild(cultureCard);
+
+      // 3c. Tier Distribution
+      const tierCard = createAnalysisCard(
+        "Seviye (Tier) Dağılımı",
+        `Savaşçı paydası: ${formatOptionalNumber(report.tierDistribution.combatTroopDenominator)} (Kahramanlar hariç)`,
+        false
+      );
+      const tierSummaryRow = doc.createElement("div");
+      tierSummaryRow.className = "analysis-tier-summary";
+      const tierStats = [
+        { label: "Ağırlıklı Ortalama", value: formatOptionalDecimal(report.tierDistribution.weightedAverageCombatTier) },
+        { label: "Seviye Kapsamı", value: formatPercentage(report.tierDistribution.tierCoveragePercentage) },
+        { label: "Seviyesi Eksik", value: formatOptionalNumber(report.tierDistribution.missingTierCombatTroopCount) }
+      ];
+      for (let i = 0; i < tierStats.length; i += 1) {
+        const st = doc.createElement("div");
+        st.className = "analysis-mini-stat";
+        const sl = doc.createElement("span");
+        sl.className = "analysis-mini-stat__label";
+        sl.textContent = tierStats[i].label;
+        const sv = doc.createElement("strong");
+        sv.className = "analysis-mini-stat__value";
+        sv.textContent = tierStats[i].value;
+        st.appendChild(sl);
+        st.appendChild(sv);
+        tierSummaryRow.appendChild(st);
+      }
+      tierCard.appendChild(tierSummaryRow);
+
+      const tierList = doc.createElement("div");
+      tierList.className = "analysis-bar-list";
+      const tierBuckets = report.tierDistribution.countsByTier || [];
+      if (tierBuckets.length === 0) {
+        const noTier = doc.createElement("span");
+        noTier.className = "analysis-card__denom";
+        noTier.textContent = "Seviye bilgisi olan savaşçı birlik bulunmuyor.";
+        tierList.appendChild(noTier);
+      } else {
+        for (let i = 0; i < tierBuckets.length; i += 1) {
+          const b = tierBuckets[i];
+          tierList.appendChild(createAnalysisBarRow(
+            `Seviye ${b.tier}`,
+            `${formatOptionalNumber(b.count)} · ${formatPercentage(b.percentageOfCombatTroops)}`,
+            b.percentageOfCombatTroops,
+            ""
+          ));
+        }
+      }
+      tierCard.appendChild(tierList);
+      grid.appendChild(tierCard);
+
+      // 3d. Equipment Capabilities (Overlapping)
+      const capCard = createAnalysisCard(
+        "Ekipman Yetenekleri",
+        `Savaşçı paydası: ${formatOptionalNumber(report.equipmentCapabilities.combatTroopDenominator)}`,
+        false
+      );
+      const overlapNote = doc.createElement("p");
+      overlapNote.className = "analysis-note";
+      overlapNote.textContent = report.equipmentCapabilities.overlapNoticeTr
+        || "Bu kategoriler birbirini dışlamaz. Bir asker birden fazla ekipman yeteneğine dahil olabilir.";
+      capCard.appendChild(overlapNote);
+
+      const capGrid = doc.createElement("div");
+      capGrid.className = "analysis-cap-grid";
+      const capItems = report.equipmentCapabilities.items || [];
+      for (let i = 0; i < capItems.length; i += 1) {
+        const cap = capItems[i];
+        capGrid.appendChild(createAnalysisBarRow(
+          cap.labelTr || cap.key,
+          `${formatOptionalNumber(cap.count)} · ${formatPercentage(cap.percentage)}`,
+          cap.percentage,
+          cap.count > 0 ? "silver" : "muted"
+        ));
+      }
+      capCard.appendChild(capGrid);
+      grid.appendChild(capCard);
+
+      // 3e. Runtime Heroes & Breakdown Highlights (when Heroes present)
+      const heroRows = (report.troopBreakdown || []).filter((b) => b && b.kind === "Hero");
+      if (heroRows.length > 0) {
+        const heroCard = createAnalysisCard(
+          "Çalışma Zamanı Kahramanları",
+          `${formatOptionalNumber(heroRows.length)} kahraman · Kültür dağılımına dahil, savaşçı paydası dışında`,
+          true
+        );
+        const heroList = doc.createElement("ul");
+        heroList.className = "analysis-diag-list";
+        for (let i = 0; i < heroRows.length; i += 1) {
+          const h = heroRows[i];
+          const li = doc.createElement("li");
+          li.className = "analysis-diag-item";
+          const mainText = doc.createElement("span");
+          const cult = h.cultureDisplayNameTr || "Bilinmiyor / Eksik";
+          mainText.textContent = `${h.displayName || h.stringId} · ${h.kindLabelTr || "Kahraman"} · ${h.roleLabelTr || "Özel"} · Kültür: ${cult}`;
+          const codeSpan = doc.createElement("span");
+          codeSpan.className = "analysis-diag-code";
+          codeSpan.textContent = h.stringId;
+          li.appendChild(mainText);
+          li.appendChild(codeSpan);
+          heroList.appendChild(li);
+        }
+        heroCard.appendChild(heroList);
+        grid.appendChild(heroCard);
+      }
+
+      // 3f. Data Quality & Diagnostics
+      const allDiags = [];
+      const capDiags = rc.captureDiagnostics || [];
+      for (let i = 0; i < capDiags.length; i += 1) {
+        allDiags.push({
+          severity: "Warning",
+          code: capDiags[i].code,
+          descriptionTr: capDiags[i].descriptionTr
+        });
+      }
+      const repDiags = report.diagnostics || [];
+      for (let i = 0; i < repDiags.length; i += 1) {
+        allDiags.push(repDiags[i]);
+      }
+
+      const diagCard = createAnalysisCard(
+        "Veri Kalitesi ve Tanılar",
+        allDiags.length === 0 ? "Sorun saptanmadı" : `${formatOptionalNumber(allDiags.length)} bildirim`,
+        true
+      );
+      if (allDiags.length === 0) {
+        const cleanMsg = doc.createElement("span");
+        cleanMsg.className = "analysis-card__denom";
+        cleanMsg.textContent = "Tüm yakalanan birlik kayıtları tutarlı biçimde çözümlendi.";
+        diagCard.appendChild(cleanMsg);
+      } else {
+        const diagUl = doc.createElement("ul");
+        diagUl.className = "analysis-diag-list";
+        for (let i = 0; i < allDiags.length; i += 1) {
+          const d = allDiags[i];
+          const li = doc.createElement("li");
+          const sevLower = (d.severity || "info").toLowerCase();
+          li.className = sevLower === "warning"
+            ? "analysis-diag-item analysis-diag-item--warning"
+            : sevLower === "error"
+              ? "analysis-diag-item analysis-diag-item--error"
+              : "analysis-diag-item";
+
+          const desc = doc.createElement("span");
+          desc.textContent = d.descriptionTr || d.code || "";
+          const codeEl = doc.createElement("span");
+          codeEl.className = "analysis-diag-code";
+          codeEl.textContent = d.code || "";
+
+          li.appendChild(desc);
+          li.appendChild(codeEl);
+          diagUl.appendChild(li);
+        }
+        diagCard.appendChild(diagUl);
+      }
+      grid.appendChild(diagCard);
+
+      els.analysisWrap.appendChild(grid);
+
+      // 4. Snapshot freshness, capture completeness, and GameData provenance footer
+      const footer = doc.createElement("div");
+      footer.className = "analysis-meta-footer";
+
+      const left = doc.createElement("span");
+      const capturedText = analysisData.capturedAtUtc
+        ? dateTimeFormatter.format(new Date(analysisData.capturedAtUtc))
+        : EMPTY_PLACEHOLDER;
+      left.textContent = `Şema v${analysisData.schemaVersion || "?"} · Yakalama: ${rc.captureStatus || EMPTY_PLACEHOLDER} · Analiz edilen: ${formatOptionalNumber(rc.analyzedMemberCount)} (Yaralı dahil: ${formatOptionalNumber(rc.capturedWoundedCount)}) · Zaman: ${capturedText}`;
+
+      const right = doc.createElement("span");
+      right.textContent = gdc.gameDataVersion
+        ? `GameData ${gdc.gameDataVersion} · ${report.profileState.descriptionTr}`
+        : report.profileState.descriptionTr;
+
+      footer.appendChild(left);
+      footer.appendChild(right);
+      els.analysisWrap.appendChild(footer);
+    }
+
     function renderViewer() {
       if (!isOpen) return;
       syncTabsUi();
       renderHeaderAndFreshness(currentDetails);
       renderSummaryMetrics(currentDetails);
-      const tabState = resolveTabState(currentDetails, activeTab);
-      renderNotices(currentDetails, tabState);
-      renderActiveTable(currentDetails, tabState);
+      if (activeTab === "analysis") {
+        renderNotices(currentDetails, null);
+        renderAnalysisTab();
+      } else {
+        const tabState = resolveTabState(currentDetails, activeTab);
+        renderNotices(currentDetails, tabState);
+        renderActiveTable(currentDetails, tabState);
+      }
+    }
+
+    async function refreshAnalysis() {
+      if (!isOpen || activeTab !== "analysis") return;
+      if (analysisInFlight) {
+        analysisQueued = true;
+        return;
+      }
+
+      const reqSeq = ++analysisRequestSeq;
+      const requestedFingerprint = lastFingerprint;
+      analysisInFlight = true;
+      analysisLoading = true;
+      analysisError = null;
+      if (!analysisData) {
+        renderViewer();
+      }
+
+      try {
+        const response = await fetchFn("/api/snapshot/latest/army-analysis", { cache: "no-store" });
+        if (reqSeq !== analysisRequestSeq || !isOpen) {
+          return;
+        }
+        if (!response || !response.ok) {
+          analysisError = "Analiz hazırlanamadı.";
+        } else {
+          const payload = await response.json();
+          if (reqSeq !== analysisRequestSeq || !isOpen) {
+            return;
+          }
+          analysisData = payload;
+          analysisError = null;
+          lastAnalysisFingerprint = requestedFingerprint;
+        }
+      } catch {
+        if (reqSeq !== analysisRequestSeq || !isOpen) {
+          return;
+        }
+        analysisError = "Analiz hazırlanamadı.";
+      } finally {
+        if (reqSeq === analysisRequestSeq) {
+          analysisInFlight = false;
+          analysisLoading = false;
+          if (isOpen && activeTab === "analysis") {
+            renderViewer();
+          }
+          if (analysisQueued && isOpen && activeTab === "analysis") {
+            analysisQueued = false;
+            await refreshAnalysis();
+          } else {
+            analysisQueued = false;
+          }
+        }
+      }
     }
 
     async function refreshDetails() {
@@ -1261,12 +1910,19 @@
         els.modal.focus();
       }
       void refreshDetails();
+      if (activeTab === "analysis") {
+        void refreshAnalysis();
+      }
     }
 
     function closeModal() {
       if (!isOpen) return;
       isOpen = false;
       fetchQueued = false;
+      analysisRequestSeq += 1;
+      analysisInFlight = false;
+      analysisQueued = false;
+      analysisLoading = false;
       els.backdrop.hidden = true;
       els.trigger.setAttribute("aria-expanded", "false");
       if (doc.body && doc.body.classList) {
@@ -1278,15 +1934,30 @@
     }
 
     function selectTab(nextTab, moveFocus) {
-      if (nextTab !== "army" && nextTab !== "wounded" && nextTab !== "prisoners") {
+      if (nextTab !== "army" && nextTab !== "wounded" && nextTab !== "prisoners" && nextTab !== "analysis") {
         return;
       }
+      const prevTab = activeTab;
+      if (prevTab === "analysis" && nextTab !== "analysis" && analysisInFlight) {
+        // Safely invalidate obsolete in-flight analysis request when leaving Analiz tab
+        analysisRequestSeq += 1;
+        analysisInFlight = false;
+        analysisQueued = false;
+        analysisLoading = false;
+      }
+
       activeTab = nextTab;
       renderViewer();
       if (moveFocus) {
         const target = tabs.find((t) => t.getAttribute("data-tab") === nextTab);
         if (target && typeof target.focus === "function") {
           target.focus();
+        }
+      }
+
+      if (isOpen && nextTab === "analysis") {
+        if (!analysisData || analysisError || lastAnalysisFingerprint !== lastFingerprint) {
+          void refreshAnalysis();
         }
       }
     }
@@ -1390,9 +2061,15 @@
         const nextFingerprint = computeSnapshotFingerprint(serverState);
         const changed = nextFingerprint !== lastFingerprint;
         lastFingerprint = nextFingerprint;
+        if (changed) {
+          lastAnalysisFingerprint = null;
+        }
         if (!isOpen) return;
         if (changed) {
           void refreshDetails();
+          if (activeTab === "analysis") {
+            void refreshAnalysis();
+          }
         } else {
           renderHeaderAndFreshness(currentDetails);
         }
@@ -1409,6 +2086,8 @@
     EMPTY_PLACEHOLDER,
     formatOptionalText,
     formatOptionalNumber,
+    formatOptionalDecimal,
+    formatPercentage,
     formatGameState,
     formatSource,
     formatSourceKind,
@@ -1422,6 +2101,7 @@
     filterAndSortRegularEntries,
     filterAndSortPrisonerEntries,
     resolveTabState,
+    resolveAnalysisTabState,
     computeSnapshotFingerprint,
     createRosterViewer
   };

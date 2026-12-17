@@ -37,8 +37,11 @@ public sealed class PartyCompositionAnalyzer : IArmyCompositionAnalyzer
         var dataQualityDiagnostics = new List<DataQualityDiagnostic>();
         var profileDiagnostics = new List<ProfileDiagnostic>();
 
-        // 1. Validate & aggregate duplicate canonical StringIds with checked arithmetic
-        var aggregatedCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        // 1. Validate & aggregate duplicate canonical StringIds with checked arithmetic.
+        // Separate runtime Hero entries from non-Hero entries sharing the same StringId so
+        // mixed inputs never silently contaminate one another.
+        var aggregatedBuckets = new Dictionary<AggregationKey, AggregatedEntry>(AggregationKeyComparer.Instance);
+        var seenStringIdModes = new Dictionary<string, (bool HasHero, bool HasNonHero)>(StringComparer.Ordinal);
         if (request.Entries is null)
         {
             validationErrors.Add(new InputValidationError(
@@ -86,11 +89,20 @@ public sealed class PartyCompositionAnalyzer : IArmyCompositionAnalyzer
                 }
 
                 var id = entry.TroopStringId;
-                if (aggregatedCounts.TryGetValue(id, out var existing))
+                var isRuntimeHero = entry.IsRuntimeHero;
+                var normalizedName = isRuntimeHero ? NormalizeOptionalText(entry.RuntimeDisplayName) : null;
+                var normalizedCulture = isRuntimeHero ? NormalizeOptionalText(entry.RuntimeCultureId) : null;
+
+                seenStringIdModes.TryGetValue(id, out var mode);
+                seenStringIdModes[id] = (mode.HasHero || isRuntimeHero, mode.HasNonHero || !isRuntimeHero);
+
+                var key = new AggregationKey(id, isRuntimeHero);
+                if (aggregatedBuckets.TryGetValue(key, out var existing))
                 {
+                    int mergedCount;
                     try
                     {
-                        aggregatedCounts[id] = checked(existing + entry.Count);
+                        mergedCount = checked(existing.Count + entry.Count);
                     }
                     catch (OverflowException)
                     {
@@ -99,13 +111,81 @@ public sealed class PartyCompositionAnalyzer : IArmyCompositionAnalyzer
                             Message: $"Aggregating duplicate roster entries for '{id}' exceeded Int32.MaxValue.",
                             EntryIndex: i,
                             TroopStringId: id));
+                        continue;
                     }
+
+                    var mergedName = existing.RuntimeDisplayName;
+                    var mergedCulture = existing.RuntimeCultureId;
+                    var hasNameConflict = existing.HasNameConflict;
+                    var hasCultureConflict = existing.HasCultureConflict;
+
+                    if (isRuntimeHero)
+                    {
+                        if (!hasNameConflict)
+                        {
+                            if (existing.RuntimeDisplayName is not null &&
+                                normalizedName is not null &&
+                                !string.Equals(existing.RuntimeDisplayName, normalizedName, StringComparison.Ordinal))
+                            {
+                                hasNameConflict = true;
+                                mergedName = null;
+                            }
+                            else if (existing.RuntimeDisplayName is null && normalizedName is not null)
+                            {
+                                mergedName = normalizedName;
+                            }
+                        }
+
+                        if (!hasCultureConflict)
+                        {
+                            if (existing.RuntimeCultureId is not null &&
+                                normalizedCulture is not null &&
+                                !string.Equals(existing.RuntimeCultureId, normalizedCulture, StringComparison.Ordinal))
+                            {
+                                hasCultureConflict = true;
+                                mergedCulture = null;
+                            }
+                            else if (existing.RuntimeCultureId is null && normalizedCulture is not null)
+                            {
+                                mergedCulture = normalizedCulture;
+                            }
+                        }
+                    }
+
+                    aggregatedBuckets[key] = new AggregatedEntry(
+                        Count: mergedCount,
+                        RuntimeDisplayName: mergedName,
+                        RuntimeCultureId: mergedCulture,
+                        HasNameConflict: hasNameConflict,
+                        HasCultureConflict: hasCultureConflict);
                 }
                 else
                 {
-                    aggregatedCounts[id] = entry.Count;
+                    aggregatedBuckets[key] = new AggregatedEntry(
+                        Count: entry.Count,
+                        RuntimeDisplayName: normalizedName,
+                        RuntimeCultureId: normalizedCulture,
+                        HasNameConflict: false,
+                        HasCultureConflict: false);
                 }
             }
+        }
+
+        // Record explicit diagnostics when mixed runtime Hero and non-Hero entries share a StringId.
+        foreach (var mixedId in seenStringIdModes
+                     .Where(kv => kv.Value.HasHero && kv.Value.HasNonHero)
+                     .Select(kv => kv.Key)
+                     .OrderBy(id => id, StringComparer.Ordinal))
+        {
+            var heroBucketCount = aggregatedBuckets.TryGetValue(new AggregationKey(mixedId, true), out var hb) ? hb.Count : 0;
+            var nonHeroBucketCount = aggregatedBuckets.TryGetValue(new AggregationKey(mixedId, false), out var nhb) ? nhb.Count : 0;
+            var affected = TryCheckedAdd(ref heroBucketCount, nonHeroBucketCount) ? heroBucketCount : int.MaxValue;
+            dataQualityDiagnostics.Add(new DataQualityDiagnostic(
+                Severity: AnalysisDiagnosticSeverity.Warning,
+                Code: "MixedRuntimeHeroAndNonHeroStringId",
+                Message: $"Troop StringId '{mixedId}' appeared as both a runtime Hero and a non-Hero entry; buckets were kept separate to avoid metadata contamination.",
+                AffectedCount: affected,
+                TroopStringId: mixedId));
         }
 
         // 2. Accumulate totals, distributions, and breakdowns with checked arithmetic
@@ -148,12 +228,16 @@ public sealed class PartyCompositionAnalyzer : IArmyCompositionAnalyzer
         var twoHandedCount = 0;
         var throwingCount = 0;
 
-        var breakdown = new List<TroopBreakdownEntry>(aggregatedCounts.Count);
+        var breakdown = new List<TroopBreakdownEntry>(aggregatedBuckets.Count);
 
-        foreach (var pair in aggregatedCounts.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+        foreach (var pair in aggregatedBuckets
+                     .OrderBy(kv => kv.Key.TroopStringId, StringComparer.Ordinal)
+                     .ThenBy(kv => kv.Key.IsRuntimeHero ? 0 : 1))
         {
-            var stringId = pair.Key;
-            var count = pair.Value;
+            var stringId = pair.Key.TroopStringId;
+            var isRuntimeHero = pair.Key.IsRuntimeHero;
+            var bucket = pair.Value;
+            var count = bucket.Count;
 
             if (!TryCheckedAdd(ref totalReported, count))
             {
@@ -161,6 +245,83 @@ public sealed class PartyCompositionAnalyzer : IArmyCompositionAnalyzer
                     Code: "RosterTotalOverflow",
                     Message: $"Total reported roster count exceeded Int32.MaxValue while adding '{stringId}' (count={count}).",
                     TroopStringId: stringId));
+                continue;
+            }
+
+            if (isRuntimeHero)
+            {
+                // Runtime Heroes are always resolved as Heroes regardless of static GameData presence,
+                // never enter combat role/tier/capability denominators, and strictly use RuntimeCultureId
+                // with zero fallback to static GameData Hero culture.
+                resolvedCount = checked(resolvedCount + count);
+                heroCount = checked(heroCount + count);
+
+                if (bucket.HasNameConflict)
+                {
+                    dataQualityDiagnostics.Add(new DataQualityDiagnostic(
+                        Severity: AnalysisDiagnosticSeverity.Warning,
+                        Code: "RuntimeHeroNameConflict",
+                        Message: $"Duplicate runtime Hero entries for '{stringId}' had conflicting runtime display names; fell back deterministically without selecting an arbitrary name.",
+                        AffectedCount: count,
+                        TroopStringId: stringId));
+                }
+
+                if (bucket.HasCultureConflict)
+                {
+                    dataQualityDiagnostics.Add(new DataQualityDiagnostic(
+                        Severity: AnalysisDiagnosticSeverity.Warning,
+                        Code: "RuntimeHeroCultureConflict",
+                        Message: $"Duplicate runtime Hero entries for '{stringId}' had conflicting runtime culture IDs; culture marked unknown/missing without falling back to static GameData.",
+                        AffectedCount: count,
+                        TroopStringId: stringId));
+                }
+
+                var staticHero = _repository.GetById(stringId);
+                string resolvedHeroName;
+                if (!string.IsNullOrWhiteSpace(bucket.RuntimeDisplayName))
+                {
+                    resolvedHeroName = bucket.RuntimeDisplayName;
+                }
+                else if (staticHero is not null)
+                {
+                    resolvedHeroName = _repository.GetLocalizedName(staticHero.StringId, languageCode);
+                }
+                else
+                {
+                    resolvedHeroName = stringId;
+                }
+
+                var heroCultureId = bucket.RuntimeCultureId;
+                if (string.IsNullOrWhiteSpace(heroCultureId))
+                {
+                    missingCultureResolved = checked(missingCultureResolved + count);
+                    if (!bucket.HasCultureConflict)
+                    {
+                        dataQualityDiagnostics.Add(new DataQualityDiagnostic(
+                            Severity: AnalysisDiagnosticSeverity.Info,
+                            Code: "MissingRuntimeHeroCulture",
+                            Message: $"Runtime Hero '{stringId}' (count={count}) had no runtime culture ID and was placed in the unknown/missing culture bucket without static fallback.",
+                            AffectedCount: count,
+                            TroopStringId: stringId));
+                    }
+                }
+                else
+                {
+                    cultureTotals.TryGetValue(heroCultureId, out var cur);
+                    cultureTotals[heroCultureId] = (
+                        checked(cur.Resolved + count),
+                        cur.Combat);
+                }
+
+                breakdown.Add(new TroopBreakdownEntry(
+                    StringId: stringId,
+                    LocalizedName: resolvedHeroName,
+                    Count: count,
+                    IsResolved: true,
+                    Kind: TroopKind.Hero,
+                    Role: TroopRole.Special,
+                    CultureId: heroCultureId,
+                    Tier: null));
                 continue;
             }
 
@@ -428,6 +589,7 @@ public sealed class PartyCompositionAnalyzer : IArmyCompositionAnalyzer
             .ThenByDescending(b => b.Tier ?? int.MinValue)
             .ThenBy(b => b.LocalizedName ?? string.Empty, StringComparer.OrdinalIgnoreCase)
             .ThenBy(b => b.StringId, StringComparer.Ordinal)
+            .ThenBy(b => b.Kind == TroopKind.Hero ? 0 : 1)
             .ToArray();
 
         // 4. Optional configurable profile evaluation
@@ -590,6 +752,38 @@ public sealed class PartyCompositionAnalyzer : IArmyCompositionAnalyzer
 
         return Math.Round((decimal)count * 100m / denominator, 2, MidpointRounding.AwayFromZero);
     }
+
+    private static string? NormalizeOptionalText(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var trimmed = value.Trim();
+        return trimmed.Length > 0 ? trimmed : null;
+    }
+
+    private readonly record struct AggregationKey(string TroopStringId, bool IsRuntimeHero);
+
+    private sealed class AggregationKeyComparer : IEqualityComparer<AggregationKey>
+    {
+        public static readonly AggregationKeyComparer Instance = new();
+
+        public bool Equals(AggregationKey x, AggregationKey y) =>
+            x.IsRuntimeHero == y.IsRuntimeHero &&
+            string.Equals(x.TroopStringId, y.TroopStringId, StringComparison.Ordinal);
+
+        public int GetHashCode(AggregationKey obj) =>
+            HashCode.Combine(StringComparer.Ordinal.GetHashCode(obj.TroopStringId), obj.IsRuntimeHero);
+    }
+
+    private readonly record struct AggregatedEntry(
+        int Count,
+        string? RuntimeDisplayName,
+        string? RuntimeCultureId,
+        bool HasNameConflict,
+        bool HasCultureConflict);
 
     private static bool TryCheckedAdd(ref int accumulator, int delta)
     {

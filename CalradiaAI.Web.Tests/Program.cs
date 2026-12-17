@@ -26,6 +26,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Web-4 roster-details sunum API'si, GameData metadata çözümleme, V1/V2/V3 uyumluluğu ve güvenlik kontrolleri", () => RosterPresentationTests.RunAllAsync(webContentRoot)),
     ("Web-4.1 V4 çalışma zamanı kahraman kimliği, öncelik sırası, SignalR ve geriye dönük uyumluluk testleri", () => HeroIdentityPresentationTests.RunAllAsync(webContentRoot)),
     ("V5 çalışma zamanı kahraman kültürü, Özel rol kuralı, statik fallback yokluğu, SignalR ve V1-V4 uyumluluk testleri (A-H)", () => HeroCultureV5PresentationTests.RunAllAsync(webContentRoot)),
+    ("Faz 6 canlı ordu analizi, paylaşılan singleton GameData repository, 29 kişilik gerçek kayıt fikstürü, Partial/Stale/Unavailable ve güvenlik testleri", () => LiveArmyAnalysisTests.RunAllAsync(webContentRoot)),
     ("Sunucu yeniden başlatmada SignalR kopma ve yeniden bağlanma", () => CheckSignalRDisconnectAndReconnect(webContentRoot)),
     ("Yerel olmayan Host ve Origin başlıklarının reddedilmesi", () => CheckLoopbackHostAndOriginGuards(webContentRoot))
 };
@@ -987,6 +988,7 @@ sealed class RunningDashboard : IAsyncDisposable
 {
     private readonly Microsoft.AspNetCore.Builder.WebApplication _app;
     public Uri BaseUri { get; }
+    public IServiceProvider Services => _app.Services;
 
     private RunningDashboard(Microsoft.AspNetCore.Builder.WebApplication app, Uri baseUri)
     {
@@ -999,7 +1001,8 @@ sealed class RunningDashboard : IAsyncDisposable
         TimeProvider timeProvider,
         DashboardOptions? options = null,
         int portOverride = 0,
-        IGameDataMetadataProvider? metadataProviderOverride = null)
+        IGameDataMetadataProvider? metadataProviderOverride = null,
+        IGameDataRepositoryProvider? repositoryProviderOverride = null)
     {
         var app = WebDashboardApp.Create(
             args: ["--logging:loglevel:default=Warning"],
@@ -1007,7 +1010,8 @@ sealed class RunningDashboard : IAsyncDisposable
             timeProvider: timeProvider,
             portOverride: portOverride,
             contentRootOverride: contentRoot,
-            metadataProviderOverride: metadataProviderOverride);
+            metadataProviderOverride: metadataProviderOverride,
+            repositoryProviderOverride: repositoryProviderOverride);
 
         await app.StartAsync();
         var addresses = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses;

@@ -1,8 +1,5 @@
 using CalradiaAI.GameData.Models;
 using CalradiaAI.GameData.Queries;
-using CalradiaAI.GameData.Storage;
-using CalradiaAI.Web.Models;
-using Microsoft.Extensions.Logging;
 
 namespace CalradiaAI.Web.Services;
 
@@ -26,10 +23,9 @@ public interface IGameDataMetadataProvider
 }
 
 /// <summary>
-/// Singleton in-memory troop metadata resolver backed by a single load of the generated
-/// <c>gamedata.json</c> dataset and <see cref="ITroopRepository"/>.
-/// Never invokes extraction, never exposes the raw JSON file, and degrades gracefully
-/// if the dataset is missing or unreadable.
+/// Singleton in-memory troop and culture metadata resolver backed by the shared
+/// <see cref="IGameDataRepositoryProvider"/> singleton. Never performs its own disk load
+/// and shares the exact same <see cref="ITroopRepository"/> instance with live army analysis.
 /// </summary>
 public sealed class GameDataMetadataProvider : IGameDataMetadataProvider
 {
@@ -53,87 +49,40 @@ public sealed class GameDataMetadataProvider : IGameDataMetadataProvider
         ["vlandia"] = "Vlandiya"
     };
 
-    private readonly ITroopRepository? _repository;
-    private readonly HashSet<string> _turkishLocalizedIds;
+    private readonly IGameDataRepositoryProvider _repositoryProvider;
 
-    public bool IsAvailable => _repository is not null;
-    public string? StatusCode { get; }
-    public string? GameDataVersion => _repository?.Manifest.GameVersion;
+    internal IGameDataRepositoryProvider RepositoryProvider => _repositoryProvider;
+    internal ITroopRepository? SharedRepository => _repositoryProvider.Repository;
 
-    public GameDataMetadataProvider(
-        DashboardOptions options,
-        ILogger<GameDataMetadataProvider> logger)
+    public bool IsAvailable => _repositoryProvider.IsAvailable;
+    public string? StatusCode => _repositoryProvider.StatusCode;
+    public string? GameDataVersion => _repositoryProvider.GameDataVersion;
+
+    public GameDataMetadataProvider(IGameDataRepositoryProvider repositoryProvider)
     {
-        _turkishLocalizedIds = new HashSet<string>(StringComparer.Ordinal);
-
-        var datasetPath = ResolveDatasetPath(options);
-        if (string.IsNullOrWhiteSpace(datasetPath) || !File.Exists(datasetPath))
-        {
-            StatusCode = "GameDataDatasetNotFound";
-            logger.LogWarning(
-                "GameData dataset was not found at expected local path. Roster viewer will fall back to canonical StringIds without troop metadata.");
-            return;
-        }
-
-        try
-        {
-            var dataset = GameDataStore.Load(datasetPath);
-            _repository = new TroopRepository(dataset, defaultSortLanguage: "tr");
-            IndexTurkishLocalizationPresence(dataset);
-            StatusCode = null;
-
-            logger.LogInformation(
-                "Loaded GameData metadata repository once ({TroopCount} troops, {CultureCount} cultures, gameVersion={GameVersion}).",
-                _repository.Count,
-                _repository.GetAllCultures().Count,
-                _repository.Manifest.GameVersion);
-        }
-        catch (Exception ex)
-        {
-            _repository = null;
-            StatusCode = "GameDataDatasetLoadFailed";
-            logger.LogWarning(
-                ex,
-                "Failed to load local GameData dataset. Roster viewer will run in fallback mode with unresolved metadata.");
-        }
-    }
-
-    internal GameDataMetadataProvider(
-        ITroopRepository? repository,
-        IEnumerable<string>? turkishLocalizedTroopIds = null,
-        string? statusCode = null)
-    {
-        _repository = repository;
-        StatusCode = repository is null ? (statusCode ?? "GameDataDatasetNotFound") : null;
-        _turkishLocalizedIds = turkishLocalizedTroopIds is not null
-            ? new HashSet<string>(turkishLocalizedTroopIds, StringComparer.Ordinal)
-            : new HashSet<string>(StringComparer.Ordinal);
+        _repositoryProvider = repositoryProvider ?? throw new ArgumentNullException(nameof(repositoryProvider));
     }
 
     public static GameDataMetadataProvider FromDataset(GameDataDataset dataset)
     {
         ArgumentNullException.ThrowIfNull(dataset);
-        var repo = new TroopRepository(dataset, defaultSortLanguage: "tr");
-        var trIds = dataset.Localizations
-            .Where(l => string.Equals(l.LanguageCode, "tr", StringComparison.OrdinalIgnoreCase) &&
-                        !string.IsNullOrWhiteSpace(l.DisplayName))
-            .Select(l => l.StringId);
-        return new GameDataMetadataProvider(repo, trIds);
+        return new GameDataMetadataProvider(SharedGameDataRepositoryProvider.FromDataset(dataset));
     }
 
     public ResolvedTroopMetadata ResolveTroop(string troopStringId)
     {
-        if (_repository is null || string.IsNullOrEmpty(troopStringId))
+        var repository = _repositoryProvider.Repository;
+        if (repository is null || string.IsNullOrEmpty(troopStringId))
         {
             return CreateUnresolved(troopStringId ?? string.Empty);
         }
 
-        if (!_repository.TryGetById(troopStringId, out var troop) || troop is null)
+        if (!repository.TryGetById(troopStringId, out var troop) || troop is null)
         {
             return CreateUnresolved(troopStringId);
         }
 
-        var displayName = _repository.TryGetLocalizedName(troopStringId, "tr");
+        var displayName = repository.TryGetLocalizedName(troopStringId, "tr");
         if (string.IsNullOrWhiteSpace(displayName))
         {
             displayName = !string.IsNullOrWhiteSpace(troop.FallbackNameEn)
@@ -141,7 +90,7 @@ public sealed class GameDataMetadataProvider : IGameDataMetadataProvider
                 : troop.StringId;
         }
 
-        var hasTr = _turkishLocalizedIds.Contains(troop.StringId);
+        var hasTr = _repositoryProvider.HasTurkishLocalization(troop.StringId);
         var cultureDisplayName = ResolveCultureDisplayName(troop.CultureId);
 
         return new ResolvedTroopMetadata(
@@ -153,30 +102,6 @@ public sealed class GameDataMetadataProvider : IGameDataMetadataProvider
             CultureId: troop.CultureId,
             CultureDisplayName: cultureDisplayName,
             Tier: troop.DerivedBaseTier);
-    }
-
-    private void IndexTurkishLocalizationPresence(GameDataDataset dataset)
-    {
-        foreach (var loc in dataset.Localizations)
-        {
-            if (!string.IsNullOrWhiteSpace(loc.StringId) &&
-                string.Equals(loc.LanguageCode, "tr", StringComparison.OrdinalIgnoreCase) &&
-                !string.IsNullOrWhiteSpace(loc.DisplayName))
-            {
-                _turkishLocalizedIds.Add(loc.StringId);
-            }
-        }
-    }
-
-    private static string? ResolveDatasetPath(DashboardOptions options)
-    {
-        if (!string.IsNullOrWhiteSpace(options.GameDataFilePath))
-        {
-            return options.GameDataFilePath;
-        }
-
-        var defaultDir = GameDataStore.GetDefaultOutputDirectory(GameDataSchema.SupportedGameVersion);
-        return GameDataStore.GetDatasetFilePath(defaultDir);
     }
 
     public string? ResolveCultureDisplayName(string? cultureId)
@@ -191,7 +116,7 @@ public sealed class GameDataMetadataProvider : IGameDataMetadataProvider
             return turkishName;
         }
 
-        var cultureDef = _repository?.GetCultureById(cultureId);
+        var cultureDef = _repositoryProvider.Repository?.GetCultureById(cultureId);
         if (cultureDef is not null && !string.IsNullOrWhiteSpace(cultureDef.FallbackNameEn))
         {
             return cultureDef.FallbackNameEn;

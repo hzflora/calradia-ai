@@ -16,7 +16,7 @@ Pure, deterministic army-composition analysis library for CalradiaAI.
 
 | Type | Namespace | Responsibility |
 |---|---|---|
-| `PartyRosterEntry` | `CalradiaAI.Intelligence.Models` | Minimal live-source-independent input (`TroopStringId`, `Count`). |
+| `PartyRosterEntry` | `CalradiaAI.Intelligence.Models` | Minimal live-source-independent input (`TroopStringId`, `Count`, plus optional runtime Hero metadata: `IsRuntimeHero`, `RuntimeDisplayName`, `RuntimeCultureId`). |
 | `ArmyAnalysisRequest` | `CalradiaAI.Intelligence.Models` | Bundles `Entries`, optional `ArmyCompositionProfile`, and `LanguageCode`. |
 | `ArmyCompositionProfile` | `CalradiaAI.Intelligence.Models` | Optional caller-configured rule thresholds (no hardcoded universal Bannerlord composition). |
 | `IArmyCompositionAnalyzer` | `CalradiaAI.Intelligence.Analysis` | Pure analyzer interface. |
@@ -43,14 +43,19 @@ Pure, deterministic army-composition analysis library for CalradiaAI.
 - **Equipment Capabilities (`CapabilityDistribution`):**
   - Overlapping (non-mutually-exclusive) combat-troop counts for `Mounted`, `CamelMounted`, `Bow`, `Crossbow`, `Shield`, `Polearm`, `TwoHandedWeapon`, and `ThrowingWeapon`.
   - A single troop may contribute to multiple capability categories simultaneously.
+- **Runtime Hero & Culture Semantics (Phase 6):**
+  - `PartyRosterEntry` accepts optional init-only `IsRuntimeHero`, `RuntimeDisplayName`, and `RuntimeCultureId` properties while keeping the 2-argument `(TroopStringId, Count)` constructor backward-compatible.
+  - Entries with `IsRuntimeHero = true` always resolve as `TroopKind.Hero`, `TroopRole.Special`, `Tier = null`, and `IsResolved = true` (even when absent from static `GameData`, such as dynamic `CharacterObject_*` companions).
+  - Runtime Hero culture is taken strictly from `RuntimeCultureId`—it overrides any static `GameData` Hero culture (e.g., `main_hero` live `vlandia` overriding static `battania`) and **never** falls back to static `GameData` culture when `RuntimeCultureId` is `null` (grouped as `UnknownOrMissing` with `MissingRuntimeHeroCulture`).
+  - Aggregation keys by `(TroopStringId, IsRuntimeHero)` so mixed Hero and non-Hero entries sharing a `StringId` never contaminate each other (`MixedRuntimeHeroAndNonHeroStringId`). Conflicting runtime Hero display names or cultures on duplicate Hero rows emit `RuntimeHeroNameConflict` / `RuntimeHeroCultureConflict` rather than picking arbitrarily.
 - **Input Validation & Overflow Safety:**
-  - Duplicate `TroopStringId` entries are aggregated deterministically using `checked` arithmetic (`TroopCountOverflow` / `RosterTotalOverflow` recorded if exceeded).
+  - Duplicate `(TroopStringId, IsRuntimeHero)` entries are aggregated deterministically using `checked` arithmetic (`TroopCountOverflow` / `RosterTotalOverflow` recorded if exceeded).
   - `Count == 0` is accepted as a valid no-op and does not inflate totals or breakdown rows.
   - Null collections/items, empty `TroopStringId`, and negative counts produce structured `InputValidationError` entries without mutating caller inputs.
 - **Diagnostics Separation:**
   - `InputValidationErrors`: malformed caller input.
-  - `DataQualityDiagnostics`: unknown `StringId`s, missing tiers, unknown combat roles, non-combat/template/obsolete characters present in roster.
-  - `ProfileDiagnostics`: triggered rules when an optional `ArmyCompositionProfile` is provided (empty when no profile is supplied). Diagnostic codes are English identifiers intended to be mapped to natural Turkish descriptions by future UI/advisor layers.
+  - `DataQualityDiagnostics`: unknown `StringId`s, missing tiers, unknown combat roles, non-combat/template/obsolete characters, missing runtime Hero culture, runtime Hero name/culture conflicts, and mixed Hero/non-Hero `StringId`s.
+  - `ProfileDiagnostics`: triggered rules when an optional `ArmyCompositionProfile` is provided (empty when no profile is supplied). Diagnostic codes are English identifiers mapped to natural Turkish descriptions by the Web presentation layer.
 
 ## Usage Example
 
@@ -89,26 +94,29 @@ var fieldProfile = new ArmyCompositionProfile(
 ArmyCompositionReport profileReport = analyzer.Analyze(roster, fieldProfile, languageCode: "tr");
 ```
 
-## Future Contracts v2 / GameBridge-5 Adaptation Boundary
+## Host-Layer Live Snapshot Adaptation (Phase 6 — `CalradiaAI.Web`)
 
-`CalradiaAI.Intelligence` intentionally does not reference `CalradiaAI.Contracts`. When a future Contracts v2 snapshot introduces compact live party roster stacks (e.g., `TroopId`, `HealthyCount`, `WoundedCount`), an adapter in the host layer (`CalradiaAI.Web` or WPF) will map them directly without changing `PartyCompositionAnalyzer`:
+`CalradiaAI.Intelligence` intentionally does not reference `CalradiaAI.Contracts`. In `CalradiaAI.Web`, `LiveSnapshotRosterAdapter` maps validated V2–V5 regular `PartyRosterSnapshot` entries (using total `Count`, which includes wounded members, and strictly excluding `PrisonerRoster`) into `CalradiaAI.Intelligence.Models.PartyRosterEntry` records with runtime Hero metadata:
 
 ```csharp
-// Conceptual future adapter (in Web/WPF host layer, not inside CalradiaAI.Intelligence):
-IReadOnlyList<PartyRosterEntry> entries = snapshot.PartyRoster
-    .Select(item => new PartyRosterEntry(item.TroopId, checked(item.HealthyCount + item.WoundedCount)))
-    .ToArray();
-
-ArmyCompositionReport report = analyzer.Analyze(entries, activeProfile, languageCode: "tr");
+// Implemented in CalradiaAI.Web/Services/LiveSnapshotRosterAdapter.cs:
+new PartyRosterEntry(entry.TroopStringId, entry.Count)
+{
+    IsRuntimeHero = entry.IsHero,
+    RuntimeDisplayName = entry.IsHero ? entry.RuntimeDisplayName : null,
+    RuntimeCultureId = entry.IsHero ? entry.RuntimeCultureId : null
+}
 ```
+
+`LiveArmyAnalysisService` then executes `PartyCompositionAnalyzer.Analyze(entries, profile: null, languageCode: "tr")` over the single shared `ITroopRepository` instance.
 
 ## Known Limitations
 
-- Operates solely on static `CalradiaAI.GameData` metadata; runtime party health/wounded splits, morale, food, perk bonuses, and live battle conditions are outside this static analyzer's scope.
+- Operates on static `CalradiaAI.GameData` metadata plus caller-supplied runtime Hero identity/culture; party morale, food, perk bonuses, live XP/upgrade readiness, and battle conditions are outside this analyzer's scope.
 - Does not produce an opaque aggregate "army power score" or natural-language tactical recommendations.
-- Culture display names currently use the English `CultureDefinition.FallbackNameEn` stored in the GameData v1 schema (canonical `CultureId` is always preserved).
+- Core `CultureDistribution` preserves canonical `CultureId` and English `FallbackNameEn`; Turkish culture display labels are resolved by the Web presentation layer (`IGameDataMetadataProvider.ResolveCultureDisplayName`).
 
-## Running Automated Tests
+## Running Automated Tests (27 tests)
 
 ```powershell
 dotnet restore .\CalradiaAI.Intelligence.Tests\CalradiaAI.Intelligence.Tests.csproj

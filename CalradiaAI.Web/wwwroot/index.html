@@ -260,6 +260,17 @@
               <span>Esirler</span>
               <span id="tabPrisonersCount" class="roster-tab__count">—</span>
             </button>
+            <button
+              type="button"
+              id="tabAnalysis"
+              class="roster-tab"
+              role="tab"
+              aria-selected="false"
+              aria-controls="rosterTabPanel"
+              tabindex="-1"
+              data-tab="analysis">
+              <span>Analiz</span>
+            </button>
           </div>
 
           <div class="roster-capture-meta">
@@ -267,7 +278,7 @@
           </div>
         </div>
 
-        <div class="roster-controls">
+        <div id="rosterControlsBar" class="roster-controls">
           <div class="roster-control roster-control--search">
             <label for="rosterSearchInput" class="sr-only">Birlik, kimlik veya kültür ara</label>
             <input
@@ -318,6 +329,7 @@
               <tbody id="rosterTableBody"></tbody>
             </table>
           </div>
+          <div id="rosterAnalysisWrap" class="analysis-view" hidden></div>
         </section>
       </div>
     </div>

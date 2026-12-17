@@ -36,7 +36,9 @@ internal static class Program
             ("21. Stable output ordering independent of input order", TestStableOutputOrdering),
             ("22. Deterministic repeated analysis and caller input immutability", TestDeterministicRepeatedAnalysisAndImmutability),
             ("23. Optional live Bannerlord v1.4.8.119303 dataset integration & timing check", TestLiveDatasetWhenPresent)
-        };
+        }
+        .Concat(RuntimeHeroAnalyzerTests.GetTests())
+        .ToArray();
 
         foreach (var (name, run) in tests)
         {

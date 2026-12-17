@@ -49,6 +49,7 @@ class FakeElement {
     this.listeners = new Map();
     this._textContent = "";
     this._className = "";
+    this.style = {};
     this.classList = new FakeClassList(this);
     if (id) this.attrs.set("id", id);
   }
@@ -170,25 +171,29 @@ function createFakeDom() {
   const tabArmy = reg("button", "tabArmy", { "data-tab": "army", "aria-selected": "true" });
   const tabWounded = reg("button", "tabWounded", { "data-tab": "wounded", "aria-selected": "false" });
   const tabPrisoners = reg("button", "tabPrisoners", { "data-tab": "prisoners", "aria-selected": "false" });
+  const tabAnalysis = reg("button", "tabAnalysis", { "data-tab": "analysis", "aria-selected": "false" });
   modal.appendChild(tabArmy);
   modal.appendChild(tabWounded);
   modal.appendChild(tabPrisoners);
+  modal.appendChild(tabAnalysis);
 
   reg("span", "tabArmyCount");
   reg("span", "tabWoundedCount");
   reg("span", "tabPrisonersCount");
   reg("span", "rosterCapturePill");
 
+  const controlsBar = reg("div", "rosterControlsBar");
   const searchInput = reg("input", "rosterSearchInput");
-  modal.appendChild(searchInput);
+  controlsBar.appendChild(searchInput);
   const roleWrap = reg("div", "rosterRoleFilterWrap");
   const roleFilter = reg("select", "rosterRoleFilter");
   roleFilter.value = "all";
   roleWrap.appendChild(roleFilter);
-  modal.appendChild(roleWrap);
+  controlsBar.appendChild(roleWrap);
 
   const sortSelect = reg("select", "rosterSortSelect");
-  modal.appendChild(sortSelect);
+  controlsBar.appendChild(sortSelect);
+  modal.appendChild(controlsBar);
 
   reg("span", "rosterTabContext");
   reg("span", "rosterResultMeta");
@@ -201,8 +206,10 @@ function createFakeDom() {
   tableWrap.hidden = true;
   reg("thead", "rosterTableHead");
   reg("tbody", "rosterTableBody");
+  const analysisWrap = reg("div", "rosterAnalysisWrap");
+  analysisWrap.hidden = true;
 
-  return { doc, byId, trigger, backdrop, modal, closeBtn, tabArmy, tabWounded, tabPrisoners, searchInput, roleFilter, roleWrap, sortSelect };
+  return { doc, byId, trigger, backdrop, modal, closeBtn, tabArmy, tabWounded, tabPrisoners, tabAnalysis, controlsBar, searchInput, roleFilter, roleWrap, sortSelect, analysisWrap };
 }
 
 function makeSampleV3Details(overrides = {}) {
@@ -1101,6 +1108,362 @@ async function runTests() {
     assert.equal(prisRows[0][1], "Kahraman");
     assert.equal(prisRows[0][2], "Özel");
     assert.equal(prisRows[0][3], "Vlandiya");
+  });
+
+  function makeSamplePhase6Analysis(overrides = {}) {
+    return {
+      contractVersion: 1,
+      availability: "available",
+      availabilityMessageTr: "Tam ve güncel veri.",
+      hasActiveCampaign: true,
+      schemaVersion: 5,
+      sessionId: "p6-realsave-29",
+      gameState: "campaign",
+      source: "gameBridge",
+      capturedAtUtc: "2026-12-17T14:00:00Z",
+      receivedAtUtc: "2026-12-17T14:00:01Z",
+      connectionStatus: "connected",
+      dataFreshness: "live",
+      isStale: false,
+      isDemo: false,
+      isPartial: false,
+      rosterContext: {
+        captureStatus: "Complete",
+        capturedTotalCount: 29,
+        capturedWoundedCount: 6,
+        parentTroopCount: 29,
+        distinctEntryCount: 9,
+        analyzedMemberCount: 29,
+        hasCaptureDiscrepancy: false,
+        captureDiscrepancyMessageTr: null,
+        captureDiagnostics: []
+      },
+      gameDataContext: {
+        isAvailable: true,
+        statusCode: null,
+        statusMessageTr: "Yerel GameData bilgi tabanı hazır.",
+        gameDataVersion: "v1.4.8.119303",
+        contentHashSha256: "phase6hash"
+      },
+      report: {
+        languageCode: "tr",
+        profileState: {
+          isActive: false,
+          profileName: null,
+          descriptionTr: "Özel kompozisyon profili etkin değil."
+        },
+        totals: {
+          totalReportedMembers: 29,
+          combatTroopCount: 26,
+          heroCount: 3,
+          resolvedCount: 29,
+          unresolvedCount: 0,
+          templateCount: 0,
+          nonCombatCount: 0,
+          obsoleteCount: 0
+        },
+        roleDistribution: {
+          combatDenominator: 26,
+          denominatorLabelTr: "Savaşçı birlik paydası: 26 (Kahramanlar hariç)",
+          entries: [
+            { role: "Infantry", roleLabelTr: "Piyade", count: 9, percentage: 34.62 },
+            { role: "Archer", roleLabelTr: "Okçu", count: 0, percentage: 0 },
+            { role: "Crossbowman", roleLabelTr: "Arbaletçi", count: 0, percentage: 0 },
+            { role: "Cavalry", roleLabelTr: "Süvari", count: 17, percentage: 65.38 },
+            { role: "HorseArcher", roleLabelTr: "Atlı Okçu", count: 0, percentage: 0 },
+            { role: "MountedCrossbowman", roleLabelTr: "Atlı Arbaletçi", count: 0, percentage: 0 },
+            { role: "Special", roleLabelTr: "Özel", count: 0, percentage: 0 },
+            { role: "Unknown", roleLabelTr: "Bilinmiyor", count: 0, percentage: 0 }
+          ]
+        },
+        tierDistribution: {
+          combatTroopDenominator: 26,
+          knownTierCombatTroopCount: 26,
+          missingTierCombatTroopCount: 0,
+          weightedAverageCombatTier: 4.62,
+          tierCoveragePercentage: 100,
+          countsByTier: [
+            { tier: 3, count: 3, percentageOfCombatTroops: 11.54 },
+            { tier: 4, count: 4, percentageOfCombatTroops: 15.38 },
+            { tier: 5, count: 19, percentageOfCombatTroops: 73.08 }
+          ]
+        },
+        cultureDistribution: {
+          resolvedDenominator: 29,
+          combatDenominator: 26,
+          primaryDenominatorLabelTr: "Tüm çözümlenen üyeler paydası: 29 (Kahramanlar dahil)",
+          entries: [
+            { cultureId: "vlandia", displayNameTr: "Vlandiya", isUnknownOrMissing: false, totalResolvedCount: 20, combatTroopCount: 19, percentageOfResolvedMembers: 68.97, percentageOfCombatTroops: 73.08 },
+            { cultureId: "mountain_bandits", displayNameTr: "Dağ Haydutları", isUnknownOrMissing: false, totalResolvedCount: 7, combatTroopCount: 7, percentageOfResolvedMembers: 24.14, percentageOfCombatTroops: 26.92 },
+            { cultureId: "aserai", displayNameTr: "Aseray", isUnknownOrMissing: false, totalResolvedCount: 1, combatTroopCount: 0, percentageOfResolvedMembers: 3.45, percentageOfCombatTroops: 0 },
+            { cultureId: "khuzait", displayNameTr: "Kuzait", isUnknownOrMissing: false, totalResolvedCount: 1, combatTroopCount: 0, percentageOfResolvedMembers: 3.45, percentageOfCombatTroops: 0 }
+          ]
+        },
+        equipmentCapabilities: {
+          combatTroopDenominator: 26,
+          overlapNoticeTr: "Bu kategoriler birbirini dışlamaz. Bir asker birden fazla ekipman yeteneğine dahil olabilir.",
+          items: [
+            { key: "Mounted", labelTr: "Atlı / Binekli", count: 17, percentage: 65.38 },
+            { key: "CamelMounted", labelTr: "Develi", count: 0, percentage: 0 },
+            { key: "Bow", labelTr: "Yaylı", count: 0, percentage: 0 },
+            { key: "Crossbow", labelTr: "Arbaletli", count: 0, percentage: 0 },
+            { key: "Shield", labelTr: "Kalkanlı", count: 25, percentage: 96.15 },
+            { key: "Polearm", labelTr: "Gönderli Silah", count: 26, percentage: 100 },
+            { key: "TwoHandedWeapon", labelTr: "Çift Elli Silah", count: 1, percentage: 3.85 },
+            { key: "ThrowingWeapon", labelTr: "Fırlatma Silahı", count: 0, percentage: 0 }
+          ]
+        },
+        troopBreakdown: [
+          { stringId: "main_hero", displayName: "Geralt", count: 1, isResolved: true, kind: "Hero", kindLabelTr: "Kahraman", role: "Special", roleLabelTr: "Özel", cultureId: "vlandia", cultureDisplayNameTr: "Vlandiya", tier: null },
+          { stringId: "CharacterObject_2931", displayName: "Bilgiç Arshul", count: 1, isResolved: true, kind: "Hero", kindLabelTr: "Kahraman", role: "Special", roleLabelTr: "Özel", cultureId: "khuzait", cultureDisplayNameTr: "Kuzait", tier: null },
+          { stringId: "CharacterObject_3766", displayName: "Baharat Tüccarı Janab", count: 1, isResolved: true, kind: "Hero", kindLabelTr: "Kahraman", role: "Special", roleLabelTr: "Özel", cultureId: "aserai", cultureDisplayNameTr: "Aseray", tier: null }
+        ],
+        diagnostics: [],
+        inputValidationErrors: []
+      },
+      ...overrides
+    };
+  }
+
+  // 32-38: Phase 6 — Fourth Analiz Tab, On-Demand Refresh, Coalescing, Out-of-Order Safety, Turkish States & XSS
+  await test("Phase 6: Four tabs cycle via keyboard and Analiz loads strictly on demand (never when closed or on another tab)", async () => {
+    const dom = createFakeDom();
+    const calls = [];
+    const details = makeSampleV3Details();
+    const analysis = makeSamplePhase6Analysis();
+    const viewer = dashboard.createRosterViewer({
+      doc: dom.doc,
+      win: {},
+      fetchFn: async (url) => {
+        calls.push(url);
+        if (url.includes("army-analysis")) return { ok: true, json: async () => analysis };
+        return { ok: true, json: async () => details };
+      }
+    });
+
+    // Modal closed -> SignalR updates must trigger ZERO requests
+    viewer.notifyServerStateChanged({ hasSnapshot: true, connectionStatus: "connected", isStale: false, snapshot: { sessionId: "s1", schemaVersion: 5, capturedAtUtc: "2026-12-17T14:00:00Z" } });
+    assert.equal(calls.length, 0);
+
+    // Opening modal on Ordum calls roster-details ONLY, NOT army-analysis
+    viewer.open();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(calls.filter((u) => u.includes("roster-details")).length, 1);
+    assert.equal(calls.filter((u) => u.includes("army-analysis")).length, 0);
+
+    // SignalR update while Ordum is active refreshes roster-details ONLY
+    viewer.notifyServerStateChanged({ hasSnapshot: true, connectionStatus: "connected", isStale: false, snapshot: { sessionId: "s1", schemaVersion: 5, capturedAtUtc: "2026-12-17T14:00:04Z" } });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(calls.filter((u) => u.includes("army-analysis")).length, 0);
+
+    // Keyboard ArrowRight from prisoners reaches analysis tab and loads army-analysis on demand
+    dom.tabPrisoners.dispatch("keydown", { key: "ArrowRight" });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(viewer.getActiveTab(), "analysis");
+    assert.equal(dom.controlsBar.hidden, true);
+    assert.equal(calls.filter((u) => u.includes("army-analysis")).length, 1);
+
+    // SignalR update while Analiz is visible refreshes army-analysis
+    viewer.notifyServerStateChanged({ hasSnapshot: true, connectionStatus: "connected", isStale: false, snapshot: { sessionId: "s1", schemaVersion: 5, capturedAtUtc: "2026-12-17T14:00:08Z" } });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(calls.filter((u) => u.includes("army-analysis")).length, 2);
+
+    // Reopening modal while Analiz is active refreshes current analysis
+    viewer.close();
+    viewer.open();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(calls.filter((u) => u.includes("army-analysis")).length, 3);
+  });
+
+  await test("Phase 6: Analiz tab renders 29-member Turkish metrics, denominators, capability overlap notice, and Hero cultures", async () => {
+    const dom = createFakeDom();
+    const analysis = makeSamplePhase6Analysis();
+    const viewer = dashboard.createRosterViewer({
+      doc: dom.doc,
+      win: {},
+      fetchFn: async (url) => ({
+        ok: true,
+        json: async () => (url.includes("army-analysis") ? analysis : makeSampleV3Details())
+      })
+    });
+
+    viewer.open();
+    viewer.selectTab("analysis");
+    await new Promise((r) => setImmediate(r));
+
+    const text = dom.analysisWrap.textContent;
+    assert.equal(dom.analysisWrap.hidden, false);
+    assert.ok(text.includes("Tam ve güncel veri"));
+    assert.ok(text.includes("Savaşçı birlik paydası: 26 (Kahramanlar hariç)"));
+    assert.ok(text.includes("Tüm çözümlenen üyeler paydası: 29 (Kahramanlar dahil)"));
+    assert.ok(text.includes("4,62"));
+    assert.ok(text.includes("34,62"));
+    assert.ok(text.includes("65,38"));
+    assert.ok(text.includes("Vlandiya"));
+    assert.ok(text.includes("Dağ Haydutları"));
+    assert.ok(text.includes("Aseray"));
+    assert.ok(text.includes("Kuzait"));
+    assert.ok(text.includes("68,97"));
+    assert.ok(text.includes("Geralt"));
+    assert.ok(text.includes("Bilgiç Arshul"));
+    assert.ok(text.includes("Baharat Tüccarı Janab"));
+    assert.ok(text.includes("Bu kategoriler birbirini dışlamaz. Bir asker birden fazla ekipman yeteneğine dahil olabilir."));
+    assert.ok(text.includes("Özel kompozisyon profili etkin değil."));
+  });
+
+  await test("Phase 6: Concurrent analysis refreshes coalesce and out-of-order/tab-switch responses cannot overwrite newer data", async () => {
+    const dom = createFakeDom();
+    let resolvers = [];
+    let analysisCalls = 0;
+    const viewer = dashboard.createRosterViewer({
+      doc: dom.doc,
+      win: {},
+      fetchFn: (url) => {
+        if (!url.includes("army-analysis")) {
+          return Promise.resolve({ ok: true, json: async () => makeSampleV3Details() });
+        }
+        analysisCalls += 1;
+        return new Promise((resolve) => {
+          resolvers.push(resolve);
+        });
+      }
+    });
+
+    viewer.open();
+    viewer.selectTab("analysis");
+    // While first request is in flight, fire two rapid SignalR updates -> must coalesce to 1 queued follow-up
+    viewer.notifyServerStateChanged({ hasSnapshot: true, connectionStatus: "connected", isStale: false, snapshot: { sessionId: "s", schemaVersion: 5, capturedAtUtc: "2026-12-17T14:00:04Z" } });
+    viewer.notifyServerStateChanged({ hasSnapshot: true, connectionStatus: "connected", isStale: false, snapshot: { sessionId: "s", schemaVersion: 5, capturedAtUtc: "2026-12-17T14:00:08Z" } });
+    assert.equal(analysisCalls, 1);
+
+    // Resolve first request -> triggers coalesced second request
+    resolvers[0]({ ok: true, json: async () => makeSamplePhase6Analysis({ sessionId: "old-s" }) });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(analysisCalls, 2);
+
+    // Switch tab away to Ordum while second analysis request is still in flight -> obsolete response must be ignored!
+    viewer.selectTab("army");
+    assert.equal(dom.analysisWrap.hidden, true);
+    resolvers[1]({ ok: true, json: async () => makeSamplePhase6Analysis({ sessionId: "stale-tab-switch" }) });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(viewer.getActiveTab(), "army");
+    assert.equal(dom.analysisWrap.hidden, true);
+
+    // Switch back to Analiz -> starts fresh request #3; verify older slow response cannot overwrite newer data
+    viewer.selectTab("analysis");
+    assert.equal(analysisCalls, 3);
+    const slowResolve3 = resolvers[2];
+    viewer.close(); // invalidates seq #3
+    viewer.open(); // starts fresh seq #4
+    assert.equal(analysisCalls, 4);
+    const fastResolve4 = resolvers[3];
+
+    fastResolve4({ ok: true, json: async () => makeSamplePhase6Analysis({ isPartial: false, report: { ...makeSamplePhase6Analysis().report, totals: { ...makeSamplePhase6Analysis().report.totals, totalReportedMembers: 99 } } }) });
+    await new Promise((r) => setImmediate(r));
+    assert.ok(dom.analysisWrap.textContent.includes("99"));
+
+    // Now obsolete slow #3 resolves with 11 members -> must NOT overwrite 99!
+    slowResolve3({ ok: true, json: async () => makeSamplePhase6Analysis({ report: { ...makeSamplePhase6Analysis().report, totals: { ...makeSamplePhase6Analysis().report.totals, totalReportedMembers: 11 } } }) });
+    await new Promise((r) => setImmediate(r));
+    assert.ok(dom.analysisWrap.textContent.includes("99"));
+    assert.ok(!dom.analysisWrap.textContent.includes("Toplam Üye11"));
+  });
+
+  await test("Phase 6: Partial, Stale, Unavailable, GameDataUnavailable, and Complete Empty states render accurately in Turkish", async () => {
+    const cases = [
+      {
+        payload: makeSamplePhase6Analysis({ isPartial: true, rosterContext: { ...makeSamplePhase6Analysis().rosterContext, captureStatus: "Partial", capturedTotalCount: 18, parentTroopCount: 29 } }),
+        expectVisible: true,
+        mustContain: "Kısmi birlik verisi"
+      },
+      {
+        payload: makeSamplePhase6Analysis({ isStale: true, dataFreshness: "stale" }),
+        expectVisible: true,
+        mustContain: "Veri güncel değil"
+      },
+      {
+        payload: makeSamplePhase6Analysis({
+          report: {
+            ...makeSamplePhase6Analysis().report,
+            totals: { totalReportedMembers: 0, combatTroopCount: 0, heroCount: 0, resolvedCount: 0, unresolvedCount: 0, templateCount: 0, nonCombatCount: 0, obsoleteCount: 0 },
+            tierDistribution: { combatTroopDenominator: 0, knownTierCombatTroopCount: 0, missingTierCombatTroopCount: 0, weightedAverageCombatTier: null, tierCoveragePercentage: 0, countsByTier: [] },
+            cultureDistribution: { resolvedDenominator: 0, combatDenominator: 0, primaryDenominatorLabelTr: "Tüm çözümlenen üyeler paydası: 0 (Kahramanlar dahil)", entries: [] },
+            troopBreakdown: []
+          }
+        }),
+        expectVisible: true,
+        mustContain: "Gerçekten boş ordu"
+      },
+      {
+        payload: { ...makeSamplePhase6Analysis(), availability: "rosterUnavailable", report: null },
+        expectVisible: false,
+        mustContain: "Birlik verisi alınamıyor."
+      },
+      {
+        payload: { ...makeSamplePhase6Analysis(), availability: "gameDataUnavailable", report: null },
+        expectVisible: false,
+        mustContain: "GameData kullanılamıyor."
+      },
+      {
+        payload: { ...makeSamplePhase6Analysis(), availability: "notIncludedInSchema", schemaVersion: 1, report: null },
+        expectVisible: false,
+        mustContain: "Veri bu snapshot sürümünde bulunmuyor."
+      }
+    ];
+
+    for (const c of cases) {
+      const dom = createFakeDom();
+      const viewer = dashboard.createRosterViewer({
+        doc: dom.doc,
+        win: {},
+        fetchFn: async (url) => ({ ok: true, json: async () => (url.includes("army-analysis") ? c.payload : makeSampleV3Details()) })
+      });
+      viewer.open();
+      viewer.selectTab("analysis");
+      await new Promise((r) => setImmediate(r));
+      if (c.expectVisible) {
+        assert.equal(dom.analysisWrap.hidden, false);
+        assert.ok(dom.analysisWrap.textContent.includes(c.mustContain), `Expected '${c.mustContain}' in analysis view`);
+      } else {
+        assert.equal(dom.analysisWrap.hidden, true);
+        assert.equal(dom.byId.get("rosterEmptyState").hidden, false);
+        assert.ok(dom.byId.get("rosterEmptyState").textContent.includes(c.mustContain), `Expected '${c.mustContain}' in empty state`);
+      }
+    }
+  });
+
+  await test("Phase 6: XSS-safe Analiz rendering preserves hostile Hero names, culture IDs, and diagnostics as plain text (zero innerHTML)", async () => {
+    assert.ok(!appJsSource.includes("innerHTML"), "app.js must never use innerHTML.");
+    const dom = createFakeDom();
+    const xssAnalysis = makeSamplePhase6Analysis({
+      report: {
+        ...makeSamplePhase6Analysis().report,
+        cultureDistribution: {
+          resolvedDenominator: 1,
+          combatDenominator: 0,
+          primaryDenominatorLabelTr: "Tüm çözümlenen üyeler paydası: 1",
+          entries: [{ cultureId: "<img src=x onerror=alert(1)>", displayNameTr: "<img src=x onerror=alert(1)>", isUnknownOrMissing: true, totalResolvedCount: 1, combatTroopCount: 0, percentageOfResolvedMembers: 100, percentageOfCombatTroops: 0 }]
+        },
+        troopBreakdown: [
+          { stringId: "<script>bad()</script>", displayName: "<b>Evil Hero</b>", count: 1, isResolved: true, kind: "Hero", kindLabelTr: "Kahraman", role: "Special", roleLabelTr: "Özel", cultureId: "<img src=x onerror=alert(1)>", cultureDisplayNameTr: "<img src=x onerror=alert(1)>", tier: null }
+        ],
+        diagnostics: [
+          { severity: "Warning", code: "UnresolvedTroopId", descriptionTr: "<script>alert('diag')</script>", affectedCount: 1, troopStringId: "<script>bad()</script>" }
+        ]
+      }
+    });
+    const viewer = dashboard.createRosterViewer({
+      doc: dom.doc,
+      win: {},
+      fetchFn: async (url) => ({ ok: true, json: async () => (url.includes("army-analysis") ? xssAnalysis : makeSampleV3Details()) })
+    });
+    viewer.open();
+    viewer.selectTab("analysis");
+    await new Promise((r) => setImmediate(r));
+    const text = dom.analysisWrap.textContent;
+    assert.ok(text.includes("<b>Evil Hero</b>"));
+    assert.ok(text.includes("<img src=x onerror=alert(1)>"));
+    assert.ok(text.includes("<script>alert('diag')</script>"));
   });
 
   console.log(`ALL ${passed} FRONTEND ROSTER VIEWER TESTS PASSED`);
