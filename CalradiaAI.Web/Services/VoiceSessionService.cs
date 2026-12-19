@@ -2,6 +2,8 @@ using System.Diagnostics;
 using CalradiaAI.Advisor.Models;
 using CalradiaAI.Advisor.Providers;
 using CalradiaAI.Speech;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace CalradiaAI.Web.Services;
 
@@ -82,7 +84,9 @@ public sealed record VoiceStatusResponse(
     long ElapsedMilliseconds,
     string? ErrorMessageTr,
     string? TtsWarningTr,
-    string? PrivacyNoticeTr);
+    string? PrivacyNoticeTr,
+    long HistoryVersion = 0,
+    string? ErrorStage = null);
 
 public sealed record VoiceActionResponse(
     bool Accepted,
@@ -91,7 +95,8 @@ public sealed record VoiceActionResponse(
     string StatusLabelTr,
     string? SessionId,
     long Sequence,
-    string? ErrorMessageTr);
+    string? ErrorMessageTr,
+    long HistoryVersion = 0);
 
 public interface IVoiceSessionService : IDisposable
 {
@@ -111,17 +116,15 @@ public interface IVoiceSessionService : IDisposable
 /// <summary>
 /// Manages the single local push-to-talk voice session for Bannerlord's native Gauntlet overlay:
 /// NAudio microphone capture -> local Whisper STT -> shared IInGameAdvisorService (Gemini Helium)
-/// -> optional local Piper TTS + NAudio playback.
+/// -> unified IConversationHistoryStore update -> optional local Piper TTS + NAudio playback.
 ///
 /// Guarantees:
+/// - Correlated InteractionId (SessionId) traced across every pipeline stage without logging
+///   API keys, authorization headers, raw WAV bytes, or full conversation text.
+/// - Text response is committed to IConversationHistoryStore BEFORE Piper runs so Piper failure
+///   never suppresses a valid Gemini answer.
 /// - Only one active voice session at a time; duplicate start while recording is idempotent.
-/// - Context, TTS, and technical settings are captured atomically at start and never mutated mid-session.
-/// - Hard max recording duration automatically stops capture if key-up is missed.
-/// - Temporary microphone and TTS WAV files are always deleted in finally blocks.
-/// - Raw audio bytes are never sent to Gemini and never written to logs.
-/// - Explicit Turkish diagnostics distinguish missing Whisper executable, missing Whisper model,
-///   Whisper launch failure, missing microphone, and missing Piper.
-/// - Missing Piper gracefully falls back to text-only answer with a Turkish warning.
+/// - Temporary microphone and TTS WAV files are always deleted in finally blocks AFTER capture/Whisper finish.
 /// </summary>
 public sealed class VoiceSessionService : IVoiceSessionService
 {
@@ -141,6 +144,7 @@ public sealed class VoiceSessionService : IVoiceSessionService
     public const string ErrorWhisperModelMissing = "Whisper modeli bulunamadı";
     public const string ErrorWhisperLaunchFailed = "Whisper başlatılamadı";
     public const string WarningPiperUnavailable = "Piper kullanılamıyor";
+    public const string WarningPiperFailed = "Yanıt alındı ancak seslendirilemedi.";
 
     private readonly SpeechSettings _settings;
     private readonly SpeechSettings _baselineSettings;
@@ -149,6 +153,8 @@ public sealed class VoiceSessionService : IVoiceSessionService
     private readonly ISpeechSynthesizer _synthesizer;
     private readonly IAudioPlayer _audioPlayer;
     private readonly IInGameAdvisorService _advisorService;
+    private readonly IConversationHistoryStore? _historyStore;
+    private readonly ILogger<VoiceSessionService> _logger;
     private readonly Func<TimeSpan, CancellationToken, Task> _delayAsync;
     private readonly TimeSpan _micTestDuration;
     private readonly object _gate = new();
@@ -166,6 +172,7 @@ public sealed class VoiceSessionService : IVoiceSessionService
     private string? _lastContextStatusLabelTr;
     private string? _lastContextStatusKind;
     private long _lastElapsedMs;
+    private string? _lastErrorStage;
     private string? _lastErrorMessageTr;
     private string? _lastTtsWarningTr;
     private VoiceRuntimeConfigRequest? _pendingConfigUpdate;
@@ -179,7 +186,9 @@ public sealed class VoiceSessionService : IVoiceSessionService
         IAudioPlayer audioPlayer,
         IInGameAdvisorService advisorService,
         Func<TimeSpan, CancellationToken, Task>? delayAsync = null,
-        TimeSpan? micTestDuration = null)
+        TimeSpan? micTestDuration = null,
+        IConversationHistoryStore? historyStore = null,
+        ILogger<VoiceSessionService>? logger = null)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _baselineSettings = settings.Clone();
@@ -190,6 +199,8 @@ public sealed class VoiceSessionService : IVoiceSessionService
         _advisorService = advisorService ?? throw new ArgumentNullException(nameof(advisorService));
         _delayAsync = delayAsync ?? ((duration, ct) => Task.Delay(duration, ct));
         _micTestDuration = micTestDuration ?? TimeSpan.FromMilliseconds(1200);
+        _historyStore = historyStore;
+        _logger = logger ?? NullLogger<VoiceSessionService>.Instance;
     }
 
     internal Task CurrentPipelineTask
@@ -211,6 +222,7 @@ public sealed class VoiceSessionService : IVoiceSessionService
         var whisperAvailable = availability.IsWhisperReady && _transcriber.IsWhisperAvailable;
         var piperAvailable = availability.IsPiperReady && _synthesizer.IsPiperAvailable;
         var defaultMaxSeconds = ClampDurationSeconds(_settings.MaxSpeechSeconds);
+        var historyVersion = _historyStore?.Version ?? 0;
 
         lock (_gate)
         {
@@ -249,7 +261,9 @@ public sealed class VoiceSessionService : IVoiceSessionService
                 ElapsedMilliseconds: _lastElapsedMs,
                 ErrorMessageTr: _lastErrorMessageTr,
                 TtsWarningTr: _lastTtsWarningTr,
-                PrivacyNoticeTr: GeminiAdvisorOptions.FreeTierPrivacyDisclosureTr);
+                PrivacyNoticeTr: GeminiAdvisorOptions.FreeTierPrivacyDisclosureTr,
+                HistoryVersion: historyVersion,
+                ErrorStage: _lastErrorStage);
         }
     }
 
@@ -272,7 +286,6 @@ public sealed class VoiceSessionService : IVoiceSessionService
         {
             if (IsBusyState(_state))
             {
-                // Never mutate parameters of an active recording or in-flight pipeline.
                 _pendingConfigUpdate = request;
                 deferred = true;
             }
@@ -370,7 +383,6 @@ public sealed class VoiceSessionService : IVoiceSessionService
 
             if (_state == VoiceSessionState.Recording && _activeSession is not null)
             {
-                // Idempotent duplicate key-down protection: never open a second microphone stream.
                 return new VoiceActionResponse(
                     Accepted: true,
                     AlreadyRecording: true,
@@ -378,7 +390,8 @@ public sealed class VoiceSessionService : IVoiceSessionService
                     StatusLabelTr: _statusLabelTr,
                     SessionId: _activeSession.SessionId,
                     Sequence: _sequence,
-                    ErrorMessageTr: null);
+                    ErrorMessageTr: null,
+                    HistoryVersion: _historyStore?.Version ?? 0);
             }
 
             if (IsBusyState(_state))
@@ -392,15 +405,27 @@ public sealed class VoiceSessionService : IVoiceSessionService
             ApplyPendingConfigIfIdleLocked();
         }
 
+        var interactionId = "v-" + Guid.NewGuid().ToString("N")[..10];
         var availability = SafeGetAvailabilitySnapshot();
         if (!availability.IsWhisperReady || !_transcriber.IsWhisperAvailable)
         {
             var whisperError = string.IsNullOrWhiteSpace(availability.WhisperStatusTr) || availability.IsWhisperReady
                 ? ErrorWhisperModelMissing
                 : availability.WhisperStatusTr;
+
+            _logger.LogWarning(
+                "[Interaction:{InteractionId}] Recording rejected | Stage=PreflightWhisper | Code={Code} | ExeExists={ExeExists} | ModelExists={ModelExists}",
+                interactionId,
+                availability.WhisperCode,
+                availability.WhisperExeExists,
+                availability.WhisperModelExists);
+
+            RecordPreflightFailureInHistory(interactionId, "Whisper", whisperError);
+
             lock (_gate)
             {
-                SetErrorLocked(whisperError, whisperError);
+                _lastSessionId = interactionId;
+                SetErrorLocked("Whisper", whisperError, whisperError);
                 return CreateActionLocked(accepted: false, alreadyRecording: false, whisperError);
             }
         }
@@ -408,9 +433,17 @@ public sealed class VoiceSessionService : IVoiceSessionService
         var micStatus = ResolveActiveMicrophone(SafeEnumerateMicrophones());
         if (!micStatus.IsValid)
         {
+            _logger.LogWarning(
+                "[Interaction:{InteractionId}] Recording rejected | Stage=PreflightMic | SelectedIndex={MicIndex}",
+                interactionId,
+                micStatus.DeviceIndex);
+
+            RecordPreflightFailureInHistory(interactionId, "Recording", ErrorMicrophoneUnavailable);
+
             lock (_gate)
             {
-                SetErrorLocked(ErrorMicrophoneUnavailable, ErrorMicrophoneUnavailable);
+                _lastSessionId = interactionId;
+                SetErrorLocked("Recording", ErrorMicrophoneUnavailable, ErrorMicrophoneUnavailable);
                 return CreateActionLocked(accepted: false, alreadyRecording: false, ErrorMicrophoneUnavailable);
             }
         }
@@ -426,13 +459,15 @@ public sealed class VoiceSessionService : IVoiceSessionService
             capture = _captureFactory.Create(micTempFile.Path, micStatus.DeviceIndex);
             sessionCts = new CancellationTokenSource();
             maxDurationCts = CancellationTokenSource.CreateLinkedTokenSource(sessionCts.Token);
-            var sessionId = Guid.NewGuid().ToString("N");
 
             var session = new ActiveVoiceSession(
-                SessionId: sessionId,
+                SessionId: interactionId,
                 UseCampaignContext: effectiveRequest.UseCampaignContext,
                 SpeakAnswer: effectiveRequest.SpeakAnswer,
                 MaxDurationSeconds: maxDurationSeconds,
+                MicDeviceIndex: micStatus.DeviceIndex,
+                MicDeviceName: micStatus.DeviceName,
+                StartedUtc: DateTimeOffset.UtcNow,
                 Capture: capture,
                 MicTempFile: micTempFile,
                 SessionCts: sessionCts,
@@ -456,7 +491,8 @@ public sealed class VoiceSessionService : IVoiceSessionService
                         StatusLabelTr: _statusLabelTr,
                         SessionId: _activeSession.SessionId,
                         Sequence: _sequence,
-                        ErrorMessageTr: null);
+                        ErrorMessageTr: null,
+                        HistoryVersion: _historyStore?.Version ?? 0);
                 }
 
                 if (IsBusyState(_state))
@@ -471,14 +507,30 @@ public sealed class VoiceSessionService : IVoiceSessionService
                 capture.Start();
 
                 _activeSession = session;
-                _lastSessionId = sessionId;
+                _lastSessionId = interactionId;
                 _lastUseCampaignContext = effectiveRequest.UseCampaignContext;
                 _lastSpeakAnswer = effectiveRequest.SpeakAnswer;
+                _lastErrorStage = null;
                 _lastErrorMessageTr = null;
                 _lastTtsWarningTr = null;
                 TransitionLocked(VoiceSessionState.Recording, LabelRecording);
 
-                // Hard recording duration safety guard in case key-up is missed.
+                _historyStore?.StartInteraction(
+                    interactionId,
+                    ConversationSource.Voice,
+                    ConversationStage.Recording,
+                    "Dinleniyor…");
+
+                _logger.LogInformation(
+                    "[Interaction:{InteractionId}] Recording started | Utc={StartedUtc:O} | MicIndex={MicIndex} | MicName={MicName} | UseContext={UseContext} | SpeakAnswer={SpeakAnswer} | MaxSec={MaxSec}",
+                    interactionId,
+                    session.StartedUtc,
+                    session.MicDeviceIndex,
+                    session.MicDeviceName,
+                    session.UseCampaignContext,
+                    session.SpeakAnswer,
+                    session.MaxDurationSeconds);
+
                 _ = WatchMaxRecordingDurationAsync(session);
 
                 return new VoiceActionResponse(
@@ -486,21 +538,31 @@ public sealed class VoiceSessionService : IVoiceSessionService
                     AlreadyRecording: false,
                     State: _state.ToString(),
                     StatusLabelTr: _statusLabelTr,
-                    SessionId: sessionId,
+                    SessionId: interactionId,
                     Sequence: _sequence,
-                    ErrorMessageTr: null);
+                    ErrorMessageTr: null,
+                    HistoryVersion: _historyStore?.Version ?? 0);
             }
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             try { capture?.Dispose(); } catch { }
             try { micTempFile?.Dispose(); } catch { }
             try { maxDurationCts?.Dispose(); } catch { }
             try { sessionCts?.Dispose(); } catch { }
 
+            _logger.LogWarning(
+                ex,
+                "[Interaction:{InteractionId}] Recording start failed | Stage=Recording | MicIndex={MicIndex}",
+                interactionId,
+                micStatus.DeviceIndex);
+
+            RecordPreflightFailureInHistory(interactionId, "Recording", ErrorMicrophoneUnavailable);
+
             lock (_gate)
             {
-                SetErrorLocked(ErrorMicrophoneUnavailable, ErrorMicrophoneUnavailable);
+                _lastSessionId = interactionId;
+                SetErrorLocked("Recording", ErrorMicrophoneUnavailable, ErrorMicrophoneUnavailable);
                 return CreateActionLocked(accepted: false, alreadyRecording: false, ErrorMicrophoneUnavailable);
             }
         }
@@ -521,7 +583,8 @@ public sealed class VoiceSessionService : IVoiceSessionService
                     StatusLabelTr: _statusLabelTr,
                     SessionId: _activeSession?.SessionId ?? _lastSessionId,
                     Sequence: _sequence,
-                    ErrorMessageTr: null));
+                    ErrorMessageTr: null,
+                    HistoryVersion: _historyStore?.Version ?? 0));
             }
 
             if (!string.IsNullOrWhiteSpace(sessionId) &&
@@ -534,14 +597,27 @@ public sealed class VoiceSessionService : IVoiceSessionService
                     StatusLabelTr: _statusLabelTr,
                     SessionId: _activeSession.SessionId,
                     Sequence: _sequence,
-                    ErrorMessageTr: null));
+                    ErrorMessageTr: null,
+                    HistoryVersion: _historyStore?.Version ?? 0));
             }
 
             sessionToProcess = _activeSession;
             sessionToProcess.StopRequested = true;
+            sessionToProcess.StoppedUtc = DateTimeOffset.UtcNow;
             try { sessionToProcess.MaxDurationCts.Cancel(); } catch { }
 
             TransitionLocked(VoiceSessionState.Stopping, LabelStopping);
+            _historyStore?.UpdateInteraction(
+                sessionToProcess.SessionId,
+                stage: ConversationStage.ProcessingAudio,
+                statusLabelTr: "Ses kaydı tamamlandı, işleniyor…");
+
+            var recordDurationSec = Math.Max(0.0, (sessionToProcess.StoppedUtc.Value - sessionToProcess.StartedUtc).TotalSeconds);
+            _logger.LogInformation(
+                "[Interaction:{InteractionId}] Recording stopped | WallDurationSec={DurationSec:F2}",
+                sessionToProcess.SessionId,
+                recordDurationSec);
+
             _pipelineTask = Task.Run(() => RunPipelineAsync(sessionToProcess));
 
             return Task.FromResult(new VoiceActionResponse(
@@ -551,7 +627,8 @@ public sealed class VoiceSessionService : IVoiceSessionService
                 StatusLabelTr: _statusLabelTr,
                 SessionId: sessionToProcess.SessionId,
                 Sequence: _sequence,
-                ErrorMessageTr: null));
+                ErrorMessageTr: null,
+                HistoryVersion: _historyStore?.Version ?? 0));
         }
     }
 
@@ -559,6 +636,7 @@ public sealed class VoiceSessionService : IVoiceSessionService
     {
         ActiveVoiceSession? recordingToDispose = null;
         Task pipelineToWait = Task.CompletedTask;
+        string? cancelledId = null;
 
         lock (_gate)
         {
@@ -579,9 +657,11 @@ public sealed class VoiceSessionService : IVoiceSessionService
                     StatusLabelTr: _statusLabelTr,
                     SessionId: _lastSessionId,
                     Sequence: _sequence,
-                    ErrorMessageTr: null);
+                    ErrorMessageTr: null,
+                    HistoryVersion: _historyStore?.Version ?? 0);
             }
 
+            cancelledId = activeToCancel.SessionId;
             activeToCancel.CancelRequested = true;
             try { activeToCancel.MaxDurationCts.Cancel(); } catch { }
             try { activeToCancel.SessionCts.Cancel(); } catch { }
@@ -597,14 +677,23 @@ public sealed class VoiceSessionService : IVoiceSessionService
                 pipelineToWait = _pipelineTask;
             }
 
+            _lastErrorStage = null;
             _lastErrorMessageTr = null;
             _lastTtsWarningTr = null;
             TransitionLocked(VoiceSessionState.Cancelled, LabelCancelled);
         }
 
+        if (!string.IsNullOrWhiteSpace(cancelledId))
+        {
+            _logger.LogInformation("[Interaction:{InteractionId}] Voice session cancelled by caller.", cancelledId);
+            _historyStore?.UpdateInteraction(
+                cancelledId,
+                stage: ConversationStage.Cancelled,
+                statusLabelTr: "İptal edildi.");
+        }
+
         if (recordingToDispose is not null)
         {
-            // Release microphone and temporary WAV deterministically outside the lock.
             StopAndDisposeRecordingResources(recordingToDispose);
             lock (_gate)
             {
@@ -616,7 +705,8 @@ public sealed class VoiceSessionService : IVoiceSessionService
                     StatusLabelTr: _statusLabelTr,
                     SessionId: recordingToDispose.SessionId,
                     Sequence: _sequence,
-                    ErrorMessageTr: null);
+                    ErrorMessageTr: null,
+                    HistoryVersion: _historyStore?.Version ?? 0);
             }
         }
 
@@ -626,7 +716,6 @@ public sealed class VoiceSessionService : IVoiceSessionService
         }
         catch
         {
-            // Cancellation unwind continues safely in the background finally block.
         }
 
         lock (_gate)
@@ -639,7 +728,8 @@ public sealed class VoiceSessionService : IVoiceSessionService
                 StatusLabelTr: _statusLabelTr,
                 SessionId: _lastSessionId,
                 Sequence: _sequence,
-                ErrorMessageTr: null);
+                ErrorMessageTr: null,
+                HistoryVersion: _historyStore?.Version ?? 0);
         }
     }
 
@@ -649,6 +739,11 @@ public sealed class VoiceSessionService : IVoiceSessionService
         {
             await _delayAsync(TimeSpan.FromSeconds(session.MaxDurationSeconds), session.MaxDurationCts.Token)
                 .ConfigureAwait(false);
+
+            _logger.LogInformation(
+                "[Interaction:{InteractionId}] Max recording duration reached ({MaxSec}s); auto-stopping capture.",
+                session.SessionId,
+                session.MaxDurationSeconds);
 
             await StopRecordingAsync(session.SessionId).ConfigureAwait(false);
         }
@@ -662,6 +757,7 @@ public sealed class VoiceSessionService : IVoiceSessionService
 
     private async Task RunPipelineAsync(ActiveVoiceSession session)
     {
+        var id = session.SessionId;
         var token = session.SessionCts.Token;
         var watch = Stopwatch.StartNew();
 
@@ -677,9 +773,10 @@ public sealed class VoiceSessionService : IVoiceSessionService
                 MarkCancelledIfStillActive(session);
                 return;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                SetSessionError(session, ErrorMicrophoneUnavailable, ErrorMicrophoneUnavailable);
+                _logger.LogWarning(ex, "[Interaction:{InteractionId}] Recording finalization failed.", id);
+                SetSessionError(session, "Recording", "Ses kaydı tamamlanamadı.", "Ses kaydı tamamlanamadı.");
                 return;
             }
             finally
@@ -693,10 +790,33 @@ public sealed class VoiceSessionService : IVoiceSessionService
                 return;
             }
 
+            var wavExists = File.Exists(session.MicTempFile.Path);
+            var wavBytes = wavExists ? new FileInfo(session.MicTempFile.Path).Length : 0L;
+            _logger.LogInformation(
+                "[Interaction:{InteractionId}] WAV finalized | Exists={WavExists} | SizeBytes={WavBytes} | Samples={Samples} | DurationSec={DurationSec:F2} | Audible={Audible} | PeakPct={PeakPct:F1}",
+                id,
+                wavExists,
+                wavBytes,
+                signal.SampleCount,
+                signal.DurationSeconds,
+                signal.HasAudibleInput,
+                signal.PeakLevel * 100.0);
+
+            if (!wavExists || wavBytes <= 0)
+            {
+                SetSessionError(
+                    session,
+                    "AudioValidation",
+                    "Ses kaydı tamamlanamadı.",
+                    "Ses dosyası oluşturulamadı. Mikrofon bağlantısını kontrol edip tekrar dene.");
+                return;
+            }
+
             if (signal.SampleCount == 0 || !signal.HasAudibleInput || signal.DurationSeconds < MinimumSpeechDurationSeconds)
             {
                 SetSessionError(
                     session,
+                    "AudioValidation",
                     "Kayıt çok kısa veya ses algılanmadı.",
                     "Kayıt çok kısa veya ses algılanmadı. Mikrofona yakın konuşup tekrar dene.");
                 return;
@@ -707,10 +827,32 @@ public sealed class VoiceSessionService : IVoiceSessionService
                 return;
             }
 
+            _historyStore?.UpdateInteraction(
+                id,
+                stage: ConversationStage.Transcribing,
+                statusLabelTr: "Ses kaydı tamamlandı, metne dönüştürülüyor…");
+
+            var availability = SafeGetAvailabilitySnapshot();
+            _logger.LogInformation(
+                "[Interaction:{InteractionId}] Whisper started | ExeExists={ExeExists} | ModelExists={ModelExists}",
+                id,
+                availability.WhisperExeExists,
+                availability.WhisperModelExists);
+
+            var whisperWatch = Stopwatch.StartNew();
             string transcript;
             try
             {
                 transcript = (await _transcriber.TranscribeAsync(session.MicTempFile.Path, token).ConfigureAwait(false)).Trim();
+                whisperWatch.Stop();
+
+                var exitCode = (_transcriber as SpeechServices)?.LastWhisperExitCode ?? 0;
+                _logger.LogInformation(
+                    "[Interaction:{InteractionId}] Whisper completed | ExitCode={ExitCode} | ElapsedMs={ElapsedMs} | TranscriptChars={TranscriptChars}",
+                    id,
+                    exitCode,
+                    whisperWatch.ElapsedMilliseconds,
+                    transcript.Length);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested || session.CancelRequested)
             {
@@ -719,26 +861,48 @@ public sealed class VoiceSessionService : IVoiceSessionService
             }
             catch (FileNotFoundException ex)
             {
+                whisperWatch.Stop();
                 var label = string.IsNullOrWhiteSpace(ex.Message) ? ErrorWhisperModelMissing : ex.Message;
-                SetSessionError(session, label, label);
+                _logger.LogWarning("[Interaction:{InteractionId}] Whisper completed | Succeeded=false | Reason=FileNotFound | ElapsedMs={ElapsedMs}", id, whisperWatch.ElapsedMilliseconds);
+                SetSessionError(session, "Whisper", label, label);
+                return;
+            }
+            catch (SpeechProcessException ex)
+            {
+                whisperWatch.Stop();
+                _logger.LogWarning(
+                    "[Interaction:{InteractionId}] Whisper completed | ExitCode={ExitCode} | ElapsedMs={ElapsedMs} | Stderr={Stderr}",
+                    id,
+                    ex.ExitCode,
+                    whisperWatch.ElapsedMilliseconds,
+                    ex.StderrSummary);
+                SetSessionError(
+                    session,
+                    "Whisper",
+                    "Ses metne dönüştürülemedi.",
+                    "Ses metne dönüştürülemedi. Tekrar deneyin.");
                 return;
             }
             catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or UnauthorizedAccessException)
             {
-                SetSessionError(session, ErrorWhisperLaunchFailed, ErrorWhisperLaunchFailed);
+                whisperWatch.Stop();
+                _logger.LogWarning(ex, "[Interaction:{InteractionId}] Whisper launch failed | ElapsedMs={ElapsedMs}", id, whisperWatch.ElapsedMilliseconds);
+                SetSessionError(session, "Whisper", ErrorWhisperLaunchFailed, ErrorWhisperLaunchFailed);
                 return;
             }
             catch (Exception ex)
             {
+                whisperWatch.Stop();
+                _logger.LogWarning(ex, "[Interaction:{InteractionId}] Whisper failed | ElapsedMs={ElapsedMs}", id, whisperWatch.ElapsedMilliseconds);
                 var message = string.IsNullOrWhiteSpace(ex.Message)
-                    ? ErrorWhisperLaunchFailed
+                    ? "Ses metne dönüştürülemedi. Tekrar deneyin."
                     : ex.Message;
-                SetSessionError(session, message, message);
+                SetSessionError(session, "Whisper", message, message);
                 return;
             }
             finally
             {
-                // Delete temporary microphone WAV as soon as Whisper finishes (never retain raw audio).
+                // Delete temporary microphone WAV ONLY AFTER Whisper has finished reading it.
                 try { session.MicTempFile.Dispose(); } catch { }
             }
 
@@ -752,6 +916,7 @@ public sealed class VoiceSessionService : IVoiceSessionService
             {
                 SetSessionError(
                     session,
+                    "Whisper",
                     "Konuşma algılanamadı.",
                     "Konuşma algılanamadı. Daha net konuşup tekrar dene.");
                 return;
@@ -768,14 +933,23 @@ public sealed class VoiceSessionService : IVoiceSessionService
                 TransitionLocked(VoiceSessionState.Thinking, LabelThinking);
             }
 
+            _historyStore?.UpdateInteraction(
+                id,
+                stage: ConversationStage.Thinking,
+                statusLabelTr: "Konuşma algılandı, danışmana gönderiliyor…",
+                userQuestion: transcript);
+
             InGameAdvisorAskResponse advisorResult;
             try
             {
-                // Strictly text-only: microphone bytes are NEVER sent to Gemini.
+                // Strictly text-only via shared InGameAdvisorService -> GeminiHeliumAdvisor.
+                // recordInHistory=false because this voice interaction already owns the single timeline entry for `id`.
                 advisorResult = await _advisorService.AskAsync(
                     transcript,
                     session.UseCampaignContext,
-                    token).ConfigureAwait(false);
+                    token,
+                    interactionId: id,
+                    recordInHistory: false).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested || session.CancelRequested)
             {
@@ -784,10 +958,11 @@ public sealed class VoiceSessionService : IVoiceSessionService
             }
             catch (Exception ex)
             {
+                _logger.LogWarning(ex, "[Interaction:{InteractionId}] Advisor call threw unexpected error.", id);
                 var message = string.IsNullOrWhiteSpace(ex.Message)
-                    ? "Gemini yanıtı alınamadı."
+                    ? "Danışmana ulaşılamadı. Bağlantıyı kontrol edin."
                     : ex.Message;
-                SetSessionError(session, message, message);
+                SetSessionError(session, "Advisor", message, message);
                 return;
             }
 
@@ -800,8 +975,12 @@ public sealed class VoiceSessionService : IVoiceSessionService
             if (!advisorResult.Succeeded || string.IsNullOrWhiteSpace(advisorResult.Answer))
             {
                 var errorMessage = string.IsNullOrWhiteSpace(advisorResult.ErrorMessageTr)
-                    ? "Gemini yanıtı alınamadı."
+                    ? "Danışmana ulaşılamadı. Bağlantıyı kontrol edin."
                     : advisorResult.ErrorMessageTr;
+
+                var elapsed = advisorResult.ElapsedMilliseconds > 0
+                    ? advisorResult.ElapsedMilliseconds
+                    : watch.ElapsedMilliseconds;
 
                 lock (_gate)
                 {
@@ -812,17 +991,29 @@ public sealed class VoiceSessionService : IVoiceSessionService
 
                     _lastContextStatusLabelTr = advisorResult.ContextStatusLabelTr;
                     _lastContextStatusKind = advisorResult.ContextStatusKind;
-                    _lastElapsedMs = advisorResult.ElapsedMilliseconds > 0
-                        ? advisorResult.ElapsedMilliseconds
-                        : watch.ElapsedMilliseconds;
-                    SetErrorLocked(errorMessage, errorMessage);
+                    _lastElapsedMs = elapsed;
+                    SetErrorLocked("Advisor", errorMessage, errorMessage);
                 }
+
+                _historyStore?.UpdateInteraction(
+                    id,
+                    stage: ConversationStage.Failed,
+                    statusLabelTr: "Danışman yanıtı alınamadı.",
+                    errorStage: "Advisor",
+                    errorMessageTr: errorMessage,
+                    contextStatusLabelTr: advisorResult.ContextStatusLabelTr,
+                    elapsedMilliseconds: elapsed);
                 return;
             }
 
             var rawAnswer = advisorResult.Answer;
+            var advisorElapsed = advisorResult.ElapsedMilliseconds > 0
+                ? advisorResult.ElapsedMilliseconds
+                : watch.ElapsedMilliseconds;
             string? ttsWarning = null;
 
+            // Commit the verified Gemini text answer IMMEDIATELY (before Piper runs!)
+            // so F10 displays the answer immediately and Piper failure can NEVER hide it.
             lock (_gate)
             {
                 if (!ReferenceEquals(_activeSession, session))
@@ -834,19 +1025,42 @@ public sealed class VoiceSessionService : IVoiceSessionService
                 _lastAnswer = rawAnswer;
                 _lastContextStatusLabelTr = advisorResult.ContextStatusLabelTr;
                 _lastContextStatusKind = advisorResult.ContextStatusKind;
-                _lastElapsedMs = advisorResult.ElapsedMilliseconds > 0
-                    ? advisorResult.ElapsedMilliseconds
-                    : watch.ElapsedMilliseconds;
+                _lastElapsedMs = advisorElapsed;
+                _lastErrorStage = null;
                 _lastErrorMessageTr = null;
                 _lastTtsWarningTr = null;
                 _sequence++;
             }
 
+            _historyStore?.UpdateInteraction(
+                id,
+                stage: session.SpeakAnswer ? ConversationStage.Speaking : ConversationStage.Completed,
+                statusLabelTr: session.SpeakAnswer ? "Yanıt alındı, seslendiriliyor…" : "Yanıt hazır.",
+                userQuestion: transcript,
+                assistantResponse: rawAnswer,
+                contextStatusLabelTr: advisorResult.ContextStatusLabelTr,
+                elapsedMilliseconds: advisorElapsed);
+
+            _logger.LogInformation(
+                "[Interaction:{InteractionId}] Response delivered | ResponseChars={ResponseChars} | HistoryVersion={HistoryVersion}",
+                id,
+                rawAnswer.Length,
+                _historyStore?.Version ?? 0);
+
             if (session.SpeakAnswer)
             {
+                var piperAvail = SafeGetAvailabilitySnapshot();
+                _logger.LogInformation(
+                    "[Interaction:{InteractionId}] Piper started | ExeExists={ExeExists} | ModelExists={ModelExists} | SynthesizerReady={SynthReady}",
+                    id,
+                    piperAvail.PiperExeExists,
+                    piperAvail.PiperVoiceExists,
+                    _synthesizer.IsPiperAvailable);
+
                 if (!_synthesizer.IsPiperAvailable)
                 {
                     ttsWarning = WarningPiperUnavailable;
+                    _logger.LogWarning("[Interaction:{InteractionId}] Piper completed | Succeeded=false | Reason=Unavailable", id);
                 }
                 else
                 {
@@ -856,11 +1070,31 @@ public sealed class VoiceSessionService : IVoiceSessionService
                     }
 
                     using var ttsTempFile = new TemporaryFile("tts", ".wav");
+                    var piperWatch = Stopwatch.StartNew();
                     try
                     {
                         await _synthesizer.SynthesizeAsync(rawAnswer, ttsTempFile.Path, token).ConfigureAwait(false);
+                        piperWatch.Stop();
+                        var ttsWavBytes = File.Exists(ttsTempFile.Path) ? new FileInfo(ttsTempFile.Path).Length : 0L;
+                        var piperExit = (_synthesizer as SpeechServices)?.LastPiperExitCode ?? 0;
+
+                        _logger.LogInformation(
+                            "[Interaction:{InteractionId}] Piper completed | Succeeded=true | ExitCode={ExitCode} | WavBytes={WavBytes} | ElapsedMs={ElapsedMs}",
+                            id,
+                            piperExit,
+                            ttsWavBytes,
+                            piperWatch.ElapsedMilliseconds);
+
                         token.ThrowIfCancellationRequested();
+
+                        var playWatch = Stopwatch.StartNew();
                         await _audioPlayer.PlayAsync(ttsTempFile.Path, token).ConfigureAwait(false);
+                        playWatch.Stop();
+
+                        _logger.LogInformation(
+                            "[Interaction:{InteractionId}] Playback completed | Succeeded=true | ElapsedMs={ElapsedMs}",
+                            id,
+                            playWatch.ElapsedMilliseconds);
                     }
                     catch (OperationCanceledException) when (token.IsCancellationRequested || session.CancelRequested)
                     {
@@ -869,11 +1103,16 @@ public sealed class VoiceSessionService : IVoiceSessionService
                     }
                     catch (FileNotFoundException)
                     {
+                        piperWatch.Stop();
                         ttsWarning = WarningPiperUnavailable;
+                        _logger.LogWarning("[Interaction:{InteractionId}] Piper completed | Succeeded=false | Reason=FileNotFound | ElapsedMs={ElapsedMs}", id, piperWatch.ElapsedMilliseconds);
                     }
-                    catch (Exception)
+                    catch (Exception ex)
                     {
-                        ttsWarning = WarningPiperUnavailable;
+                        piperWatch.Stop();
+                        // Preserve text response unconditionally even if Piper or audio playback fails!
+                        ttsWarning = WarningPiperFailed;
+                        _logger.LogWarning(ex, "[Interaction:{InteractionId}] Piper/Playback failed | ElapsedMs={ElapsedMs} | TextPreserved=true", id, piperWatch.ElapsedMilliseconds);
                     }
                 }
             }
@@ -886,9 +1125,17 @@ public sealed class VoiceSessionService : IVoiceSessionService
                 }
 
                 _lastTtsWarningTr = ttsWarning;
+                _lastErrorStage = null;
                 _lastErrorMessageTr = null;
                 TransitionLocked(VoiceSessionState.Idle, LabelIdle);
             }
+
+            _historyStore?.UpdateInteraction(
+                id,
+                stage: ConversationStage.Completed,
+                statusLabelTr: string.IsNullOrWhiteSpace(ttsWarning) ? "Yanıt hazır." : ttsWarning,
+                ttsWarningTr: ttsWarning,
+                elapsedMilliseconds: advisorElapsed);
         }
         finally
         {
@@ -904,6 +1151,22 @@ public sealed class VoiceSessionService : IVoiceSessionService
                 ApplyPendingConfigIfIdleLocked();
             }
         }
+    }
+
+    private void RecordPreflightFailureInHistory(string interactionId, string errorStage, string errorMessageTr)
+    {
+        if (_historyStore is null) return;
+        _historyStore.StartInteraction(
+            interactionId,
+            ConversationSource.Voice,
+            ConversationStage.Failed,
+            errorMessageTr);
+        _historyStore.UpdateInteraction(
+            interactionId,
+            stage: ConversationStage.Failed,
+            statusLabelTr: errorMessageTr,
+            errorStage: errorStage,
+            errorMessageTr: errorMessageTr);
     }
 
     private IReadOnlyList<MicrophoneDeviceInfo> SafeEnumerateMicrophones()
@@ -1063,7 +1326,6 @@ public sealed class VoiceSessionService : IVoiceSessionService
 
         if (request.MicDeviceNumber.HasValue)
         {
-            // -1 restores the user's original settings.json MicDeviceNumber without touching settings.json.
             _settings.MicDeviceNumber = request.MicDeviceNumber.Value < 0
                 ? _baselineSettings.MicDeviceNumber
                 : request.MicDeviceNumber.Value;
@@ -1104,14 +1366,20 @@ public sealed class VoiceSessionService : IVoiceSessionService
         {
             if (ReferenceEquals(_activeSession, session))
             {
+                _lastErrorStage = null;
                 _lastErrorMessageTr = null;
                 _lastTtsWarningTr = null;
                 TransitionLocked(VoiceSessionState.Cancelled, LabelCancelled);
             }
         }
+
+        _historyStore?.UpdateInteraction(
+            session.SessionId,
+            stage: ConversationStage.Cancelled,
+            statusLabelTr: "İptal edildi.");
     }
 
-    private void SetSessionError(ActiveVoiceSession session, string statusLabelTr, string errorMessageTr)
+    private void SetSessionError(ActiveVoiceSession session, string errorStage, string statusLabelTr, string errorMessageTr)
     {
         lock (_gate)
         {
@@ -1120,12 +1388,20 @@ public sealed class VoiceSessionService : IVoiceSessionService
                 return;
             }
 
-            SetErrorLocked(statusLabelTr, errorMessageTr);
+            SetErrorLocked(errorStage, statusLabelTr, errorMessageTr);
         }
+
+        _historyStore?.UpdateInteraction(
+            session.SessionId,
+            stage: ConversationStage.Failed,
+            statusLabelTr: statusLabelTr,
+            errorStage: errorStage,
+            errorMessageTr: errorMessageTr);
     }
 
-    private void SetErrorLocked(string statusLabelTr, string errorMessageTr)
+    private void SetErrorLocked(string errorStage, string statusLabelTr, string errorMessageTr)
     {
+        _lastErrorStage = errorStage;
         _lastErrorMessageTr = errorMessageTr;
         TransitionLocked(VoiceSessionState.Error, statusLabelTr);
     }
@@ -1146,7 +1422,8 @@ public sealed class VoiceSessionService : IVoiceSessionService
             StatusLabelTr: _statusLabelTr,
             SessionId: _activeSession?.SessionId ?? _lastSessionId,
             Sequence: _sequence,
-            ErrorMessageTr: errorMessageTr);
+            ErrorMessageTr: errorMessageTr,
+            HistoryVersion: _historyStore?.Version ?? 0);
     }
 
     private static bool IsBusyState(VoiceSessionState state)
@@ -1206,6 +1483,9 @@ public sealed class VoiceSessionService : IVoiceSessionService
         bool UseCampaignContext,
         bool SpeakAnswer,
         int MaxDurationSeconds,
+        int MicDeviceIndex,
+        string MicDeviceName,
+        DateTimeOffset StartedUtc,
         IAudioCaptureSession Capture,
         TemporaryFile MicTempFile,
         CancellationTokenSource SessionCts,
@@ -1215,6 +1495,10 @@ public sealed class VoiceSessionService : IVoiceSessionService
         public bool UseCampaignContext { get; } = UseCampaignContext;
         public bool SpeakAnswer { get; } = SpeakAnswer;
         public int MaxDurationSeconds { get; } = MaxDurationSeconds;
+        public int MicDeviceIndex { get; } = MicDeviceIndex;
+        public string MicDeviceName { get; } = MicDeviceName;
+        public DateTimeOffset StartedUtc { get; } = StartedUtc;
+        public DateTimeOffset? StoppedUtc { get; set; }
         public IAudioCaptureSession Capture { get; } = Capture;
         public TemporaryFile MicTempFile { get; } = MicTempFile;
         public CancellationTokenSource SessionCts { get; } = SessionCts;

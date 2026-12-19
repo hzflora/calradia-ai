@@ -4,9 +4,29 @@ using System.Text;
 
 namespace CalradiaAI.Speech;
 
+public sealed record ProcessRunResult(
+    int ExitCode,
+    long ElapsedMilliseconds,
+    string StderrSummary);
+
+public sealed class SpeechProcessException : InvalidOperationException
+{
+    public int ExitCode { get; }
+    public long ElapsedMilliseconds { get; }
+    public string StderrSummary { get; }
+
+    public SpeechProcessException(string message, int exitCode, long elapsedMilliseconds, string stderrSummary)
+        : base(message)
+    {
+        ExitCode = exitCode;
+        ElapsedMilliseconds = elapsedMilliseconds;
+        StderrSummary = stderrSummary ?? string.Empty;
+    }
+}
+
 public static class ProcessRunner
 {
-    public static async Task RunAsync(ProcessStartInfo start, string? stdin = null,
+    public static async Task<ProcessRunResult> RunAsync(ProcessStartInfo start, string? stdin = null,
         CancellationToken cancellationToken = default)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -22,6 +42,7 @@ public static class ProcessRunner
         start.StandardErrorEncoding = Encoding.UTF8;
         if (stdin is not null) start.StandardInputEncoding = new UTF8Encoding(false);
 
+        var watch = Stopwatch.StartNew();
         using var process = Process.Start(start)
             ?? throw new InvalidOperationException($"Program başlatılamadı: {start.FileName}");
         var stdout = process.StandardOutput.ReadToEndAsync(token);
@@ -38,9 +59,21 @@ public static class ProcessRunner
             }
             await process.WaitForExitAsync(token).ConfigureAwait(false);
             await io.ConfigureAwait(false);
+            watch.Stop();
             token.ThrowIfCancellationRequested();
+
+            var stderrText = stderr.IsCompletedSuccessfully ? stderr.Result : string.Empty;
+            var summary = SummarizeStderr(stderrText);
             if (process.ExitCode != 0)
-                throw new InvalidOperationException($"{name} çalışamadı (çıkış kodu {process.ExitCode}).");
+            {
+                throw new SpeechProcessException(
+                    $"{name} çalışamadı (çıkış kodu {process.ExitCode}).",
+                    process.ExitCode,
+                    watch.ElapsedMilliseconds,
+                    summary);
+            }
+
+            return new ProcessRunResult(process.ExitCode, watch.ElapsedMilliseconds, summary);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -59,5 +92,21 @@ public static class ProcessRunner
             catch (OperationCanceledException) { }
             catch (IOException) { }
         }
+    }
+
+    private static string SummarizeStderr(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return string.Empty;
+        }
+
+        var lines = raw
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => l.Trim())
+            .Where(l => l.Length > 0)
+            .TakeLast(3);
+        var joined = string.Join(" | ", lines);
+        return joined.Length > 260 ? joined[..260] + "..." : joined;
     }
 }

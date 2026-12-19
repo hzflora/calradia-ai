@@ -2,6 +2,8 @@ using System.Diagnostics;
 using CalradiaAI.Advisor.Models;
 using CalradiaAI.Advisor.Prompting;
 using CalradiaAI.Advisor.Providers;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace CalradiaAI.Web.Services;
 
@@ -16,7 +18,8 @@ public sealed record InGameAdvisorStatusResponse(
     bool IsStale,
     bool IsDemo,
     string ConnectionStatus,
-    string PrivacyNoticeTr);
+    string PrivacyNoticeTr,
+    long HistoryVersion = 0);
 
 public sealed record InGameAdvisorAskResponse(
     bool Succeeded,
@@ -27,7 +30,9 @@ public sealed record InGameAdvisorAskResponse(
     string ContextStatusLabelTr,
     string ContextStatusKind,
     long ElapsedMilliseconds,
-    string PrivacyNoticeTr);
+    string PrivacyNoticeTr,
+    string? InteractionId = null,
+    long HistoryVersion = 0);
 
 public interface IInGameAdvisorService
 {
@@ -36,7 +41,9 @@ public interface IInGameAdvisorService
     Task<InGameAdvisorAskResponse> AskAsync(
         string question,
         bool useCampaignContext,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        string? interactionId = null,
+        bool recordInHistory = true);
 
     void ClearHistory();
 }
@@ -45,19 +52,27 @@ public interface IInGameAdvisorService
 /// Companion backend orchestrator for Bannerlord's native in-game Gauntlet overlay.
 /// Reuses the single <see cref="IAdvisorContextService"/> (and thus the single SnapshotStore
 /// and SharedGameDataRepositoryProvider) and the shared <see cref="IAdvisorProvider"/>
-/// (<see cref="GeminiHeliumAdvisor"/>), serializing requests cleanly without duplicating
-/// HTTP/API logic or caches.
+/// (<see cref="GeminiHeliumAdvisor"/>), recording typed interactions in the unified
+/// <see cref="IConversationHistoryStore"/> with correlated interaction IDs.
 /// </summary>
 public sealed class InGameAdvisorService : IInGameAdvisorService
 {
     private readonly IAdvisorContextService _contextService;
     private readonly IAdvisorProvider _provider;
+    private readonly IConversationHistoryStore? _historyStore;
+    private readonly ILogger<InGameAdvisorService> _logger;
     private readonly SemaphoreSlim _requestGate = new(1, 1);
 
-    public InGameAdvisorService(IAdvisorContextService contextService, IAdvisorProvider provider)
+    public InGameAdvisorService(
+        IAdvisorContextService contextService,
+        IAdvisorProvider provider,
+        IConversationHistoryStore? historyStore = null,
+        ILogger<InGameAdvisorService>? logger = null)
     {
         _contextService = contextService ?? throw new ArgumentNullException(nameof(contextService));
         _provider = provider ?? throw new ArgumentNullException(nameof(provider));
+        _historyStore = historyStore;
+        _logger = logger ?? NullLogger<InGameAdvisorService>.Instance;
     }
 
     public async Task<InGameAdvisorStatusResponse> GetStatusAsync(CancellationToken cancellationToken = default)
@@ -81,7 +96,6 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
             statusMessageTr = ex.Message;
         }
 
-        // Capture a lightweight context status snapshot without mutating history.
         var envelope = _contextService.BuildContext("durum");
         var contextStatus = AdvisorContextStatusResolver.Resolve(
             contextEnabled: true,
@@ -99,14 +113,20 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
             IsStale: envelope.Campaign.IsStale,
             IsDemo: envelope.Campaign.IsDemo,
             ConnectionStatus: envelope.Campaign.ConnectionStatus,
-            PrivacyNoticeTr: GeminiAdvisorOptions.FreeTierPrivacyDisclosureTr);
+            PrivacyNoticeTr: GeminiAdvisorOptions.FreeTierPrivacyDisclosureTr,
+            HistoryVersion: _historyStore?.Version ?? 0);
     }
 
     public async Task<InGameAdvisorAskResponse> AskAsync(
         string question,
         bool useCampaignContext,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? interactionId = null,
+        bool recordInHistory = true)
     {
+        var effectiveId = string.IsNullOrWhiteSpace(interactionId)
+            ? "t-" + Guid.NewGuid().ToString("N")[..10]
+            : interactionId.Trim();
         var watch = Stopwatch.StartNew();
         AdvisorContextEnvelope? contextEnvelope = null;
 
@@ -120,16 +140,54 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
             webUnreachable: false,
             envelope: contextEnvelope);
 
+        if (recordInHistory)
+        {
+            _historyStore?.StartInteraction(
+                effectiveId,
+                ConversationSource.Typed,
+                ConversationStage.Thinking,
+                "Danışman yanıtı hazırlanıyor…",
+                userQuestion: question);
+            _historyStore?.UpdateInteraction(
+                effectiveId,
+                contextStatusLabelTr: contextPresentation.LabelTr);
+        }
+
+        _logger.LogInformation(
+            "[Interaction:{InteractionId}] Advisor started | Provider={Provider} | Model={Model} | UseContext={UseContext} | QuestionChars={QuestionChars}",
+            effectiveId,
+            _provider.ProviderDisplayName,
+            _provider.ModelName,
+            useCampaignContext,
+            question?.Length ?? 0);
+
         await _requestGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var answer = await _provider.AskAsync(
-                question,
+                question!,
                 screenshot: null,
                 context: contextEnvelope,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
             watch.Stop();
+            _logger.LogInformation(
+                "[Interaction:{InteractionId}] Advisor completed | Succeeded=true | ElapsedMs={ElapsedMs} | ResponseChars={ResponseChars}",
+                effectiveId,
+                watch.ElapsedMilliseconds,
+                answer?.Length ?? 0);
+
+            if (recordInHistory)
+            {
+                _historyStore?.UpdateInteraction(
+                    effectiveId,
+                    stage: ConversationStage.Completed,
+                    statusLabelTr: "Yanıt hazır.",
+                    assistantResponse: answer,
+                    contextStatusLabelTr: contextPresentation.LabelTr,
+                    elapsedMilliseconds: watch.ElapsedMilliseconds);
+            }
+
             return new InGameAdvisorAskResponse(
                 Succeeded: true,
                 Answer: answer,
@@ -139,15 +197,49 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
                 ContextStatusLabelTr: contextPresentation.LabelTr,
                 ContextStatusKind: contextPresentation.Kind.ToString(),
                 ElapsedMilliseconds: watch.ElapsedMilliseconds,
-                PrivacyNoticeTr: GeminiAdvisorOptions.FreeTierPrivacyDisclosureTr);
+                PrivacyNoticeTr: GeminiAdvisorOptions.FreeTierPrivacyDisclosureTr,
+                InteractionId: effectiveId,
+                HistoryVersion: _historyStore?.Version ?? 0);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            watch.Stop();
+            _logger.LogInformation(
+                "[Interaction:{InteractionId}] Advisor cancelled | ElapsedMs={ElapsedMs}",
+                effectiveId,
+                watch.ElapsedMilliseconds);
+
+            if (recordInHistory)
+            {
+                _historyStore?.UpdateInteraction(
+                    effectiveId,
+                    stage: ConversationStage.Cancelled,
+                    statusLabelTr: "İptal edildi.",
+                    elapsedMilliseconds: watch.ElapsedMilliseconds);
+            }
+
             throw;
         }
         catch (TimeoutException ex)
         {
             watch.Stop();
+            _logger.LogWarning(
+                "[Interaction:{InteractionId}] Advisor completed | Succeeded=false | Reason=Timeout | ElapsedMs={ElapsedMs}",
+                effectiveId,
+                watch.ElapsedMilliseconds);
+
+            if (recordInHistory)
+            {
+                _historyStore?.UpdateInteraction(
+                    effectiveId,
+                    stage: ConversationStage.Failed,
+                    statusLabelTr: "Danışman yanıt veremedi.",
+                    errorStage: "Advisor",
+                    errorMessageTr: ex.Message,
+                    contextStatusLabelTr: contextPresentation.LabelTr,
+                    elapsedMilliseconds: watch.ElapsedMilliseconds);
+            }
+
             return new InGameAdvisorAskResponse(
                 Succeeded: false,
                 Answer: null,
@@ -157,11 +249,31 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
                 ContextStatusLabelTr: contextPresentation.LabelTr,
                 ContextStatusKind: contextPresentation.Kind.ToString(),
                 ElapsedMilliseconds: watch.ElapsedMilliseconds,
-                PrivacyNoticeTr: GeminiAdvisorOptions.FreeTierPrivacyDisclosureTr);
+                PrivacyNoticeTr: GeminiAdvisorOptions.FreeTierPrivacyDisclosureTr,
+                InteractionId: effectiveId,
+                HistoryVersion: _historyStore?.Version ?? 0);
         }
         catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException)
         {
             watch.Stop();
+            _logger.LogWarning(
+                "[Interaction:{InteractionId}] Advisor completed | Succeeded=false | ErrorType={ErrorType} | ElapsedMs={ElapsedMs}",
+                effectiveId,
+                ex.GetType().Name,
+                watch.ElapsedMilliseconds);
+
+            if (recordInHistory)
+            {
+                _historyStore?.UpdateInteraction(
+                    effectiveId,
+                    stage: ConversationStage.Failed,
+                    statusLabelTr: "Danışmana ulaşılamadı.",
+                    errorStage: "Advisor",
+                    errorMessageTr: ex.Message,
+                    contextStatusLabelTr: contextPresentation.LabelTr,
+                    elapsedMilliseconds: watch.ElapsedMilliseconds);
+            }
+
             return new InGameAdvisorAskResponse(
                 Succeeded: false,
                 Answer: null,
@@ -171,7 +283,9 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
                 ContextStatusLabelTr: contextPresentation.LabelTr,
                 ContextStatusKind: contextPresentation.Kind.ToString(),
                 ElapsedMilliseconds: watch.ElapsedMilliseconds,
-                PrivacyNoticeTr: GeminiAdvisorOptions.FreeTierPrivacyDisclosureTr);
+                PrivacyNoticeTr: GeminiAdvisorOptions.FreeTierPrivacyDisclosureTr,
+                InteractionId: effectiveId,
+                HistoryVersion: _historyStore?.Version ?? 0);
         }
         finally
         {
@@ -182,5 +296,6 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
     public void ClearHistory()
     {
         _provider.ClearHistory();
+        _historyStore?.ClearInactiveHistory();
     }
 }

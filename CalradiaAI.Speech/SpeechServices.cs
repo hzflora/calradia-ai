@@ -131,6 +131,12 @@ public sealed partial class SpeechServices(SpeechSettings config)
         FileExistsSafe(config.ResolvePath(config.PiperVoice) + ".json");
 
     public string? LastVadFallbackNote { get; private set; }
+    public int? LastWhisperExitCode { get; private set; }
+    public long LastWhisperElapsedMilliseconds { get; private set; }
+    public string? LastWhisperStderrSummary { get; private set; }
+    public int? LastPiperExitCode { get; private set; }
+    public long LastPiperElapsedMilliseconds { get; private set; }
+    public string? LastPiperStderrSummary { get; private set; }
 
     public SpeechAvailabilitySnapshot GetAvailabilitySnapshot()
     {
@@ -236,7 +242,17 @@ public sealed partial class SpeechServices(SpeechSettings config)
 
         try
         {
-            await ProcessRunner.RunAsync(start, cancellationToken: cancellationToken).ConfigureAwait(false);
+            var run = await ProcessRunner.RunAsync(start, cancellationToken: cancellationToken).ConfigureAwait(false);
+            LastWhisperExitCode = run.ExitCode;
+            LastWhisperElapsedMilliseconds = run.ElapsedMilliseconds;
+            LastWhisperStderrSummary = run.StderrSummary;
+        }
+        catch (SpeechProcessException ex)
+        {
+            LastWhisperExitCode = ex.ExitCode;
+            LastWhisperElapsedMilliseconds = ex.ElapsedMilliseconds;
+            LastWhisperStderrSummary = ex.StderrSummary;
+            throw;
         }
         catch (OperationCanceledException)
         {
@@ -244,6 +260,8 @@ public sealed partial class SpeechServices(SpeechSettings config)
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or UnauthorizedAccessException)
         {
+            LastWhisperExitCode = null;
+            LastWhisperStderrSummary = ex.Message;
             throw new InvalidOperationException("Whisper başlatılamadı", ex);
         }
 
@@ -454,7 +472,20 @@ public sealed partial class SpeechServices(SpeechSettings config)
         var start = new ProcessStartInfo(executable) { WorkingDirectory = Path.GetDirectoryName(executable)! };
         foreach (var arg in new[] { "--model", config.ResolvePath(config.PiperVoice), "--output_file", wavePath })
             start.ArgumentList.Add(arg);
-        await ProcessRunner.RunAsync(start, spokenText, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var run = await ProcessRunner.RunAsync(start, spokenText, cancellationToken).ConfigureAwait(false);
+            LastPiperExitCode = run.ExitCode;
+            LastPiperElapsedMilliseconds = run.ElapsedMilliseconds;
+            LastPiperStderrSummary = run.StderrSummary;
+        }
+        catch (SpeechProcessException ex)
+        {
+            LastPiperExitCode = ex.ExitCode;
+            LastPiperElapsedMilliseconds = ex.ElapsedMilliseconds;
+            LastPiperStderrSummary = ex.StderrSummary;
+            throw;
+        }
         if (!File.Exists(wavePath)) throw new InvalidDataException("Piper ses dosyası oluşturmadı.");
     }
 

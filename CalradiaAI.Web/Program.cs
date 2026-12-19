@@ -38,6 +38,11 @@ public static class WebDashboardApp
         };
 
         var builder = WebApplication.CreateBuilder(webOptions);
+        if (advisorProviderOverride is null && voiceSessionServiceOverride is null)
+        {
+            builder.Logging.AddProvider(new WebDiagnosticFileLoggerProvider());
+        }
+
         var listenPort = portOverride ?? DefaultPort;
         var effectiveOptions = options ?? new DashboardOptions();
         var effectiveTimeProvider = timeProvider ?? TimeProvider.System;
@@ -93,6 +98,7 @@ public static class WebDashboardApp
         {
             builder.Services.AddSingleton<IAdvisorProvider>(_ => new GeminiHeliumAdvisor(new GeminiAdvisorOptions()));
         }
+        builder.Services.AddSingleton<IConversationHistoryStore, ConversationHistoryStore>();
         builder.Services.AddSingleton<IInGameAdvisorService, InGameAdvisorService>();
         SpeechAssetResolutionReport? speechResolutionReport = null;
         if (voiceSessionServiceOverride is not null)
@@ -467,13 +473,22 @@ public static class WebDashboardApp
             }
         });
 
+        app.MapGet("/api/advisor/history", (
+            HttpContext httpContext,
+            IConversationHistoryStore historyStore) =>
+        {
+            httpContext.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(historyStore.GetSnapshot());
+        });
+
         app.MapPost("/api/advisor/clear-history", (
             HttpContext httpContext,
-            IInGameAdvisorService inGameAdvisorService) =>
+            IInGameAdvisorService inGameAdvisorService,
+            IConversationHistoryStore historyStore) =>
         {
             httpContext.Response.Headers.CacheControl = "no-store";
             inGameAdvisorService.ClearHistory();
-            return Results.Ok(new { cleared = true });
+            return Results.Ok(new { cleared = true, historyVersion = historyStore.Version });
         });
 
         const int maxVoiceControlBodyBytes = 4096;
