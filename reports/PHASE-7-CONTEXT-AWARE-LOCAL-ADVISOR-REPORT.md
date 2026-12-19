@@ -1,10 +1,10 @@
 # CalradiaAI — Phase 7: Context-Aware Local AI Advisor Implementation Report
 
-**Date:** `2026-12-17`  
-**Milestone:** Phase 7 — Context-Aware Local AI Advisor *(including Phase 7 Response-Quality & Context-Accuracy Refinement)*  
-**Repository:** `https://github.com/hzflora/calradia-ai` (`main` @ `f84691582a951fa27a16072a948ba9518bf7cbac`)  
-**Target Environment:** Windows 11 · Mount & Blade II: Bannerlord `v1.4.8.119303` (`Compile Changeset: 119303`) · Local Ollama (`qwen3.5:9b`) · ASP.NET Core 10 (`net10.0`) · WPF (`.NET 8`, `net8.0-windows`) · `CalradiaAI.Advisor` (`net8.0`)  
-**Status:** `[~]` Implemented, refined, Release-built across all 14 projects (`0 warnings, 0 errors`), verified across all 8 automated test suites (**247 / 247 PASS**), and verified live against local Ollama (`qwen3.5:9b`, `num_predict=320`, `think: false`) across all six A–F scenarios with Bannerlord closed (`done_reason=stop`, `truncated=False`). **Four manual verification items remain pending** before marking Phase 7 `[x]`: WPF typed-question smoke test with live context enabled, WPF test with context disabled, WPF Web-unavailable fallback test, and simultaneous Bannerlord + Ollama GPU stability verification.
+**Date:** `2026-12-19`  
+**Milestone:** Phase 7 — Context-Aware Local AI Advisor *(including Response-Quality Refinement and Speech/TTS/Culture-GameData Pass)*  
+**Repository:** `https://github.com/hzflora/calradia-ai` (`main` @ `7e92410f087ab014ea35eb7d2713f98d695caff1`)  
+**Target Environment:** Windows 11 · Ryzen 7 7800X3D · RTX 4070 SUPER 12 GB · 32 GB RAM · Mount & Blade II: Bannerlord `v1.4.8.119303` · Local Ollama (`qwen3.5:9b`) · `whisper.cpp 1.9.2` (CPU-only DLLs) · ASP.NET Core 10 (`net10.0`) · WPF (`.NET 8`, `net8.0-windows`) · `CalradiaAI.Advisor` (`net8.0`)  
+**Status:** `[~]` Implemented, refined, Release-built across all affected projects (`0 warnings, 0 errors`), verified across all 8 automated test suites (**251 / 251 PASS**), verified against real local Bannerlord `v1.4.8.119303` `gamedata.json` for culture-level & exact-StringId API queries, and re-verified live against local Ollama (`qwen3.5:9b`, `num_predict=320`, `think: false`) across all six A–F scenarios with Bannerlord closed (`done_reason=stop`, `truncated=False`). **User-side Whisper WAV benchmarks, manual WPF smoke tests, Piper spoken check, and simultaneous Bannerlord + Ollama GPU stability remain pending** before marking Phase 7 `[x]`.
 
 ---
 
@@ -210,19 +210,19 @@ Content-Type: application/json; charset=utf-8
 - `CalradiaAI.GameData` (`net8.0`), `CalradiaAI.GameData.Tests` (`net10.0`)
 - `CalradiaAI.Intelligence` (`net8.0`), `CalradiaAI.Intelligence.Tests` (`net10.0`)
 
-### Automated Test Matrix (**247 / 247 PASS**)
+### Automated Test Matrix (**251 / 251 PASS**)
 
-| Suite | Target | Passed | Failed | Phase 7 & Refinement Coverage |
+| Suite | Target | Passed | Failed | Phase 7 & Quality-Pass Coverage |
 |---|---|---:|---:|---|
-| `CalradiaAI.Advisor.Tests` | `net10.0` | **12** | 0 | DTO JSON round-trip, deterministic 6-section prompt, character-budget truncation, stale (`UYARI_GUNCEL_DEGIL=EVET`)/partial/demo/no-campaign/no-GameData markers, prompt-injection escaping, user-question exclusion, session partition keys, ambiguous/unknown static matches, Turkish status resolver, **separated 29-active vs. 26-combat culture denominators**, **structured army-composition population labels**, **neutral absent-static-upgrade wording & `horse` vs. `war_horse` live-eligibility separation** |
-| `CalradiaAI.Web.Tests` (C#) | `net10.0` | **15** | 0 | Shared singleton `ITroopRepository` across metadata/analysis/retriever (`LoadCount == 1`), `POST /api/advisor/context` validation & size limits (`400`/`413`/`403`/`no-store`), single-snapshot consistency, **exact 29-active vs. 26-combat culture percentages (prisoners excluded)**, V1/empty/Unavailable/Live/Stale/Demo+Partial/missing-GameData states, branching upgrades (`horse` vs. `war_horse`), shortest path, ambiguity preservation, unknown & unrelated queries |
+| `CalradiaAI.Advisor.Tests` | `net10.0` | **13** | 0 | DTO JSON round-trip, deterministic 6-section prompt, character-budget truncation, stale/partial/demo/no-campaign/no-GameData markers, prompt-injection escaping, user-question exclusion, session partition keys, ambiguous/unknown static matches, Turkish status resolver, 29-active vs. 26-combat culture denominators, structured army-composition labels, neutral absent-static-upgrade wording & `horse` vs. `war_horse`, **culture-level `KulturEslesmesi` & non-single-path guardrail** |
+| `CalradiaAI.Web.Tests` (C#) | `net10.0` | **15** | 0 | Shared singleton `ITroopRepository` (`LoadCount == 1`), `POST /api/advisor/context` validation & limits, single-snapshot atomicity, exact 29-active vs. 26-combat culture percentages, **exact `mountain_bandits_raider` StringId masking (no `steppe_bandits_chief` false positive)**, **culture-level `Dağ Haydutları` / `Dağ Haydutu` retrieval prioritizing live roster troops & excluding obsolete**, V1/empty/Unavailable/Live/Stale/Demo+Partial/missing-GameData states, branching upgrades, shortest path, ambiguity preservation |
 | `CalradiaAI.Web.Tests/roster-viewer.test.cjs` | Node.js | **36** | 0 | Dashboard modal & `Analiz` tab regression |
-| `CalradiaAI.Tests` (WPF) | `net8.0-windows` | **8** | 0 | All 5 existing desktop checks + `AdvisorContextClient` + `OllamaAdvisor` (context prompt, screenshot bytes, session history isolation, generic/voice-path boundary, `think: false`) + **default `OllamaMaxOutputTokens = 320`, custom token limit forwarding, and `done_reason == "length"` truncation detection (no invented status when omitted)** |
+| `CalradiaAI.Tests` (WPF) | `net8.0-windows` | **11** | 0 | 5 baseline checks + `AdvisorContextClient` + `OllamaAdvisor` + `num_predict=320` & `done_reason` truncation + **`SpeechTextFormatter` (Piper Markdown cleanup)** + **Whisper CLI arg builder, CPU `-ng` default, VAD fallback, SHA256 integrity, backend DLL detection & Turkish WER/CER** + **PCM audio diagnostics (RMS/peak/clipping), WinMM mic catalog (`MicDeviceNumber=0`), optional F8 transcription review (`useCampaignContext=false`) & WAV sample export** |
 | `CalradiaAI.Contracts.Tests` | `net10.0` | **50** | 0 | V1–V5 schema compatibility |
 | `CalradiaAI.GameBridge.Tests` | `net10.0` | **80** | 0 | Logger, collectors, Hero identity/culture, loopback HTTP publisher |
 | `CalradiaAI.GameData.Tests` | `net10.0` | **19** | 0 | Synthetic + read-only live `v1.4.8.119303` XML & upgrade-tree tests |
 | `CalradiaAI.Intelligence.Tests` | `net10.0` | **27** | 0 | Deterministic composition & runtime Hero tests |
-| **Total** | — | **247** | **0** | **100% passing (0 warnings, 0 errors)** |
+| **Total** | — | **251** | **0** | **100% passing (0 warnings, 0 errors)** |
 
 ---
 
@@ -260,12 +260,32 @@ Executed against live `CalradiaAI.Web` (`Release`, loaded real local `v1.4.8.119
 | **E** (`Şu anda kaç askerim var?` · Stale 45 s) | 5.12 s | `stop` | `False` | First sentence explicitly stated: `Veriler güncel değil; 45 saniye önce yakalanan son bilinen değerlerdir.` + separated 29 active (esirler hariç), 26 combat, 3 Heroes |
 | **F** (Generic siege question, no context) | 4.12 s | `stop` | `False` | Clean generic Bannerlord siege advice with zero old campaign data |
 
-### 8.4 Remaining Manual Verification Items (Pending)
-All live Ollama runs above executed with **Bannerlord closed**. Phase 7 remains **`[~]`** until these four manual checks are explicitly verified:
-1. **WPF typed-question smoke test** with `Canlı kampanya bağlamını kullan` enabled against live Web + Bannerlord.
-2. **WPF test** with `Canlı kampanya bağlamını kullan` disabled (confirming generic behavior + neutral status).
-3. **WPF Web-service-unavailable fallback test** (stopping `CalradiaAI.Web`, confirming amber fallback status and generic local Ollama reply without old campaign numbers).
-4. **Simultaneous Bannerlord + Ollama operation**, including GPU stability *(any earlier Direct3D device-context issue remains unverified and its root cause is not claimed known or resolved)*.
+### 8.4 Speech Recognition, Piper TTS Cleanup & Culture-Aware GameData Refinement (`2026-12-19`, Baseline `7e92410`)
+
+1. **Speech Recognition Infrastructure & Local Benchmark Harness:**
+   - Verified installed baseline `CalradiaAI/models/ggml-small.bin` (`487,601,967` B, SHA256 `1BE3A9B2063867B937E64E2EC7483364A79917E157FA98C5D94B5C1FFFEA987B`) and verified installed `whisper.cpp 1.9.2` DLLs are CPU-only (`ggml-cpu-*.dll`, zero CUDA/Vulkan DLLs). CPU-only (`-ng`, 6 threads, `-l tr`) remains the safe default.
+   - Added pinned opt-in `-IncludeLargeV3Turbo` downloader in [`CalradiaAI/download-models.ps1`](../CalradiaAI/download-models.ps1) targeting `0b364b566045a405be7225ee1e415a073e04da77/ggml-large-v3-turbo-q5_0.bin` (`574,041,195` B, SHA256 `394221709CD5AD1F40C46E6031CA61BCE88931E6E088C188294C6D5A55FFA7E2`) with atomic size + SHA256 verification.
+   - Added [`CalradiaAI/Services/SpeechBenchmark.cs`](../CalradiaAI/Services/SpeechBenchmark.cs) (`SpeechMetrics` Turkish-preserving WER/CER, `SpeechBenchmarkRunner`), `--speech-benchmark` CLI mode in [`CalradiaAI.Tests/Program.cs`](../CalradiaAI.Tests/Program.cs), and [`CalradiaAI/benchmark-speech.ps1`](../CalradiaAI/benchmark-speech.ps1). **Real-voice WAV benchmark comparison (`small` vs. `large-v3-turbo-q5_0`, prompt/no-prompt, VAD) has NOT been run yet** because no user microphone WAV recordings or downloaded candidate binary exist in this environment.
+   - Extended [`PcmSpeechDetector.cs`](../CalradiaAI/Services/PcmSpeechDetector.cs) with duration, sample count, RMS (dBFS), peak %, clipping count/%, silence flag, device info, and STT duration (never logging raw audio or transcripts), and added [`MicrophoneCatalog.cs`](../CalradiaAI/Services/MicrophoneCatalog.cs) (WinMM P/Invoke, compatible with NAudio 2.2.1, preserving `MicDeviceNumber = 0` = `ATK N9 PRO dongle`).
+   - Added optional F8 transcription review ([`VoiceTranscriptionReviewState.cs`](../CalradiaAI/Services/VoiceTranscriptionReviewState.cs), `ReviewCheck` / `ReviewPanel`, disabled by default) strictly preserving `useCampaignContext: false`, plus single-shot opt-in `SaveSampleCheck` writing to `%LOCALAPPDATA%\CalradiaAI\SpeechSamples\`.
+2. **Piper TTS Markdown Cleanup:**
+   - Added [`SpeechTextFormatter.cs`](../CalradiaAI/Services/SpeechTextFormatter.cs) stripping bold/italic/headings/lists/links/images/inline & fenced code/tables/horizontal rules while preserving `snake_case` IDs, Turkish punctuation, and raw Markdown in `LastAnswer.Text`, and skipping Piper safely on empty formatted text.
+3. **Culture-Aware GameData Retrieval & Exact StringId False-Positive Fix:**
+   - **Root cause of `steppe_bandits_chief` (`Akıncı`) false positive on `mountain_bandits_raider`:** Pass 1 matched exact canonical StringId `mountain_bandits_raider` without masking its character span before Pass 2, where `_` normalized to spaces and English fallback name `"Raider"` (`steppe_bandits_chief`) matched inside `"mountain bandits raider"`. Fixed generally by masking matched Pass 1 canonical StringId spans before Pass 2/3.
+   - **Culture-level queries:** Added `AdvisorMatchedCultureGroup` on `AdvisorGameDataContext`, Pass 3 culture-term indexing (including Turkish singular stems like `"Dağ Haydut"` → `mountain_bandits`), live regular-roster troop prioritization, and `KulturEslesmesi` prompt rules forbidding single-path claims for a whole culture.
+   - **Real Local `v1.4.8.119303` `gamedata.json` Live API Verification (`2026-12-19`):**
+     - `Dağ Haydutları hangi birliklere yükseltilebilir?` & `Dağ Haydutu hangi birliklere yükseltilebilir?` → `mountain_bandits (4/4)`, roster troops prioritized first (`mountain_bandits_chief: Eşkıya` T4 roster=4 → `Vlandiya Şampiyonu`; `mountain_bandits_raider: Soyguncu` T3 roster=3 → `Eşkıya (req=horse)` + `Vlandiya Baltalısı`; `mountain_bandits_bandit: Dağlı` T2; `mountain_bandits_boss` T5).
+     - `mountain_bandits_raider hangi birliklere yükseltilebilir?` → `mountain_bandits_raider` ONLY (**zero** `steppe_bandits_chief`).
+     - `Vlandiya Öncüsü hangi birliklere yükseltilebilir?` → `vlandian_vanguard` ONLY (**zero** false `vlandia` culture dump).
+   - **Post-Pass Live Local Ollama (`qwen3.5:9b`, Bannerlord Closed) A–F Regression Check (`2026-12-19`):** All 6 scenarios completed with `done_reason=stop`, `truncated=False` (A: 74.78 s cold load, B: 4.34 s, C: 5.54 s, D: 5.76 s, E: 5.15 s, F: 4.31 s; zero regressions).
+
+### 8.5 Remaining Manual Verification Items (Pending)
+Phase 7 remains **`[~]`** until the repository owner completes these user-side checks:
+1. Record Turkish Bannerlord questions with ATK N9 PRO (device `0`) using explicit sample export and benchmark `ggml-small.bin` vs. `ggml-large-v3-turbo-q5_0.bin`, prompt/no-prompt, and optional VAD.
+2. Confirm optional F8 transcription review allows editing before sending (still non-contextual `useCampaignContext: false`).
+3. Confirm Piper TTS speaks `Vlandiya` cleanly (not Markdown symbols).
+4. Test `Dağ Haydutları hangi birliklere yükseltilebilir?` and `mountain_bandits_raider` in WPF typed mode.
+5. Complete the pending Phase 7 manual checks: WPF typed live-context ON, context OFF, Web-unavailable fallback, and simultaneous Bannerlord + Ollama (+ Whisper) GPU stability *(Direct3D coexistence remains unverified)*.
 
 ---
 
@@ -283,6 +303,11 @@ All live Ollama runs above executed with **Bannerlord closed**. Phase 7 remains 
 - [`CalradiaAI.Web/Services/AdvisorContextService.cs`](../CalradiaAI.Web/Services/AdvisorContextService.cs)
 - [`CalradiaAI.Web.Tests/AdvisorContextTests.cs`](../CalradiaAI.Web.Tests/AdvisorContextTests.cs)
 - [`CalradiaAI/Services/AdvisorContextClient.cs`](../CalradiaAI/Services/AdvisorContextClient.cs)
+- [`CalradiaAI/Services/MicrophoneCatalog.cs`](../CalradiaAI/Services/MicrophoneCatalog.cs)
+- [`CalradiaAI/Services/SpeechBenchmark.cs`](../CalradiaAI/Services/SpeechBenchmark.cs)
+- [`CalradiaAI/Services/SpeechTextFormatter.cs`](../CalradiaAI/Services/SpeechTextFormatter.cs)
+- [`CalradiaAI/Services/VoiceTranscriptionReviewState.cs`](../CalradiaAI/Services/VoiceTranscriptionReviewState.cs)
+- [`CalradiaAI/benchmark-speech.ps1`](../CalradiaAI/benchmark-speech.ps1)
 - [`CalradiaAI/README.md`](../CalradiaAI/README.md)
 - [`reports/PHASE-7-CONTEXT-AWARE-LOCAL-ADVISOR-REPORT.md`](PHASE-7-CONTEXT-AWARE-LOCAL-ADVISOR-REPORT.md)
 
@@ -293,7 +318,12 @@ All live Ollama runs above executed with **Bannerlord closed**. Phase 7 remains 
 - [`CalradiaAI.Web/README.en.md`](../CalradiaAI.Web/README.en.md)
 - [`CalradiaAI.Web.Tests/Program.cs`](../CalradiaAI.Web.Tests/Program.cs)
 - [`CalradiaAI/CalradiaAI.csproj`](../CalradiaAI/CalradiaAI.csproj)
+- [`CalradiaAI/Services/LocalSettings.cs`](../CalradiaAI/Services/LocalSettings.cs)
 - [`CalradiaAI/Services/OllamaAdvisor.cs`](../CalradiaAI/Services/OllamaAdvisor.cs)
+- [`CalradiaAI/Services/PcmSpeechDetector.cs`](../CalradiaAI/Services/PcmSpeechDetector.cs)
+- [`CalradiaAI/Services/SpeechServices.cs`](../CalradiaAI/Services/SpeechServices.cs)
+- [`CalradiaAI/download-models.ps1`](../CalradiaAI/download-models.ps1)
+- [`CalradiaAI/settings.example.json`](../CalradiaAI/settings.example.json)
 - [`CalradiaAI/MainWindow.xaml`](../CalradiaAI/MainWindow.xaml)
 - [`CalradiaAI/MainWindow.xaml.cs`](../CalradiaAI/MainWindow.xaml.cs)
 - [`CalradiaAI.Tests/Program.cs`](../CalradiaAI.Tests/Program.cs)
@@ -304,17 +334,22 @@ All live Ollama runs above executed with **Bannerlord closed**. Phase 7 remains 
 
 ## 10. Known Limitations & Deferred Work
 
-- **Simultaneous Bannerlord + Ollama GPU Coexistence Unverified:** All live `qwen3.5:9b` A–F tests ran with Bannerlord closed; simultaneous Direct3D/GPU behavior under Bannerlord + Ollama has not been verified and no speculative GPU changes were made.
+- **Real-Voice Whisper WAV Benchmarks Pending:** Real Turkish voice comparisons (`ggml-small.bin` vs. `ggml-large-v3-turbo-q5_0.bin`, prompt/no-prompt, and optional VAD) have not been executed yet because no user-recorded WAV dataset or downloaded candidate binary exists in the workspace; no benchmark numbers are fabricated.
+- **CPU-Only Installed Whisper Binary:** The installed `whisper.cpp 1.9.2` distribution under `CalradiaAI/tools/whisper/` ships CPU-only GGML DLLs (`ggml-cpu-*.dll`, zero CUDA/Vulkan DLLs); CPU-only (`-ng`, 6 threads, `-l tr`) remains the safe default.
+- **Simultaneous Bannerlord + Ollama (+ Whisper) GPU Coexistence Unverified:** All live `qwen3.5:9b` A–F tests ran with Bannerlord closed; simultaneous Direct3D/GPU behavior under Bannerlord + Ollama (+ Whisper) has not been verified and no speculative GPU changes were made.
 - **Probabilistic 9B Model Rounding/Wording:** `qwen3.5:9b` occasionally rounds decimal percentages in ultra-compact summaries (e.g., `%69 / %24 / %4` in Scenario A while giving exact `%68.97 / %24.14 / %3.45` in Scenario C).
 - **Static vs. Runtime Upgrade Readiness:** Static `UpgradeTreeService` paths and `horse`/`war_horse` categories do not prove live XP or inventory readiness (deferred to Phase 8 API audit).
-- **F8 Voice Context:** Intentionally deferred to Phase 9 so voice interaction stays stable during Phase 7.
+- **F8 Voice Context:** Intentionally deferred to Phase 9 so voice interaction stays stable during Phase 7 (including when optional F8 transcription review is enabled).
 - **No Web Chat Surface:** Ollama remains exclusively in WPF to prevent duplicate LLM transports.
 
 ---
 
-## 11. Suggested Manual Git Staging & Commit Command (Not Executed)
+## 11. Local Git Commit Record (`2026-12-19`, Not Pushed)
 
-```powershell
-git add ROADMAP.md README.md CalradiaAI.Advisor/Prompting/AdvisorPromptBuilder.cs CalradiaAI.Advisor.Tests/Program.cs CalradiaAI/Services/LocalSettings.cs CalradiaAI/settings.example.json CalradiaAI/Services/OllamaAdvisor.cs CalradiaAI.Tests/Program.cs CalradiaAI.Web.Tests/AdvisorContextTests.cs reports/PHASE-7-CONTEXT-AWARE-LOCAL-ADVISOR-REPORT.md
-git commit -m "fix(phase7): refine advisor population denominators, 320-token limit, and static upgrade wording"
-```
+> **Git State Notice:**
+> - Local commits were created on `main` using explicit file paths only, excluding pre-existing untracked `CalradiaAI/settings.json.bak` and gitignored `CalradiaAI/settings.json`.
+> - **Pushes:** none (remote repository state untouched; manual owner review and push required).
+
+1. `821af851d80d75d74177b554254f53e9445ba9cc` — `fix(advisor): add culture-level upgrade retrieval and mask exact StringId spans`
+2. `30c85cc5e405e2372871c6c6e7c1e86282a68466` — `feat(speech): add Whisper benchmark harness, audio/mic diagnostics, F8 review, and Piper TTS Markdown cleanup`
+3. Documentation commit (`docs(phase7): document speech quality, TTS cleanup, and culture retrieval updates`) — updates `CalradiaAI/README.md`, `README.md`, `ROADMAP.md`, and `reports/PHASE-7-CONTEXT-AWARE-LOCAL-ADVISOR-REPORT.md`.
