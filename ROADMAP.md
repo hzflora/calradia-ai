@@ -5,13 +5,13 @@
 | Roadmap Metadata | Value |
 |---|---|
 | **Last Updated** | `2026-12-19` |
-| **Repository** | `https://github.com/hzflora/calradia-ai` (`main` pre-cutover baseline `4c5d202` / `4c5d202d5b6252a3b7f030ce426b3eb1974952fb`) |
-| **Target Environment** | Windows 11 · Mount & Blade II: Bannerlord `v1.4.8.119303` (`Compile Changeset: 119303`) · C# / .NET (`net8.0`, `net8.0-windows`, `net10.0`, `netstandard2.0`) · Presentation Advisor: Google Gemini Helium (`gemini-helium` via `GEMINI_API_KEY`, behind `IAdvisorProvider`; local Ollama deferred for future reintroduction) |
+| **Repository** | `https://github.com/hzflora/calradia-ai` (`feature/phase-8-native-ingame-ui` branched from Gemini `main` @ `2929eb9478a7358b2fa6c1c0f40a792442d087d3`; pre-Gemini `origin/ollama-pre-gemini` preserved @ `4c5d202d5b6252a3b7f030ce426b3eb1974952fb`) |
+| **Target Environment** | Windows 11 · Mount & Blade II: Bannerlord `v1.4.8.119303` (`Compile Changeset: 119303`) · C# / .NET (`net8.0`, `net8.0-windows`, `net10.0`, `netstandard2.0`) · Active Advisor: Google Gemini Helium (`gemini-helium` via `GEMINI_API_KEY`, shared `IAdvisorProvider`; local Ollama deferred on `ollama-pre-gemini`) |
 | **User-Facing Language** | Turkish (UI, advisor answers, user guidance); English for code identifiers, diagnostics, and technical documentation |
 | **Completed Historical Phases** | Phase 0 (Foundation & Licensing), Phase 1 (WPF Desktop Assistant & Initial Ollama Prototype), Phase 2 (Voice Pipeline), Phase 3 (Screenshot Context), Phase 4 (GameData, Intelligence Engine & Contracts V1–V5), Phase 5 (GameBridge & Live Local Web Dashboard through V5 — `[x]`, 221/221 + user-confirmed in-game V5 test `2026-12-17`), Phase 6 (Live Campaign Intelligence Integration — `[x]`, commit `e4d56e8`, 231/231 + 3-viewport Chromium QA + user-confirmed live Bannerlord `v1.4.8.119303` API verification) |
-| **Current Active Phase** | **Phase 7 — Context-Aware AI Advisor (Gemini Helium Presentation Cutover)** *(provider boundary `IAdvisorProvider` + `GeminiHeliumAdvisor` (`gemini-helium`), active Ollama runtime removed without silent fallback, F8 voice `ContextCheck` brought forward for presentation, free-tier data disclosure added; awaiting user-side live Gemini API, WPF, Whisper, Piper & Bannerlord campaign verification)* |
-| **Next Planned Phase** | **Phase 8 — Strategic Campaign Context Expansion** *(planned; not activated)* |
-| **Overall Summary** | Core desktop voice/vision assistant, static Bannerlord `v1.4.8.119303` XML knowledge base, deterministic `CalradiaAI.Intelligence` analyzer, versioned Contracts V1–V5, live `GameBridge` V5 telemetry publisher, interactive Turkish Web roster viewer, and Phase 6 live army intelligence integration are complete and verified. For the upcoming academic presentation, Phase 7 switches the active WPF advisor provider from local Ollama to Google **Gemini Helium (`gemini-helium`)** behind `IAdvisorProvider` (preserving local GameBridge, Web Dashboard, GameData, Intelligence, Whisper STT, and Piper TTS) and brings forward F8 `ContextCheck` campaign-context wiring while deferring local Ollama development/training and broader Phase 9 features. |
+| **Current Active Phases** | **Phase 7 — Context-Aware AI Advisor (Gemini Helium Cutover)** `[~]` *(awaiting user-side live Gemini API, WPF, Whisper, Piper & Bannerlord checks)* · **Phase 8 — Native In-Game UI Integration** `[~]` *(first Gauntlet UI vertical slice in progress on `feature/phase-8-native-ingame-ui`)* |
+| **Next Planned Phase** | **Phase 9 — Strategic Campaign Context Expansion** *(formerly Phase 8; API-feasibility gated, not activated)* |
+| **Overall Summary** | Core desktop voice/vision assistant, static Bannerlord `v1.4.8.119303` XML knowledge base, deterministic `CalradiaAI.Intelligence` analyzer, versioned Contracts V1–V5, live `GameBridge` V5 telemetry publisher, interactive Turkish Web roster viewer, Phase 6 live army intelligence integration, and Phase 7 Gemini Helium (`gemini-helium`) cutover are implemented and verified offline. Phase 8 moves the advisor UI directly inside Bannerlord via native Gauntlet UI (`CalradiaAI.GameBridge`) backed by the shared `IAdvisorProvider` in `CalradiaAI.Advisor` and local companion `CalradiaAI.Web` (`127.0.0.1:5187`), eliminating the need for a separate visible WPF window once verified in-game. |
 
 ---
 
@@ -151,18 +151,18 @@ flowchart LR
 | **WPF Desktop Assistant** ([`CalradiaAI/`](CalradiaAI/)) | `[~]` | Text & F8 voice Q&A + `Canlı kampanya bağlamını kullan` toggle + `ContextStatus` + `AdvisorContextClient` + `IAdvisorProvider` (`GeminiHeliumAdvisor`) + free-tier data disclosure + `MicStatus` (`MicDeviceNumber=0`), `AudioDiagText`, optional F8 transcription review preserving captured context choice, explicit single-sample WAV export, Piper Markdown `SpeechTextFormatter`. | Both typed questions and F8 voice questions (direct and reviewed) fetch live context from `POST 127.0.0.1:5187/api/advisor/context` when `ContextCheck` is enabled, with graceful generic fallback. Active Ollama runtime removed. | Offline `CalradiaAI.Tests` + Release build `0w/0e` pass without consuming Gemini quota. User-side live Gemini API, WPF UI, Whisper WAV, Piper & Bannerlord campaign checks pending. | Complete user-side live Gemini Helium, WPF, Whisper, Piper & Bannerlord checks (Phase 7); complete broader Phase 9 voice UX features later. |
 | **Whisper STT** ([`SpeechServices.cs`](CalradiaAI/Services/SpeechServices.cs), [`SpeechBenchmark.cs`](CalradiaAI/Services/SpeechBenchmark.cs), [`PcmSpeechDetector.cs`](CalradiaAI/Services/PcmSpeechDetector.cs), [`MicrophoneCatalog.cs`](CalradiaAI/Services/MicrophoneCatalog.cs)) | `[~]` | Global non-consuming `F8`, WinMM microphone catalog (`0` = `ATK N9 PRO dongle`), 16 kHz mono PCM RMS/peak/clipping diagnostics, configurable `whisper.cpp 1.9.2` CPU-only (`-ng`) CLI builder (prompt, beam/best-of, optional VAD with safe fallback), pinned `ggml-large-v3-turbo-q5_0.bin` opt-in downloader, offline WER/CER benchmark harness (`benchmark-speech.ps1`). | Integrated with WPF desktop assistant; F8 now respects `ContextCheck` (direct and reviewed paths). | Offline CLI/VAD/SHA256/WER/CER/diagnostics/review tests pass in `CalradiaAI.Tests`; verified `ggml-small.bin` SHA256 and CPU-only `tools/whisper/` DLLs. **Real-voice WAV comparison (`small` vs `large-v3-turbo-q5_0`) pending user recordings.** | User-side real WAV comparison (`small` vs `large-v3-turbo-q5_0`, prompt/VAD tuning); broader Phase 9 voice UX refinements later. |
 | **Piper TTS** ([`SpeechServices.cs`](CalradiaAI/Services/SpeechServices.cs), [`SpeechTextFormatter.cs`](CalradiaAI/Services/SpeechTextFormatter.cs)) | `[~]` | `SpeechTextFormatter` cleans Markdown (`**`, `*`, headings, lists, links, inline/fenced code, tables, rules) before `piper.exe` synthesis while preserving raw Markdown in `LastAnswer.Text` and skipping empty text safely. | Integrated with WPF desktop assistant only. | Deterministic `SpeechTextFormatter` tests pass in `CalradiaAI.Tests`; upstream `piper.exe 1.2.0` vs `tr_TR-dfki-medium` `1.5+` compatibility note still applies; manual spoken listening check pending. | Manual spoken audio confirmation; pin compatible Piper engine/model versions (Phase 11/12). |
-| **Gemini Helium Advisor Provider** ([`IAdvisorProvider.cs`](CalradiaAI/Services/IAdvisorProvider.cs), [`GeminiHeliumAdvisor.cs`](CalradiaAI/Services/GeminiHeliumAdvisor.cs)) | `[~]` | Active presentation advisor behind `IAdvisorProvider`: direct HTTPS `POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` (default `gemini-helium`), `x-goog-api-key` from `GEMINI_API_KEY` env var only, `AllowAutoRedirect = false`, zero retries, zero startup API calls, `thinkingLevel = LOW`, `maxOutputTokens = 2048`, thought-part filtering, `MAX_TOKENS` truncation warning, Turkish HTTP 400/401/403/404/429/5xx handling, session-partitioned 4-turn history. Active Ollama runtime removed (deferred for future reintroduction behind `IAdvisorProvider`). | Sole active LLM provider in WPF (`MainWindow` depends on `IAdvisorProvider`), consuming `AdvisorPromptBuilder` and optional JPEG screenshots (`inlineData`). | Offline fake-HTTP contract tests in `CalradiaAI.Tests` cover every request/response/error/security invariant without spending quota. Live user-side Gemini API smoke test pending. | User-side live Gemini Helium verification with real `GEMINI_API_KEY` and active Bannerlord campaign; optionally reintroduce local Ollama provider later. |
-| **Screenshot Capture** ([`ScreenReader.cs`](CalradiaAI/Services/ScreenReader.cs)) | `[~]` | Foreground `WindowSnapshot`, strict `TWApplication` window class + same-directory `TaleWorlds.Native.dll` verification, 3 s `PrintWindow` timeout + `CaptureSlot`, non-black pixel check, ≤ 1280 px JPEG scaling in memory. | Optional checkbox in WPF (`ScreenCheck`) attached to Ollama `/api/chat` `images[]`. | Offline window/launcher impersonation tests pass in `CalradiaAI.Tests`; `--foreground` live harness exists, no formal in-game report recorded. | Optional hybrid reasoning combining screenshot + live structured campaign telemetry (Phases 7 & 9). |
+| **Gemini Helium Advisor Provider** ([`IAdvisorProvider.cs`](CalradiaAI.Advisor/Providers/IAdvisorProvider.cs), [`GeminiHeliumAdvisor.cs`](CalradiaAI.Advisor/Providers/GeminiHeliumAdvisor.cs)) | `[~]` | Active presentation advisor behind `IAdvisorProvider`: direct HTTPS `POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` (default `gemini-helium`), `x-goog-api-key` from `GEMINI_API_KEY` env var only, `AllowAutoRedirect = false`, zero retries, zero startup API calls, `thinkingLevel = LOW`, `maxOutputTokens = 2048`, thought-part filtering, `MAX_TOKENS` truncation warning, Turkish HTTP 400/401/403/404/429/5xx handling, session-partitioned 4-turn history. Active Ollama runtime removed (deferred for future reintroduction behind `IAdvisorProvider`). | Sole active LLM provider in WPF (`MainWindow` depends on `IAdvisorProvider`), consuming `AdvisorPromptBuilder` and optional JPEG screenshots (`inlineData`). | Offline fake-HTTP contract tests in `CalradiaAI.Tests` cover every request/response/error/security invariant without spending quota. Live user-side Gemini API smoke test pending. | User-side live Gemini Helium verification with real `GEMINI_API_KEY` and active Bannerlord campaign; optionally reintroduce local Ollama provider later. |
+| **Screenshot Capture** ([`ScreenReader.cs`](CalradiaAI/Services/ScreenReader.cs)) | `[~]` | Foreground `WindowSnapshot`, strict `TWApplication` window class + same-directory `TaleWorlds.Native.dll` verification, 3 s `PrintWindow` timeout + `CaptureSlot`, non-black pixel check, ≤ 1280 px JPEG scaling in memory. | Optional checkbox in WPF (`ScreenCheck`) attached to Gemini Helium `inlineData` (`image/jpeg`) via `IAdvisorProvider`. | Offline window/launcher impersonation tests pass in `CalradiaAI.Tests`; `--foreground` live harness exists, no formal in-game report recorded. | Optional hybrid reasoning combining screenshot + live structured campaign telemetry (Phases 7 & 9). |
 | **GameData** ([`CalradiaAI.GameData/`](CalradiaAI.GameData/)) | `[x]` | Official singleplayer XML extractor (`Native`, `SandBoxCore`, `Sandbox`, `StoryMode`, opt-in `CustomBattle`), `TierCalculator`, `TroopClassifier`, `DatasetValidator`, SHA-256 manifest, atomic `%LOCALAPPDATA%` `gamedata.json`, indexed `TroopRepository`, cycle-safe `UpgradeTreeService`. | Referenced by `CalradiaAI.Intelligence` and `CalradiaAI.Web` (singleton `GameDataMetadataProvider`). Not yet referenced by WPF. | Release build `0w/0e`; `CalradiaAI.GameData.Tests` **19/19 PASS** (17 synthetic + 2 read-only live `v1.4.8.119303` tests: 1,583 troops, 324 combat troops, 1,111/1,111 TR keys, 132–165 ms load, 3–6 ms index). | Keep synced with any future Bannerlord patch updates; reuse shared repository for Phase 6 live analysis & Phase 7 advisor knowledge. |
 | **Contracts V1–V5** ([`CalradiaAI.Contracts/`](CalradiaAI.Contracts/)) | `[x]` | Zero-dependency `netstandard2.0` DTOs, validator, and RFC 8259 serializer supporting V1 (16 KiB), V2 regular roster (64 KiB), V3 prisoner roster (128 KiB), V4 Hero `isHero`/`runtimeDisplayName` (256 KiB), V5 Hero `runtimeCultureId` (384 KiB). | Shared between `CalradiaAI.GameBridge` and `CalradiaAI.Web`. Intentionally isolated from `CalradiaAI.Intelligence`. | Release build `0w/0e`; `CalradiaAI.Contracts.Tests` **50/50 PASS** across all versions, strict unknown/duplicate keys, overflow, and size caps. | Update outdated [`CalradiaAI.Contracts/README.md`](CalradiaAI.Contracts/README.md) (currently documents V1–V2 only); extend only if Phase 8 requires new telemetry fields. |
 | **GameBridge** ([`CalradiaAI.GameBridge/`](CalradiaAI.GameBridge/)) | `[x]` | Read-only Bannerlord `v1.4.8.119303` module: main-thread `Hero`/clan/gold/`MemberRoster`/`PrisonRoster`/`Hero.Culture` extraction, detached collectors, non-blocking single-slot `SnapshotPublisher` (4 s tick, V5 active + V1 `mainMenu`), dual RGL + `%LOCALAPPDATA%` file logger, safe `install-gamebridge.ps1`. | Actively publishes V5 snapshots to `CalradiaAI.Web` (`POST http://127.0.0.1:5187/api/snapshots`). | Release build `0w/0e` (0 TaleWorlds DLLs copied); `CalradiaAI.GameBridge.Tests` **80/80 PASS**; **user-confirmed manual in-game V5 verification on `2026-12-17`** (plus earlier GameBridge-3/Logging-1/GameBridge-4 real-game checks). | Bump `SubModule.xml` version metadata in Phase 12; evaluate additional read-only campaign APIs only in Phase 8. |
-| **Web Backend** ([`CalradiaAI.Web/`](CalradiaAI.Web/)) | `[x]` | ASP.NET Core 10 loopback server (`127.0.0.1:5187`), Host/Origin guards, `/api/health`, `/api/snapshot/latest`, `/api/snapshot/latest/roster-details`, `/api/snapshot/latest/army-analysis`, `POST /api/advisor/context`, `POST /api/snapshots` (V1–V5), in-memory `SnapshotStore`, 10 s `StalenessMonitorService`, shared singleton `SharedGameDataRepositoryProvider`, `GameDataMetadataProvider`, `PartyRosterPresentationService`, `LiveSnapshotRosterAdapter`, `LiveArmyAnalysisService`, `StaticGameDataRetriever`, `AdvisorContextService`. | Receives live V5 data from `GameBridge`, computes deterministic army analysis via `CalradiaAI.Intelligence`, serves browser dashboard, and supplies atomic context envelopes to WPF via `/api/advisor/context` (never calls Ollama). | Release build `0w/0e`; `CalradiaAI.Web.Tests` **15/15 PASS** + live `v1.4.8.119303` `gamedata.json` `/api/advisor/context` probe + user-confirmed V5/Phase 6 live gameplay verification. | Extend context payload only if Phase 8 verifies additional telemetry fields. |
+| **Web Backend** ([`CalradiaAI.Web/`](CalradiaAI.Web/)) | `[x]` | ASP.NET Core 10 loopback server (`127.0.0.1:5187`), Host/Origin guards, `/api/health`, `/api/snapshot/latest`, `/api/snapshot/latest/roster-details`, `/api/snapshot/latest/army-analysis`, `POST /api/advisor/context`, `POST /api/snapshots` (V1–V5), in-memory `SnapshotStore`, 10 s `StalenessMonitorService`, shared singleton `SharedGameDataRepositoryProvider`, `GameDataMetadataProvider`, `PartyRosterPresentationService`, `LiveSnapshotRosterAdapter`, `LiveArmyAnalysisService`, `StaticGameDataRetriever`, `AdvisorContextService`. | Receives live V5 data from `GameBridge`, computes deterministic army analysis via `CalradiaAI.Intelligence`, serves browser dashboard, and supplies atomic context envelopes via `/api/advisor/context`. | Release build `0w/0e`; `CalradiaAI.Web.Tests` **15/15 PASS** + live `v1.4.8.119303` `gamedata.json` `/api/advisor/context` probe + user-confirmed V5/Phase 6 live gameplay verification. | Support Phase 8 native in-game UI advisor request flow and future campaign telemetry expansion. |
 | **SignalR** ([`GameHub.cs`](CalradiaAI.Web/Hubs/GameHub.cs)) | `[x]` | `/hubs/game` hub broadcasting `StateSynced`, `SnapshotUpdated`, `ConnectionStateChanged`, `StaleStateChanged`; locally hosted `@microsoft/signalr 8.0.7` with automatic reconnect. | Powers live dashboard updates and coalesced open-modal refreshes across roster tabs and `Analiz`. | Verified end-to-end in `CalradiaAI.Web.Tests`, `roster-viewer.test.cjs`, user's live V5 session, and Phase 6 Chromium QA (live Partial refresh on `Analiz` without reload). | Maintain clean refresh semantics as future phases add advisor views. |
 | **Dashboard Frontend** ([`CalradiaAI.Web/wwwroot/`](CalradiaAI.Web/wwwroot/)) | `[x]` | Vanilla HTML/CSS/JS dark-navy/gold command UI, centralized `resolveDashboardPresentation`, accurate connection/stale/demo badges, zero `innerHTML`, zero CDNs, `prefers-reduced-motion`, 4-tab responsive modal (`Ordum`, `Yaralılar`, `Esirler`, `Analiz`). | Connected to Web REST (`/roster-details`, `/army-analysis`) + SignalR `/hubs/game`. | Automated C# + 36 Node.js DOM checks + Chromium visual QA across desktop/tablet/mobile (Web-2, Web-4 & Phase 6: `1440×900`, `1024×768`, `390×844`) + user's live V5 session (`2026-12-17`). | Keep `docs/` public site synced in Phase 12; add Phase 7 advisor UI if scoped into Web. |
 | **Roster Viewer** ([`PartyRosterPresentationService.cs`](CalradiaAI.Web/Services/PartyRosterPresentationService.cs), [`app.js`](CalradiaAI.Web/wwwroot/app.js)) | `[x]` | Interactive `#armyCardButton` opening accessible 4-tab modal (`Ordum`, `Yaralılar`, `Esirler`, `Analiz`), client-side search/role/sort, V5 runtime Hero names, `Özel` role, `Kahraman` kind, runtime Turkish culture (zero static fallback). | Fully integrated with V5 `SnapshotStore`, shared `ITroopRepository`, `LiveArmyAnalysisService`, and SignalR. | `roster-viewer.test.cjs` **36/36 PASS**; Web-4 4-viewport & Phase 6 3-viewport Chromium visual QA; **user-confirmed manual in-game V5 (`2026-12-17`) and Phase 6 live API verification**. | Maintain parity as future telemetry phases expand campaign context. |
-| **Intelligence Engine** ([`CalradiaAI.Intelligence/`](CalradiaAI.Intelligence/)) | `[x]` | Pure deterministic `PartyCompositionAnalyzer` producing `ArmyCompositionReport`: headcount separation, runtime Hero identity & strict runtime culture precedence (`IsRuntimeHero`, `RuntimeDisplayName`, `RuntimeCultureId`), conflict/mixed-StringId diagnostics, combat role/tier/culture/capability distributions, weighted average tier, `DataQualityDiagnostics`, optional `ArmyCompositionProfile`. | References `CalradiaAI.GameData` only. **Wired into `CalradiaAI.Web`** via `LiveSnapshotRosterAdapter` + shared `ITroopRepository`. Not yet wired into WPF/Ollama. | Release build `0w/0e`; `CalradiaAI.Intelligence.Tests` **27/27 PASS** (26 synthetic + 1 live `v1.4.8.119303` dataset check) + user-confirmed Phase 6 live Bannerlord analysis check. | Feed `ArmyCompositionReport` into Phase 7 context-aware local AI advisor. |
+| **Intelligence Engine** ([`CalradiaAI.Intelligence/`](CalradiaAI.Intelligence/)) | `[x]` | Pure deterministic `PartyCompositionAnalyzer` producing `ArmyCompositionReport`: headcount separation, runtime Hero identity & strict runtime culture precedence (`IsRuntimeHero`, `RuntimeDisplayName`, `RuntimeCultureId`), conflict/mixed-StringId diagnostics, combat role/tier/culture/capability distributions, weighted average tier, `DataQualityDiagnostics`, optional `ArmyCompositionProfile`. | References `CalradiaAI.GameData` only. **Wired into `CalradiaAI.Web`** via `LiveSnapshotRosterAdapter` + shared `ITroopRepository` and consumed by Phase 7 `AdvisorContextService`. | Release build `0w/0e`; `CalradiaAI.Intelligence.Tests` **27/27 PASS** (26 synthetic + 1 live `v1.4.8.119303` dataset check) + user-confirmed Phase 6 live Bannerlord analysis check. | Reuse unchanged across Phase 8 native in-game UI and future strategic telemetry phases. |
 | **Live Campaign Intelligence Integration** ([`LiveArmyAnalysisService.cs`](CalradiaAI.Web/Services/LiveArmyAnalysisService.cs)) | `[x]` | Implemented `SharedGameDataRepositoryProvider` (`LoadCount == 1`), `LiveSnapshotRosterAdapter` (regular roster only, excluding prisoners), `LiveArmyAnalysisService` (`profile: null`), `GET /api/snapshot/latest/army-analysis`, and 4th Turkish `Analiz` tab with live SignalR refresh (`e4d56e8`). | Connected end-to-end inside `CalradiaAI.Web` (`SnapshotStore` → `LiveSnapshotRosterAdapter` → `PartyCompositionAnalyzer` → `Analiz` tab). | Release build `0w/0e`; **231/231** automated tests across 7 suites; 3-viewport Chromium QA + SignalR Partial refresh; **user-confirmed manual live Bannerlord `v1.4.8.119303` verification** (`29` members / `26` combat / `3` Heroes / `0` wounded / `4.62` weighted avg tier). | Complete. Consumed by Phase 7 (`POST /api/advisor/context`). |
-| **AI Advisor Integration (Live Context)** ([`CalradiaAI.Advisor/`](CalradiaAI.Advisor/), [`AdvisorContextService.cs`](CalradiaAI.Web/Services/AdvisorContextService.cs), [`AdvisorContextClient.cs`](CalradiaAI/Services/AdvisorContextClient.cs), [`GeminiHeliumAdvisor.cs`](CalradiaAI/Services/GeminiHeliumAdvisor.cs)) | `[~]` | Implemented & cut over to **Gemini Helium (`gemini-helium`)** behind `IAdvisorProvider`: data-neutral `CalradiaAI.Advisor` (`AdvisorContextEnvelope`, `AdvisorPromptBuilder` with separated active-member vs. combat-troop culture denominators, culture-group retrieval & neutral static-vs-live upgrade rules), Web `POST /api/advisor/context`, WPF `AdvisorContextClient`, typed + F8 `ContextCheck` toggle (preserving captured choice through optional review), `GeminiHeliumAdvisor` (`thinkingLevel=LOW`, `maxOutputTokens=2048`, `MAX_TOKENS` detection, zero startup calls), and visible free-tier disclosure. | Connected end-to-end for WPF typed and F8 voice questions (`WPF → Web /api/advisor/context → AdvisorPromptBuilder → IAdvisorProvider / GeminiHeliumAdvisor`). Active Ollama runtime removed without silent fallback. | Release build `0w/0e` & all offline automated test suites pass without consuming Gemini quota. User-side live Gemini API, WPF, Whisper, Piper & live Bannerlord campaign checks pending. | Complete user-side manual checks (real `GEMINI_API_KEY`, typed & F8 live context ON/OFF, Web-unavailable fallback, Piper spoken audio, live Bannerlord campaign) before marking Phase 7 `[x]`. |
+| **AI Advisor Integration (Live Context)** ([`CalradiaAI.Advisor/`](CalradiaAI.Advisor/), [`AdvisorContextService.cs`](CalradiaAI.Web/Services/AdvisorContextService.cs), [`AdvisorContextClient.cs`](CalradiaAI/Services/AdvisorContextClient.cs), [`GeminiHeliumAdvisor.cs`](CalradiaAI.Advisor/Providers/GeminiHeliumAdvisor.cs)) | `[~]` | Implemented & cut over to **Gemini Helium (`gemini-helium`)** behind `IAdvisorProvider`: data-neutral `CalradiaAI.Advisor` (`AdvisorContextEnvelope`, `AdvisorPromptBuilder` with separated active-member vs. combat-troop culture denominators, culture-group retrieval & neutral static-vs-live upgrade rules), Web `POST /api/advisor/context`, WPF `AdvisorContextClient`, typed + F8 `ContextCheck` toggle (preserving captured choice through optional review), `GeminiHeliumAdvisor` (`thinkingLevel=LOW`, `maxOutputTokens=2048`, `MAX_TOKENS` detection, zero startup calls), and visible free-tier disclosure. | Connected end-to-end for WPF typed and F8 voice questions (`WPF → Web /api/advisor/context → AdvisorPromptBuilder → IAdvisorProvider / GeminiHeliumAdvisor`). Active Ollama runtime removed without silent fallback. | Release build `0w/0e` & all offline automated test suites pass without consuming Gemini quota. User-side live Gemini API, WPF, Whisper, Piper & live Bannerlord campaign checks pending. | Complete user-side manual checks (real `GEMINI_API_KEY`, typed & F8 live context ON/OFF, Web-unavailable fallback, Piper spoken audio, live Bannerlord campaign) before marking Phase 7 `[x]`. |
 
 ### Documentation Inconsistencies Identified During Audit
 1. **Root [`README.md`](README.md):** Previously reflected Web-1 (`2c03225` / `3f2d86f`), claiming GameBridge HTTP publishing was unimplemented, Web Dashboard ran on demo data only, and payload limits were 16 KiB. *Updated minimally alongside this roadmap to align with current V5 reality and link to `ROADMAP.md`.*
@@ -178,7 +178,7 @@ flowchart LR
 
 ### Phase 0 — Project Foundation, Governance & Licensing
 
-- `[x]` **Project charter & local-first guardrails** (`aea5fb5`, `2026-11-14`) — Established [`AGENTS.md`](AGENTS.md) and [`CODEX_FIRST_TASK.md`](CODEX_FIRST_TASK.md): Windows 11 target, `.NET 8` WPF + Ollama `qwen3.5:9b` (`think: false`), Turkish user-facing experience, zero cloud/telemetry, strict privacy for WAV/screenshots/saves, and read-only `v0.x` advisor boundary.
+- `[x]` **Project charter & local-first guardrails** (`aea5fb5`, `2026-11-14`) — Established [`AGENTS.md`](AGENTS.md) and the initial Phase 1 onboarding prompt (`CODEX_FIRST_TASK.md`, removed during the `2026-12-19` Ollama cleanup): Windows 11 target, `.NET 8` WPF + Ollama `qwen3.5:9b` (`think: false`), Turkish user-facing experience, zero cloud/telemetry, strict privacy for WAV/screenshots/saves, and read-only `v0.x` advisor boundary.
 - `[x]` **Licensing-1, 1.1 & 1.2 — Open-Source MIT License & Third-Party Audit** (`43bfe0d`, `9b2d4c1`, `3f2d86f`, `2026-12-14` – `2026-12-15`) — Added root [`LICENSE`](LICENSE) (`MIT`, `Copyright (c) 2026 hzflora`) covering original CalradiaAI code only, and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) auditing NuGet packages, `@microsoft/signalr 8.0.7`, `Qwen3.5-9B`, `whisper.cpp` / `ggml-small.bin`, `Piper` / `tr_TR-dfki-medium` (`marytts/dfki-ot-data` `CC BY-NC-SA 4.0` + `rdh` `CC0` + Piper 1.5+ requirement), `eSpeak NG` (`GPL-3.0-or-later`), Windows `.NET` shared framework binaries, and TaleWorlds MTLA non-commercial mod terms (`Legal Review Required`).
 
 ### Phase 1 — WPF Desktop Assistant & Local Ollama Integration
@@ -269,9 +269,9 @@ Because GameBridge and the local Web dashboard evolved together through several 
 
 ---
 
-## 6. Future Development Roadmap (Phases 6 to 12)
+## 6. Future Development Roadmap (Phases 6 to 13)
 
-> **Planning Principle:** Phases 6–12 define the anticipated roadmap from the verified V5 baseline to a complete `v1.0` local advisor. Items marked `[ ]` are planned—not committed promises of capabilities unsupported by Bannerlord APIs. Every Bannerlord runtime extension (especially Phase 8) is strictly gated on assembly/IL verification against the pinned game version.
+> **Planning Principle:** Phases 6–13 define the anticipated roadmap from the verified V5 baseline to a complete `v1.0` companion. Items marked `[ ]` are planned—not committed promises of capabilities unsupported by Bannerlord APIs. On `2026-12-19`, **Native In-Game UI Integration** was prioritized as **Phase 8** so CalradiaAI feels like a native Bannerlord mod rather than a separate visible WPF window; previously planned Strategic Campaign Context Expansion and subsequent phases were preserved intact and shifted to Phases 9–13. Every Bannerlord runtime extension is strictly gated on assembly/IL verification against the pinned game version.
 
 ---
 
@@ -340,7 +340,40 @@ Connect the active advisor provider (**Google Gemini Helium `gemini-helium`** vi
 
 ---
 
-### Phase 8 — Strategic Campaign Context Expansion *(API-Feasibility Gated)*
+### Phase 8 — Native In-Game UI Integration *(Active — First Vertical Slice)*
+
+**Status:** `[~]` In progress *(Option A architecture selected after Bannerlord `v1.4.8.119303` assembly verification: native Gauntlet UI overlay inside `CalradiaAI.GameBridge` backed by shared `IAdvisorProvider` in `CalradiaAI.Advisor` and local loopback `CalradiaAI.Web`; WPF retained as temporary fallback until verified in a real campaign — see [`reports/PHASE-8-NATIVE-INGAME-UI-REPORT.md`](reports/PHASE-8-NATIVE-INGAME-UI-REPORT.md))*  
+**Depends on:** Phase 6 (`[x]`), Phase 7 (`[~]`), Bannerlord `v1.4.8.119303` Gauntlet UI assembly verification (`[x]`)
+
+#### Objective
+Move the CalradiaAI advisor experience directly inside Mount & Blade II: Bannerlord using Bannerlord's native **Gauntlet UI** (`GauntletLayer`, `ViewModel`, verified Native XML prefabs/brushes) so the player can open, query, inspect live campaign context status, and read answers inside the game without switching to a separate visible WPF window.
+
+#### Planned Deliverables (First Vertical Slice)
+- `[x]` **Bannerlord `v1.4.8.119303` UI & Runtime Architecture Audit:** Verified `TaleWorlds.Engine.GauntletUI.GauntletLayer(string, int, bool)`, `GauntletMovieIdentifier`, `ScreenManager.TopScreen`, `InputRestrictions`, `InputUsageMask`, `EditableTextWidget`, `ScrollablePanel`, `RichTextWidget`, and Native brushes/fonts; selected Option A (native Gauntlet overlay + local loopback `CalradiaAI.Web` companion hosting shared `IAdvisorProvider`).
+- `[x]` **Shared `IAdvisorProvider` / `GeminiHeliumAdvisor` in `CalradiaAI.Advisor`:** Moved `IAdvisorProvider`, `GeminiAdvisorOptions`, and `GeminiHeliumAdvisor` into `CalradiaAI.Advisor` (`net8.0`, zero NuGet deps) so both WPF and `CalradiaAI.Web` share one Gemini implementation with zero duplicated HTTP/API logic.
+- `[x]` **Local Companion Advisor Endpoints in `CalradiaAI.Web`:** Added loopback-only `GET /api/advisor/status` (zero Gemini quota spent; local `CheckAsync` + `SnapshotStore` readiness), `POST /api/advisor/ask` (reusing `AdvisorContextService`, `SnapshotStore`, `SharedGameDataRepositoryProvider`, and `IAdvisorProvider` with cancellation, timeout, truncation, and Turkish error propagation), and `POST /api/advisor/clear-history`.
+- `[x]` **Native Gauntlet Overlay in `CalradiaAI.GameBridge`:** Implemented `GUI/Prefabs/CalradiaAIAdvisorOverlay.xml`, `GUI/Brushes/CalradiaAIAdvisorBrushes.xml`, `AdvisorOverlayConfig` (configurable hotkey defaulting to conflict-free `F10`, never `F8`), `AdvisorOverlayViewModel`, `AdvisorOverlayController` (safe open/close/Escape/focus-release lifecycle, main-thread UI marshaling, non-blocking cancellable HTTP client), and Turkish Markdown readability formatter with rich-text angle-bracket safety.
+- `[x]` **Installer & Automated Test Coverage:** Extended `install-gamebridge.ps1` to deploy `GUI/` assets cleanly; added offline automated & synthetic loopback E2E tests in `CalradiaAI.GameBridge.Tests` (86/86) alongside all 8 suites (**258/258 PASS**, zero Gemini quota consumed).
+- `[x]` **WPF Temporary Fallback Preserved:** Kept WPF operational as a temporary fallback (including voice/screenshot) until the native overlay is verified in a real Bannerlord `v1.4.8.119303` campaign.
+
+#### Strict Constraints
+- Read-only Bannerlord policy preserved: no save mutation, no automatic troop orders, no keystroke injection, no automatic campaign time mutation.
+- Zero external mod dependencies (no UIExtenderEx, Harmony, ButterLib, or MCM).
+- `GEMINI_API_KEY` never stored in Bannerlord files, `ui-config.json`, `settings.json`, logs, or UI.
+- Visible Turkish Gemini free-tier privacy disclosure inside the native overlay.
+- Zero permanent keyboard capture; closing overlay or ending campaign always releases focus and input restrictions.
+
+#### Exit / Acceptance Criteria (6-Level Verification Boundary)
+- [x] **1. Source implementation:** Shared provider, Web `/api/advisor/status` + `/api/advisor/ask` + `/api/advisor/clear-history`, native Gauntlet XML/brushes, ViewModel, controller, hotkey config, and installer updates complete.
+- [x] **2. Release build:** All 14 repository projects—including `CalradiaAI.GameBridge` against real Bannerlord `v1.4.8.119303` DLLs—build in `Release` with `0 warnings, 0 errors` and zero TaleWorlds DLLs copied.
+- [x] **3. Automated tests:** All 8 offline C# + Node.js test suites pass 100% (**258/258 PASS**) without consuming Gemini API quota.
+- [x] **4. Synthetic integration tests:** Loopback `GameBridge CompanionAdvisorClient → CalradiaAI.Web /api/advisor/* → FakeIAdvisorProvider` verified end-to-end (including cancellation, timeout, Web-offline, missing key, HTTP 429, and context toggle).
+- [ ] **5. Actual Bannerlord launch *(user-side manual)*:** Updated `CalradiaAI.GameBridge` (with `GUI/`) installed and loaded cleanly in Bannerlord `v1.4.8.119303`.
+- [ ] **6. Actual in-game overlay interaction *(user-side manual)*:** Overlay opens/closes cleanly on configurable hotkey (`F10`) and `Escape`, accepts Turkish input, sends context-enabled/disabled questions to Gemini Helium, scrolls readable answers, and returns keyboard/mouse cleanly to gameplay.
+
+---
+
+### Phase 9 — Strategic Campaign Context Expansion *(Formerly Phase 8 · API-Feasibility Gated)*
 
 **Status:** `[ ]` Not started  
 **Depends on:** Bannerlord `v1.4.8.119303` API audit (`[ ]`), existing `GameBridge` (`[x]`) & `Contracts` (`[x]`)
@@ -371,32 +404,32 @@ Expand read-only Bannerlord runtime telemetry beyond gold and rosters—only whe
 
 ---
 
-### Phase 9 — Integrated Voice and Contextual Interaction
+### Phase 10 — Integrated Voice and Contextual Interaction *(Formerly Phase 9)*
 
-**Status:** `[ ]` Not started *(narrow F8 `ContextCheck` campaign-context toggle brought forward into Phase 7 for the presentation cutover; broader Phase 9 voice UX, spoken stale phrasing, and full in-game voice polish remain planned)*  
-**Depends on:** Existing WPF voice/vision pipeline (`[~]`), Phase 6 (`[x]`), Phase 7 (`[~]`)
+**Status:** `[ ]` Not started *(narrow F8 `ContextCheck` campaign-context toggle brought forward into Phase 7 for the presentation cutover; broader voice UX, spoken stale phrasing, and native in-game voice integration remain planned)*  
+**Depends on:** Existing voice/vision pipeline (`[~]`), Phase 6 (`[x]`), Phase 7 (`[~]`), Phase 8 (`[~]`)
 
 #### Objective
-Unify the existing WPF desktop voice assistant (`F8` → NAudio → Whisper → Ollama → Piper) with live campaign telemetry and contextual Intelligence—without duplicating the existing speech pipeline.
+Unify the existing voice assistant (`F8` → NAudio → Whisper → `IAdvisorProvider` / Gemini Helium → Piper) with live campaign telemetry and contextual Intelligence—without duplicating the existing speech pipeline.
 
 #### Planned Deliverables
-- `[ ]` **Live context retrieval from WPF:** Fetch current validated campaign snapshot & `ArmyCompositionReport` from local `CalradiaAI.Web` (`http://127.0.0.1:5187`)—or shared local context service—at question time, with fast local timeout so voice Q&A still works gracefully if `CalradiaAI.Web` is not running.
-- `[ ]` **Unified F8 voice-to-context flow:** `F8 hold` → `AudioCapture` → `whisper.cpp` Turkish transcription → live campaign + intelligence lookup → optional `ScreenReader` JPEG (when `ScreenCheck` is active) → contextual `OllamaAdvisor` → concise Turkish answer → optional `Piper` TTS playback while Bannerlord remains the foreground window.
-- `[ ]` **Stale/unavailable telemetry transparency:** Briefly signal in WPF UI (and optionally in voice phrasing) when live Bannerlord data is stale or unavailable rather than silently answering with outdated numbers.
-- `[ ]` **Cancellation, focus-safety & audio UX:** Ensure mid-flight cancellation aborts context fetch, Whisper, Ollama, and Piper cleanly without stealing game focus or leaking temp files.
+- `[ ]` **Live context retrieval for full voice UX:** Build on the narrow `ContextCheck` toggle brought forward in Phase 7 so voice Q&A degrades gracefully if `CalradiaAI.Web` is not running and communicates stale/partial state clearly.
+- `[ ]` **Unified F8 voice-to-context flow:** `F8 hold` → `AudioCapture` → `whisper.cpp` Turkish transcription → live campaign + intelligence lookup → optional `ScreenReader` JPEG (when `ScreenCheck` is active) → contextual `IAdvisorProvider` (`GeminiHeliumAdvisor`, or a future local provider) → concise Turkish answer → optional `Piper` TTS playback while Bannerlord remains the foreground window.
+- `[ ]` **Stale/unavailable telemetry transparency:** Briefly signal in UI (and optionally in voice phrasing) when live Bannerlord data is stale or unavailable rather than silently answering with outdated numbers.
+- `[ ]` **Cancellation, focus-safety & audio UX:** Ensure mid-flight cancellation aborts context fetch, Whisper, advisor HTTP request, and Piper cleanly without stealing game focus or leaking temp files.
 
 #### Exit / Acceptance Criteria
-- [ ] `CalradiaAI` (WPF) and `CalradiaAI.Tests` build in `Release` (`0 warnings, 0 errors`).
+- [ ] `CalradiaAI` and `CalradiaAI.Tests` build in `Release` (`0 warnings, 0 errors`).
 - [ ] Offline automated tests cover live-context fetch success, `CalradiaAI.Web` offline fallback, stale-data signaling, cancellation, and zero duplicate speech pipeline code.
-- [ ] Live local integration tests verify end-to-end `text + live snapshot → Ollama` and `F8 WAV → Whisper → live context → Ollama → Piper`.
-- [ ] Manual in-game verification confirms Bannerlord remains foregrounded, `F8` voice questions receive short, accurate Turkish answers grounded in the active save, and FPS impact stays acceptable (`keep_alive` policy respected).
+- [ ] Live integration tests verify end-to-end `text + live snapshot → IAdvisorProvider` and `F8 WAV → Whisper → live context → IAdvisorProvider → Piper`.
+- [ ] Manual in-game verification confirms Bannerlord remains foregrounded, `F8` voice questions receive short, accurate Turkish answers grounded in the active save, and gameplay FPS stays smooth.
 
 ---
 
-### Phase 10 — Advanced Advisor Capabilities
+### Phase 11 — Advanced Advisor Capabilities *(Formerly Phase 10)*
 
 **Status:** `[ ]` Not started  
-**Depends on:** Phase 7 (`[~]`), Phase 8 (`[ ]` for runtime-dependent advice), `UpgradeTreeService` (`[x]`)
+**Depends on:** Phase 7 (`[~]`), Phase 9 (`[ ]` for runtime-dependent advice), `UpgradeTreeService` (`[x]`)
 
 #### Objective
 Deliver structured, high-value Turkish advisory workflows—strictly bounded to verified runtime data and static game facts, with explicit assumptions and zero save/game mutation.
@@ -415,15 +448,15 @@ Deliver structured, high-value Turkish advisory workflows—strictly bounded to 
 
 ---
 
-### Phase 11 — Reliability, Performance, and Security Hardening
+### Phase 12 — Reliability, Performance, and Security Hardening *(Formerly Phase 11)*
 
 **Status:** `[ ]` Not started *(cross-cutting practices active continuously; formal integration gate before release)*  
-**Depends on:** Phases 6–10 feature-complete (`[ ]`)
+**Depends on:** Phases 6–11 feature-complete (`[ ]`)
 
 #### Planned Deliverables
-- `[ ]` **Lifecycle & failure resilience:** Clean startup/shutdown across WPF, Web, Ollama, and Bannerlord; graceful recovery when Ollama is offline, `CalradiaAI.Web` restarts while Bannerlord is running, or Bannerlord crashes/closes abruptly.
+- `[ ]` **Lifecycle & failure resilience:** Clean startup/shutdown across in-game UI, companion Web backend, `IAdvisorProvider` (`GeminiHeliumAdvisor`), and Bannerlord; graceful recovery when `GEMINI_API_KEY` is missing, quota is exhausted, `CalradiaAI.Web` restarts while Bannerlord is running, or Bannerlord closes abruptly.
 - `[ ]` **Performance & large-roster stress testing:** Benchmark 256-entry regular + 256-entry prisoner rosters across GameBridge tick, Web parsing/analysis, SignalR broadcast, and browser rendering; verify bounded memory usage and zero handle/temp-file leaks over extended sessions.
-- `[ ]` **Security & privacy audit:** Re-verify loopback-only binding (`127.0.0.1:5187`, `127.0.0.1:11434`), Host/Origin guards, zero permissive CORS, zero external CDNs, zero `innerHTML`, strict request size limits, safe `Temp` WAV cleanup, and zero accidental PII/save/XML files in Git.
+- `[ ]` **Security & privacy audit:** Re-verify loopback-only Web binding (`127.0.0.1:5187`), fixed HTTPS Gemini endpoint (`generativelanguage.googleapis.com`, `AllowAutoRedirect = false`), zero API key persistence/logging, Host/Origin guards, zero permissive CORS, zero external CDNs, zero `innerHTML`, strict request size limits, safe `Temp` WAV cleanup, and zero accidental PII/save/XML files in Git.
 - `[ ]` **Piper & model version pinning:** Resolve the `download-models.ps1` unpinned `main` URL vs. `piper.exe` `1.2.0` (`2023.11.14-2`) / `1.5+` compatibility issue documented in `THIRD_PARTY_NOTICES.md`.
 - `[ ]` **Safe GameBridge installation & duplicate-module prevention:** Harden `install-gamebridge.ps1` and backup/uninstall guidance so duplicate `CalradiaAI.GameBridge` copies cannot silently conflict in Bannerlord's `Modules\` folder.
 - `[ ]` **Cross-subsystem regression suite:** Single repeatable verification script running all Release builds and every C# + Node.js automated suite.
@@ -436,14 +469,14 @@ Deliver structured, high-value Turkish advisory workflows—strictly bounded to 
 
 ---
 
-### Phase 12 — Packaging, Release, and Final Verification
+### Phase 13 — Packaging, Release, and Final Verification *(Formerly Phase 12)*
 
 **Status:** `[ ]` Not started  
-**Depends on:** Phases 6–11 complete and verified (`[ ]`)
+**Depends on:** Phases 6–12 complete and verified (`[ ]`)
 
 #### Planned Deliverables
 - `[ ]` **Repeatable Release build & packaging workflow:** Clean, scripted Release build producing consistent artifacts, versioned `SubModule.xml` (moving beyond `v0.2.0`), and SHA-256 checksums.
-- `[ ]` **Clean-machine installation & setup guide:** Step-by-step Turkish user guide covering Windows 11 prerequisites (`.NET` runtimes, Ollama + `qwen3.5:9b`, Whisper, Piper, GameData extraction, GameBridge install/backup/uninstall, dashboard + WPF launch, troubleshooting).
+- `[ ]` **Clean-machine installation & setup guide:** Step-by-step Turkish user guide covering Windows 11 prerequisites (`.NET` runtimes, `GEMINI_API_KEY` environment setup for Gemini Helium — plus optional future local provider notes, Whisper, Piper, GameData extraction, GameBridge install/backup/uninstall, dashboard + in-game UI launch, troubleshooting).
 - `[ ]` **Synchronized documentation:** Align root [`README.md`](README.md), [`CalradiaAI.Contracts/README.md`](CalradiaAI.Contracts/README.md), English subsystem READMEs, GitHub Pages site ([`docs/`](docs/)), `ROADMAP.md`, and release notes with the actual release state.
 - `[ ]` **Final privacy & licensing review:** Re-audit [`LICENSE`](LICENSE) and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for any newly added components, confirm TaleWorlds MTLA non-commercial notice and Piper DFKI notice accuracy, and ensure zero copyrighted Bannerlord assets or models are committed/packaged improperly.
 - `[ ]` **End-to-end clean-machine & live-game acceptance pass:** Full user-confirmed walkthrough from clean install through live Bannerlord campaign, Web dashboard, `Analiz` tab, and `F8` contextual voice Q&A.
@@ -468,12 +501,13 @@ flowchart TD
   P5["Phase 5: GameBridge & Live Web Dashboard V5 [x]"]
 
   P6["Phase 6: Live Campaign Intelligence Integration [x]"]
-  P7["Phase 7: Context-Aware Local AI Advisor [~]"]
-  P8["Phase 8: Strategic Campaign Context Expansion [ ]"]
-  P9["Phase 9: Integrated Voice & Contextual Interaction [ ]"]
-  P10["Phase 10: Advanced Advisor Capabilities [ ]"]
-  P11["Phase 11: Reliability, Performance & Security Hardening [ ]"]
-  P12["Phase 12: Packaging, Release & Final Verification [ ]"]
+  P7["Phase 7: Context-Aware AI Advisor (Gemini Cutover) [~]"]
+  P8["Phase 8: Native In-Game UI Integration [~]"]
+  P9["Phase 9: Strategic Campaign Context Expansion [ ]"]
+  P10["Phase 10: Integrated Voice & Contextual Interaction [ ]"]
+  P11["Phase 11: Advanced Advisor Capabilities [ ]"]
+  P12["Phase 12: Reliability, Performance & Security Hardening [ ]"]
+  P13["Phase 13: Packaging, Release & Final Verification [ ]"]
 
   P0 --> P1 --> P2
   P1 --> P3
@@ -485,19 +519,23 @@ flowchart TD
   P1 --> P7
   P4 --> P7
 
+  P7 --> P8
   P5 --> P8
-  P7 --> P9
-  P2 --> P9
-  P3 --> P9
+  P5 --> P9
   P7 --> P10
   P8 --> P10
-
-  P6 --> P11
+  P2 --> P10
+  P3 --> P10
   P7 --> P11
-  P8 --> P11
   P9 --> P11
-  P10 --> P11
+
+  P6 --> P12
+  P7 --> P12
+  P8 --> P12
+  P9 --> P12
+  P10 --> P12
   P11 --> P12
+  P12 --> P13
 ```
 
 ### Critical Path vs. Parallelizable Work
@@ -515,9 +553,9 @@ CalradiaAI is considered **complete for its `v1.0` local release** only when **e
 
 - [ ] **Live Bannerlord Telemetry:** `CalradiaAI.GameBridge` reliably publishes validated, read-only campaign snapshots (including regular members, wounded counts, prisoners, runtime Heroes + cultures, and any verified Phase 8 metrics) to `http://127.0.0.1:5187` without impacting gameplay or mutating saves.
 - [ ] **Live Web Dashboard & Intelligence:** `CalradiaAI.Web` displays live connection/stale state, interactive `Ordum` / `Yaralılar` / `Esirler` views, and deterministic `Analiz` metrics backed by `CalradiaAI.GameData` and `CalradiaAI.Intelligence`—with honest `Partial`/`Unavailable`/`Stale`/`Demo` reporting.
-- [ ] **Context-Aware Turkish AI Advisor:** Local Ollama (`qwen3.5:9b`, `think: false`) answers Bannerlord questions in concise Turkish using verified live telemetry, deterministic army analysis, and static GameData knowledge—without fabricating uncaptured runtime state or fake upgrade readiness.
+- [ ] **Context-Aware Turkish AI Advisor:** Active `IAdvisorProvider` (**Google Gemini Helium `gemini-helium`**, with optional future local provider support) answers Bannerlord questions in concise Turkish using verified live telemetry, deterministic army analysis, and static GameData knowledge—without fabricating uncaptured runtime state or fake upgrade readiness.
 - [ ] **Integrated Voice & Optional Vision:** `F8` push-to-talk captures speech via NAudio + `whisper.cpp`, injects current live campaign context (+ optional validated Bannerlord screenshot), generates a concise Turkish answer, and speaks it via Piper (when enabled) while Bannerlord stays in the foreground.
-- [ ] **Privacy, Security & Licensing:** 100% local execution (`127.0.0.1`), zero cloud/paid APIs, zero telemetry, zero external CDNs, zero `innerHTML`, zero copyrighted Bannerlord XML/datasets in Git, pinned Piper model/engine compatibility, and accurate [`LICENSE`](LICENSE) + [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+- [ ] **Privacy, Security & Licensing:** Local game telemetry/voice (`127.0.0.1`), direct HTTPS Gemini API boundary (`GEMINI_API_KEY` env var only, zero key leaks, free-tier disclosure), zero telemetry/proxy, zero external CDNs, zero `innerHTML`, zero copyrighted Bannerlord XML/datasets in Git, pinned Piper model/engine compatibility, and accurate [`LICENSE`](LICENSE) + [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 - [ ] **Verification Complete:** Zero-warning, zero-error `Release` builds across all projects; 100% passing automated C# + Node.js regression suites; browser visual verification across viewports; reproducible clean-machine setup; and user-confirmed end-to-end gameplay verification in Bannerlord.
 
 ---
@@ -529,7 +567,7 @@ CalradiaAI is considered **complete for its `v1.0` local release** only when **e
 | **Bannerlord Version Pinning (`v1.4.8.119303`)** | `[!]` | `CalradiaAI.GameBridge` and `CalradiaAI.GameData` are strictly pinned to `v1.4.8` / `Compile Changeset: 119303`. Any future Bannerlord patch will require re-verifying `TaleWorlds.*.dll` IL signatures, re-running GameData extraction, and updating installer version guards—never bypassing version checks. |
 | **Piper Model/Engine Compatibility & Licensing** | `[!]` | `CalradiaAI/download-models.ps1` downloads `tr_TR-dfki-medium` from unpinned `main` (retrained on `rdh` `CC0` + `marytts/dfki-ot-data` `CC BY-NC-SA 4.0`, requiring **Piper `1.5+`**), while local `piper.exe` `2023.11.14-2` (`1.2.0`) compatibility with the new weight is untested. Commercial redistribution of DFKI model weights is unverified (`Legal Review Required`). Pin compatible versions in Phase 11. |
 | **TaleWorlds Mod Terms (MTLA)** | `[!]` | Original `CalradiaAI.GameBridge` C# source is MIT-licensed, but compiling/distributing it as a Bannerlord mod is additionally governed by TaleWorlds MTLA (non-commercial, game-bound use; `Legal Review Required`). Documented in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). |
-| **WPF Live Hardware Verification Gap** | `[~]` | Offline `CalradiaAI.Tests` (5/5) pass in Release, and `--local` / `--foreground` live test modes exist, but no formal report records live microphone/Whisper/Piper/Ollama/Bannerlord-screenshot runs in this repository. Must be formally verified in Phase 9/11. |
+| **WPF / Live Hardware Verification Gap** | `[~]` | Offline `CalradiaAI.Tests` (12/12) pass in Release, and `--local` / `--foreground` / `--gemini-live` harnesses exist, but user-side live microphone/Whisper/Piper/Gemini/Bannerlord-screenshot runs remain pending manual execution. |
 | **Static vs. Runtime Upgrade Readiness** | `[x]` (Scoped) | `CalradiaAI.GameData` (`UpgradeTreeService`) captures static XML `upgrade_requires` categories (`horse` vs `war_horse`), NOT runtime troop XP, party gold, inventory mounts, or perk discounts. Advisor layers must never claim an upgrade is currently executable without Phase 8 runtime verification. |
 | **Modded Troops & Cultures** | `[x]` (Handled) | Unknown modded `TroopStringId`s are accepted by Contracts and displayed with `Tanımlanamadı`; unknown runtime Hero `runtimeCultureId`s are preserved verbatim (never fabricated). Parties exceeding 256 unique troop or prisoner types deterministically truncate by ordinal ID and report `Partial`. |
 | **Secondary Docs Drift** | `[~]` | [`CalradiaAI.Contracts/README.md`](CalradiaAI.Contracts/README.md) (V1–V2) and [`docs/index.html`](docs/index.html) (Web-1) lag behind current V5 reality; `SubModule.xml` still shows `v0.2.0`. Sync planned before release. |
@@ -541,7 +579,7 @@ CalradiaAI is considered **complete for its `v1.0` local release** only when **e
 
 | Date | Decision | Rationale & Evidence |
 |---|---|---|
-| `2026-11-14` | Local-only `.NET 8` WPF + Ollama `qwen3.5:9b` (`think: false`, `keep_alive: "0"`) + CPU Whisper + Piper | Protects privacy, eliminates paid API keys, minimizes Bannerlord VRAM contention during gameplay (`AGENTS.md`, `CODEX_FIRST_TASK.md`). |
+| `2026-11-14` | Local-only `.NET 8` WPF + Ollama `qwen3.5:9b` (`think: false`, `keep_alive: "0"`) + CPU Whisper + Piper | Protects privacy, eliminates paid API keys, minimizes Bannerlord VRAM contention during gameplay (`AGENTS.md`; initial `CODEX_FIRST_TASK.md` prompt later removed in `2026-12-19` cleanup). |
 | `2026-12-14` | Read-only `v0.x` advisor policy (`SyncData` empty, no key injection) | Prevents save corruption and keeps scope safe and deterministic (`AGENTS.md`, `GameBridgeSubModule.cs`). |
 | `2026-12-14` | Separate `CalradiaAI.Contracts` (`netstandard2.0`, zero NuGet deps) + `CalradiaAI.Web` (`net10.0`, `127.0.0.1:5187`, local SignalR JS, zero CDNs) | Allows GameBridge (`netstandard2.0`) and Web (`net10.0`) to share exact DTOs/validation without framework conflicts or external CDN dependencies (`107cd01`). |
 | `2026-12-15` | Dual-channel GameBridge logging (`GameBridgeLogger` + untouched RGL `Debug.Print`) | Preserves Bannerlord's native RGL logs untouched while giving CalradiaAI detailed daily-sequenced diagnostics (`a728438`). |
@@ -555,6 +593,7 @@ CalradiaAI is considered **complete for its `v1.0` local release** only when **e
 | `2026-12-17` | Phase 7 refinement: separated active-member vs. combat-troop culture lines with explicit denominators, raised default `OllamaMaxOutputTokens` (`220` → `320`), added `done_reason == "length"` truncation detection, elevated stale-data warning salience, and replaced `"son kademe"` prompt phrasing with neutral static-vs-live upgrade wording | Resolved real `qwen3.5:9b` A/C/D/E integration defects (truncation at 220 tokens, mixed culture denominators, overstated static upgrade finality, and buried stale warning) without changing Contracts or adding dependencies (`7e92410`, `reports/PHASE-7-CONTEXT-AWARE-LOCAL-ADVISOR-REPORT.md`). |
 | `2026-12-19` | Speech/TTS/GameData refinement: masked Pass 1 canonical StringId spans before Pass 2 phrase matching, added Pass 3 culture-level retrieval prioritizing live roster troops, added `SpeechTextFormatter` before Piper TTS, added WinMM `MicrophoneCatalog` (preserving `MicDeviceNumber=0`), PCM RMS/clipping diagnostics, pinned opt-in `ggml-large-v3-turbo-q5_0.bin` download + offline WER/CER benchmark harness (CPU-only `-ng` default), and optional F8 transcription review preserving `useCampaignContext=false` | Eliminated `steppe_bandits_chief` false positive on `mountain_bandits_raider`, resolved `"Dağ Haydutları"` / `"Dağ Haydutu"` upgrade trees, stopped Piper from reading Markdown syntax aloud, and gave the owner safe evidence-driven Turkish STT tooling without touching Phase 8/9 boundaries (`821af85`, `30c85cc`, `ff5496a`). |
 | `2026-12-19` | Presentation cutover to **Google Gemini Helium (`gemini-helium`)** behind `IAdvisorProvider`, removal of active Ollama runtime (no silent fallback), and minimal F8 `ContextCheck` context wiring | Delivers a reliable, GPU-contention-free end-to-end academic presentation demo on a two-day deadline while preserving local GameBridge, Web Dashboard, GameData, Intelligence, Whisper STT, and Piper TTS; `IAdvisorProvider` keeps local Ollama development/training cleanly deferred rather than permanently abandoned (`reports/PHASE-7-GEMINI-HELIUM-CUTOVER-REPORT.md`). |
+| `2026-12-19` | Prioritized **Phase 8 — Native In-Game UI Integration** using Option A (native Bannerlord `v1.4.8.119303` Gauntlet UI overlay in `CalradiaAI.GameBridge` communicating over loopback with existing `CalradiaAI.Web` hosting shared `IAdvisorProvider` / `GeminiHeliumAdvisor` from `CalradiaAI.Advisor`); shifted Strategic Campaign Context Expansion to Phase 9 | Eliminates the need for a separate visible WPF window without embedding WPF into Bannerlord, without duplicating Gemini HTTP logic or `gamedata.json`/`SnapshotStore` caches, and without introducing UIExtenderEx/Harmony or `netstandard2.0` NuGet assembly conflicts (`reports/PHASE-8-NATIVE-INGAME-UI-REPORT.md`). |
 
 ---
 
@@ -586,6 +625,8 @@ CalradiaAI is considered **complete for its `v1.0` local release** only when **e
 - [`reports/PHASE-6-LIVE-CAMPAIGN-INTELLIGENCE-REPORT.md`](reports/PHASE-6-LIVE-CAMPAIGN-INTELLIGENCE-REPORT.md) — Phase 6 live army analysis, shared `ITroopRepository`, `Analiz` tab, 231/231 test results, and 3-viewport Chromium QA
 - [`reports/PHASE-7-CONTEXT-AWARE-LOCAL-ADVISOR-REPORT.md`](reports/PHASE-7-CONTEXT-AWARE-LOCAL-ADVISOR-REPORT.md) — Historical Phase 7 local Ollama advisor, speech/TTS/culture refinement, `251/251` tests, and live `qwen3.5:9b` A–F results
 - [`reports/PHASE-7-GEMINI-HELIUM-CUTOVER-REPORT.md`](reports/PHASE-7-GEMINI-HELIUM-CUTOVER-REPORT.md) — Phase 7 Gemini Helium (`gemini-helium`) cutover, `IAdvisorProvider` boundary, F8 `ContextCheck` wiring, and offline verification report
+- [`reports/OLLAMA-REMOVAL-AUDIT.md`](reports/OLLAMA-REMOVAL-AUDIT.md) — Exhaustive main-branch Ollama dependency audit, `CODEX_FIRST_TASK.md` / `settings.json.bak` cleanup, and classification report
+- [`reports/PHASE-8-NATIVE-INGAME-UI-REPORT.md`](reports/PHASE-8-NATIVE-INGAME-UI-REPORT.md) — Phase 8 native Bannerlord Gauntlet UI architecture investigation, Option A implementation, tests, and manual in-game verification procedure
 
 ### Living Document Maintenance Rules
 1. Update the top metadata table (`Last Updated`, `main @ <hash>`, `Current Active Phase`, `Next Planned Phase`) after every completed milestone or verification pass.
