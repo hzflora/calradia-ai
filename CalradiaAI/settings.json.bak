@@ -1,0 +1,14 @@
+{
+  "OllamaUrl": "http://127.0.0.1:11434",
+  "OllamaModel": "qwen3.5:9b",
+  "WhisperExe": "tools/whisper/whisper-cli.exe",
+  "WhisperModel": "models/ggml-small.bin",
+  "PiperExe": "tools/piper/piper.exe",
+  "PiperVoice": "models/tr_TR-dfki-medium.onnx",
+  "MicDeviceNumber": 0,
+  "MaxSpeechSeconds": 30,
+  "OllamaKeepAlive": "0",
+  "OllamaTimeoutSeconds": 90,
+  "OllamaMaxOutputTokens": 220,
+  "OllamaTemperature": 0.3
+}
