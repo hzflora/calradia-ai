@@ -7,6 +7,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\CalradiaAI.Advisor\CalradiaAI.Advisor.csproj" />
     <ProjectReference Include="..\CalradiaAI.Contracts\CalradiaAI.Contracts.csproj" />
     <ProjectReference Include="..\CalradiaAI.Web\CalradiaAI.Web.csproj" />
   </ItemGroup>
@@ -19,5 +20,9 @@
     <Compile Include="..\CalradiaAI.GameBridge\SnapshotJsonSerializer.cs" Link="SnapshotJsonSerializer.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\SnapshotTransport.cs" Link="SnapshotTransport.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\SnapshotPublisher.cs" Link="SnapshotPublisher.cs" />
+    <Compile Include="..\CalradiaAI.GameBridge\AdvisorOverlayConfig.cs" Link="AdvisorOverlayConfig.cs" />
+    <Compile Include="..\CalradiaAI.GameBridge\InGameMarkdownFormatter.cs" Link="InGameMarkdownFormatter.cs" />
+    <Compile Include="..\CalradiaAI.GameBridge\CompanionAdvisorClient.cs" Link="CompanionAdvisorClient.cs" />
+    <Compile Include="..\CalradiaAI.GameBridge\AdvisorOverlayStateMachine.cs" Link="AdvisorOverlayStateMachine.cs" />
   </ItemGroup>
 </Project>

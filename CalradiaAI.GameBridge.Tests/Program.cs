@@ -29,6 +29,7 @@ var tests = new (string Name, Action Run)[]
 .Concat(PrisonerRosterCollectorTests.GetTests())
 .Concat(HeroIdentityCollectorTests.GetTests())
 .Concat(HeroCultureV5CollectorTests.GetTests())
+.Concat(NativeOverlayTests.GetTests())
 .ToArray();
 
 foreach (var test in tests)

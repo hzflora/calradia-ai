@@ -29,6 +29,9 @@ if ($modulesDirectory.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
 }
 
 $manifest = Join-Path $PSScriptRoot 'SubModule.xml'
+$guiRoot = Join-Path $PSScriptRoot 'GUI'
+$overlayPrefab = Join-Path $guiRoot 'Prefabs\CalradiaAIAdvisorOverlay.xml'
+$overlayBrushes = Join-Path $guiRoot 'Brushes\CalradiaAIAdvisorBrushes.xml'
 $releaseDir = Join-Path $PSScriptRoot 'bin\Release\netstandard2.0'
 $assembly = Join-Path $releaseDir 'CalradiaAI.GameBridge.dll'
 $contractsAssembly = Join-Path $releaseDir 'CalradiaAI.Contracts.dll'
@@ -43,14 +46,25 @@ if (-not (Test-Path -LiteralPath $contractsAssembly -PathType Leaf)) {
     throw "Eksik bağımlılık: $contractsAssembly. Önce CalradiaAI.GameBridge projesini Release yapılandırmasında derle."
 }
 
+if (-not (Test-Path -LiteralPath $overlayPrefab -PathType Leaf) -or
+    -not (Test-Path -LiteralPath $overlayBrushes -PathType Leaf)) {
+    throw "Eksik Gauntlet GUI varlıkları: $guiRoot"
+}
+
 if (Test-Path -LiteralPath $destination) {
     throw "Hedef zaten var: $destination. Kurulum mevcut dosyaların üzerine yazmaz."
 }
 
-if ($PSCmdlet.ShouldProcess($destination, 'GameBridge DLL, Contracts DLL ve SubModule.xml dosyalarını kur')) {
+if ($PSCmdlet.ShouldProcess($destination, 'GameBridge DLL, Contracts DLL, SubModule.xml ve Gauntlet GUI dosyalarını kur')) {
     $dllDirectory = Join-Path $destination 'bin\Win64_Shipping_Client'
+    $destPrefabs = Join-Path $destination 'GUI\Prefabs'
+    $destBrushes = Join-Path $destination 'GUI\Brushes'
     New-Item -ItemType Directory -Path $dllDirectory | Out-Null
+    New-Item -ItemType Directory -Path $destPrefabs -Force | Out-Null
+    New-Item -ItemType Directory -Path $destBrushes -Force | Out-Null
     Copy-Item -LiteralPath $assembly -Destination $dllDirectory
     Copy-Item -LiteralPath $contractsAssembly -Destination $dllDirectory
     Copy-Item -LiteralPath $manifest -Destination $destination
+    Copy-Item -LiteralPath $overlayPrefab -Destination $destPrefabs
+    Copy-Item -LiteralPath $overlayBrushes -Destination $destBrushes
 }

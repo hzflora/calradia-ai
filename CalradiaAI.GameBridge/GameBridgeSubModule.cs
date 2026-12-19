@@ -10,6 +10,7 @@ namespace CalradiaAI.GameBridge
     {
         private GameBridgeLogger _logger;
         private SnapshotPublisher _publisher;
+        private AdvisorOverlayController _overlayController;
         private CampaignSnapshotBehavior _activeBehavior;
         private EventHandler _processExitHandler;
 
@@ -38,6 +39,7 @@ namespace CalradiaAI.GameBridge
                 }
 
                 InitializePublisher();
+                InitializeOverlayController();
             }
             catch (Exception ex)
             {
@@ -94,6 +96,12 @@ namespace CalradiaAI.GameBridge
             {
                 behavior.OnMainThreadTick();
             }
+
+            var overlay = _overlayController;
+            if (overlay != null)
+            {
+                overlay.OnMainThreadTick(hasActiveCampaign: behavior != null);
+            }
         }
 
         public override void OnGameEnd(Game game)
@@ -103,6 +111,7 @@ namespace CalradiaAI.GameBridge
                 var behavior = _activeBehavior;
                 if (behavior != null && behavior.MatchesGame(game))
                 {
+                    _overlayController?.OnCampaignEnded();
                     behavior.OnSessionEnded();
                     _activeBehavior = null;
                 }
@@ -159,8 +168,34 @@ namespace CalradiaAI.GameBridge
             }
         }
 
+        private void InitializeOverlayController()
+        {
+            if (_overlayController != null)
+            {
+                return;
+            }
+
+            try
+            {
+                var uiConfig = AdvisorOverlayConfig.LoadOrDefault(logger: _logger);
+                _overlayController = new AdvisorOverlayController(uiConfig, new CompanionAdvisorClient(), _logger);
+                _logger?.Info("Yerel oyun içi danışman arayüzü hazırlandı. Kısayol=" + uiConfig.FormatShortcutLabel());
+            }
+            catch (Exception ex)
+            {
+                _logger?.Error("Oyun içi danışman arayüzü başlatılamadı; telemetri akışı devam ediyor.", ex);
+            }
+        }
+
         private void ShutdownResources()
         {
+            var overlay = _overlayController;
+            _overlayController = null;
+            if (overlay != null)
+            {
+                try { overlay.Dispose(); } catch { }
+            }
+
             var publisher = _publisher;
             _publisher = null;
             if (publisher != null)

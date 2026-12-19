@@ -1,0 +1,57 @@
+<Brushes>
+  <Brush Name="CalradiaAI.Header.Title.Text" Font="Galahad" TextHorizontalAlignment="Left" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#E4C59BFF" TextOutlineColor="#000000FF" TextOutlineAmount="0.01" FontSize="30" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Header.Subtitle.Text" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#B9C4D4FF" FontSize="17" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Status.Text" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#E9DEC8FF" FontSize="18" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Progress.Text" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#F2CC60FF" FontSize="18" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Toggle.Text" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#F1E9DAFF" FontSize="19" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Response.Text" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left" TextVerticalAlignment="Top">
+    <Styles>
+      <Style Name="Default" FontColor="#F1E9DAFF" FontSize="20" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Input.Text" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left" TextVerticalAlignment="Top">
+    <Styles>
+      <Style Name="Default" FontColor="#FFFFFFFF" FontSize="20" />
+      <Style Name="Disabled" FontColor="#A0A8B4FF" FontSize="20" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Privacy.Text" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#C9B99BFF" FontSize="15" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Button.Text" Font="Galahad" TextHorizontalAlignment="Center" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#F8E3BEFF" FontSize="20" />
+      <Style Name="Disabled" FontColor="#9A9182FF" FontSize="20" />
+    </Styles>
+  </Brush>
+</Brushes>
