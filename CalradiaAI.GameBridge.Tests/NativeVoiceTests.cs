@@ -637,6 +637,11 @@ internal static class NativeVoiceTests
         public string LastOutputWavPath { get; private set; }
         public FakeAudioCaptureSession LastSession { get; private set; }
 
+        public IReadOnlyList<MicrophoneDeviceInfo> EnumerateDevices() =>
+            MicAvailable
+                ? [new MicrophoneDeviceInfo(0, "Synthetic Test Mic", 1)]
+                : Array.Empty<MicrophoneDeviceInfo>();
+
         public SelectedMicrophoneStatus DescribeSelectedDevice(int configuredIndex)
         {
             return new SelectedMicrophoneStatus(
@@ -710,6 +715,22 @@ internal static class NativeVoiceTests
         public int TranscribeCalls { get; private set; }
         public string NextTranscript { get; set; } = "Ordumun mevcut kompozisyonu nasıl?";
         public Func<string, CancellationToken, Task<string>> OnTranscribeAsync { get; set; }
+
+        public SpeechAvailabilitySnapshot GetAvailabilitySnapshot() => new(
+            ResolvedSpeechRoot: "synthetic-root",
+            WhisperCode: IsWhisperAvailable ? WhisperAvailabilityCode.Ready : WhisperAvailabilityCode.ModelMissing,
+            WhisperStatusTr: IsWhisperAvailable ? "Whisper çalışmaya hazır" : "Whisper modeli bulunamadı",
+            WhisperExePath: "tools/whisper/whisper-cli.exe",
+            WhisperExeExists: true,
+            WhisperModelPath: "models/ggml-small.bin",
+            WhisperModelExists: IsWhisperAvailable,
+            PiperCode: PiperAvailabilityCode.Ready,
+            PiperStatusTr: "Piper hazır",
+            PiperExePath: "tools/piper/piper.exe",
+            PiperExeExists: true,
+            PiperVoicePath: "models/tr_TR-dfki-medium.onnx",
+            PiperVoiceExists: true,
+            PiperVoiceConfigExists: true);
 
         public async Task<string> TranscribeAsync(string wavPath, CancellationToken cancellationToken = default)
         {
