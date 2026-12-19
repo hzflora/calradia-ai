@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using CalradiaAI.Advisor.Models;
 using CalradiaAI.Advisor.Prompting;
+using CalradiaAI.Advisor.Providers;
 using CalradiaAI.Advisor.Serialization;
 using CalradiaAI.Services;
 
@@ -172,28 +173,28 @@ static async Task CheckGeminiLocalConfigAndStartupZeroCalls()
         throw new InvalidOperationException("CheckAsync sırasında HTTP isteği yapılmamalıdır!");
     }));
 
-    IAdvisorProvider missingKeyAdvisor = new GeminiHeliumAdvisor(new LocalSettings(), http, () => null);
+    IAdvisorProvider missingKeyAdvisor = new GeminiHeliumAdvisor(new LocalSettings().ToGeminiOptions(), http, () => null);
     var missingEx = await ExpectAndReturn<InvalidOperationException>(() => missingKeyAdvisor.CheckAsync());
     Require(missingEx.Message.Contains("GEMINI_API_KEY", StringComparison.Ordinal),
         "Eksik anahtar hatası GEMINI_API_KEY adını belirtmelidir.");
     await Expect<InvalidOperationException>(() => missingKeyAdvisor.AskAsync("Test", null, null));
     Require(httpCalls == 0, "Eksik API anahtarında ağ isteği yapılmamalıdır.");
 
-    IAdvisorProvider presentKeyAdvisor = new GeminiHeliumAdvisor(new LocalSettings(), http, () => "TEST_FAKE_SECRET_KEY_VALUE_12345");
+    IAdvisorProvider presentKeyAdvisor = new GeminiHeliumAdvisor(new LocalSettings().ToGeminiOptions(), http, () => "TEST_FAKE_SECRET_KEY_VALUE_12345");
     await presentKeyAdvisor.CheckAsync();
     Require(httpCalls == 0, "CheckAsync kota harcamamak için ağ isteği atmamalıdır.");
 
     // 4. Allowed thinking levels and invalid config rejection
     foreach (var validLevel in new[] { "MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH", "low", "High" })
     {
-        var okAdvisor = new GeminiHeliumAdvisor(new LocalSettings { GeminiThinkingLevel = validLevel }, http, () => "TEST_KEY");
+        var okAdvisor = new GeminiHeliumAdvisor(new LocalSettings { GeminiThinkingLevel = validLevel }.ToGeminiOptions(), http, () => "TEST_KEY");
         await okAdvisor.CheckAsync();
     }
 
-    var badLevelAdvisor = new GeminiHeliumAdvisor(new LocalSettings { GeminiThinkingLevel = "TURBO" }, http, () => "TEST_KEY");
+    var badLevelAdvisor = new GeminiHeliumAdvisor(new LocalSettings { GeminiThinkingLevel = "TURBO" }.ToGeminiOptions(), http, () => "TEST_KEY");
     await Expect<InvalidOperationException>(() => badLevelAdvisor.CheckAsync());
 
-    var badModelAdvisor = new GeminiHeliumAdvisor(new LocalSettings { GeminiModel = "gemini-helium?key=evil" }, http, () => "TEST_KEY");
+    var badModelAdvisor = new GeminiHeliumAdvisor(new LocalSettings { GeminiModel = "gemini-helium?key=evil" }.ToGeminiOptions(), http, () => "TEST_KEY");
     await Expect<InvalidOperationException>(() => badModelAdvisor.CheckAsync());
     Require(httpCalls == 0, "Geçersiz ayar doğrulaması ağ isteği atmamalıdır.");
 }
@@ -313,7 +314,7 @@ static async Task CheckGeminiPayloadThoughtsAndTruncation()
         };
     }));
 
-    var advisor = new GeminiHeliumAdvisor(new LocalSettings(), http, () => testSecret);
+    var advisor = new GeminiHeliumAdvisor(new LocalSettings().ToGeminiOptions(), http, () => testSecret);
 
     var reply1 = await advisor.AskAsync("Ekranda ne var?", frame, context: null);
     Require(reply1 == "Birinci parça. İkinci parça.", $"Düşünce parçası filtrelenmedi veya metin birleşmedi: {reply1}");
@@ -344,7 +345,7 @@ static async Task CheckGeminiSessionIsolationAndHistoryBounds()
 
     try
     {
-        var advisor = new GeminiHeliumAdvisor(new LocalSettings(), http, () => "TEST_KEY_SESSION");
+        var advisor = new GeminiHeliumAdvisor(new LocalSettings().ToGeminiOptions(), http, () => "TEST_KEY_SESSION");
         var sessionA = BuildSampleAdvisorEnvelope("campaign-A");
         var sessionB = BuildSampleAdvisorEnvelope("campaign-B");
 
@@ -430,7 +431,7 @@ static async Task CheckGeminiErrorsSafetyAndNoRetries()
             });
         }));
 
-        var advisor = new GeminiHeliumAdvisor(new LocalSettings(), http, () => secret);
+        var advisor = new GeminiHeliumAdvisor(new LocalSettings().ToGeminiOptions(), http, () => secret);
         var ex = await ExpectAndReturn<InvalidOperationException>(() => advisor.AskAsync("Test", null, null));
         Require(attempts == 1, $"HTTP {(int)statusCode} için otomatik yeniden deneme yapılmamalıdır (deneme={attempts}).");
         Require(ex.Message.Contains(expectedFragment, StringComparison.OrdinalIgnoreCase),
@@ -459,7 +460,7 @@ static async Task CheckGeminiErrorsSafetyAndNoRetries()
             return Task.FromResult(Json(payload));
         }));
 
-        var advisor = new GeminiHeliumAdvisor(new LocalSettings(), http, () => secret);
+        var advisor = new GeminiHeliumAdvisor(new LocalSettings().ToGeminiOptions(), http, () => secret);
         var ex = await ExpectAndReturn<InvalidDataException>(() => advisor.AskAsync("Test", null, null));
         Require(attempts == 1, "Bozuk veya engellenmiş yanıtta yeniden deneme yapılmamalıdır.");
         Require(!ex.Message.Contains(secret, StringComparison.Ordinal), "Ayrıştırma hatasında API anahtarı sızdı!");
@@ -482,7 +483,7 @@ static async Task CheckGeminiCancellationAndTimeout()
                 : GeminiAnswer("Hazır."));
         }));
         var advisor = new GeminiHeliumAdvisor(
-            new LocalSettings { GeminiTimeoutSeconds = scenario == 0 ? 10 : 1 },
+            new LocalSettings { GeminiTimeoutSeconds = scenario == 0 ? 10 : 1 }.ToGeminiOptions(),
             http,
             () => "TEST_CANCEL_KEY");
         var requestTask = advisor.AskAsync("Yavaş istek", null, null, cancel.Token);
@@ -982,7 +983,7 @@ static async Task RunOptInGeminiLiveSmokeTestAsync()
 {
     Console.WriteLine("=== İsteğe Bağlı Canlı Gemini Helium Duman Testi (1 API isteği harcar) ===");
     var settings = new LocalSettings();
-    var advisor = new GeminiHeliumAdvisor(settings);
+    var advisor = new GeminiHeliumAdvisor(settings.ToGeminiOptions());
     await advisor.CheckAsync();
 
     Console.WriteLine($"Model={settings.GeminiModel} | ThinkingLevel={settings.GeminiThinkingLevel} | MaxOutputTokens={settings.GeminiMaxOutputTokens} | Timeout={settings.GeminiTimeoutSeconds}s");

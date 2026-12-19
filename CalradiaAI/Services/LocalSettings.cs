@@ -1,14 +1,15 @@
 using System.IO;
 using System.Text.Json;
+using CalradiaAI.Advisor.Providers;
 
 namespace CalradiaAI.Services;
 
 public sealed class LocalSettings
 {
-    public string GeminiModel { get; set; } = GeminiHeliumAdvisor.DefaultModelId;
-    public string GeminiThinkingLevel { get; set; } = GeminiHeliumAdvisor.DefaultThinkingLevel;
-    public int GeminiTimeoutSeconds { get; set; } = GeminiHeliumAdvisor.DefaultTimeoutSeconds;
-    public int GeminiMaxOutputTokens { get; set; } = GeminiHeliumAdvisor.DefaultMaxOutputTokens;
+    public string GeminiModel { get; set; } = GeminiAdvisorOptions.DefaultModelId;
+    public string GeminiThinkingLevel { get; set; } = GeminiAdvisorOptions.DefaultThinkingLevel;
+    public int GeminiTimeoutSeconds { get; set; } = GeminiAdvisorOptions.DefaultTimeoutSeconds;
+    public int GeminiMaxOutputTokens { get; set; } = GeminiAdvisorOptions.DefaultMaxOutputTokens;
     public string WhisperExe { get; set; } = "tools/whisper/whisper-cli.exe";
     public string WhisperModel { get; set; } = "models/ggml-small.bin";
     public string WhisperLanguage { get; set; } = "tr";
@@ -30,6 +31,14 @@ public sealed class LocalSettings
     public string PiperVoice { get; set; } = "models/tr_TR-dfki-medium.onnx";
     public int MicDeviceNumber { get; set; } = 0;
     public int MaxSpeechSeconds { get; set; } = 30;
+
+    public GeminiAdvisorOptions ToGeminiOptions() => new()
+    {
+        ModelId = GeminiModel,
+        ThinkingLevel = GeminiThinkingLevel,
+        TimeoutSeconds = GeminiTimeoutSeconds,
+        MaxOutputTokens = GeminiMaxOutputTokens
+    };
 
     public static LocalSettings Load()
     {

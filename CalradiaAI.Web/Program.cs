@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using CalradiaAI.Advisor.Models;
+using CalradiaAI.Advisor.Providers;
 using CalradiaAI.Contracts;
 using CalradiaAI.Web.Hubs;
 using CalradiaAI.Web.Models;
@@ -25,7 +26,8 @@ public static class WebDashboardApp
         int? portOverride = null,
         string? contentRootOverride = null,
         IGameDataMetadataProvider? metadataProviderOverride = null,
-        IGameDataRepositoryProvider? repositoryProviderOverride = null)
+        IGameDataRepositoryProvider? repositoryProviderOverride = null,
+        IAdvisorProvider? advisorProviderOverride = null)
     {
         var webOptions = new WebApplicationOptions
         {
@@ -81,6 +83,15 @@ public static class WebDashboardApp
         builder.Services.AddSingleton<ILiveArmyAnalysisService, LiveArmyAnalysisService>();
         builder.Services.AddSingleton<IStaticGameDataRetriever, StaticGameDataRetriever>();
         builder.Services.AddSingleton<IAdvisorContextService, AdvisorContextService>();
+        if (advisorProviderOverride is not null)
+        {
+            builder.Services.AddSingleton(advisorProviderOverride);
+        }
+        else
+        {
+            builder.Services.AddSingleton<IAdvisorProvider>(_ => new GeminiHeliumAdvisor(new GeminiAdvisorOptions()));
+        }
+        builder.Services.AddSingleton<IInGameAdvisorService, InGameAdvisorService>();
         builder.Services.AddHostedService<StalenessMonitorService>();
         builder.Services.AddSignalR().AddJsonProtocol(protocol =>
         {
@@ -272,6 +283,148 @@ public static class WebDashboardApp
 
             var envelope = advisorContextService.BuildContext(trimmedQuestion);
             return Results.Ok(envelope);
+        });
+
+        app.MapGet("/api/advisor/status", async (
+            HttpContext httpContext,
+            IInGameAdvisorService inGameAdvisorService,
+            CancellationToken cancellationToken) =>
+        {
+            httpContext.Response.Headers.CacheControl = "no-store";
+            var status = await inGameAdvisorService.GetStatusAsync(cancellationToken);
+            return Results.Ok(status);
+        });
+
+        app.MapPost("/api/advisor/ask", async (
+            HttpContext httpContext,
+            IInGameAdvisorService inGameAdvisorService,
+            CancellationToken cancellationToken) =>
+        {
+            httpContext.Response.Headers.CacheControl = "no-store";
+
+            var bodySizeFeature = httpContext.Features.Get<IHttpMaxRequestBodySizeFeature>();
+            if (bodySizeFeature is { IsReadOnly: false })
+            {
+                bodySizeFeature.MaxRequestBodySize = AdvisorContextConstants.MaxRequestBodyBytes;
+            }
+
+            if (httpContext.Request.ContentLength is > AdvisorContextConstants.MaxRequestBodyBytes)
+            {
+                httpContext.Response.Headers.Connection = "close";
+                return Results.Json(
+                    new { succeeded = false, errorMessageTr = $"İstek gövdesi {AdvisorContextConstants.MaxRequestBodyBytes} baytı aşamaz." },
+                    statusCode: StatusCodes.Status413PayloadTooLarge);
+            }
+
+            byte[] payload;
+            try
+            {
+                var (bytes, tooLarge) = await ReadBoundedBodyAsync(
+                    httpContext.Request.Body,
+                    AdvisorContextConstants.MaxRequestBodyBytes,
+                    cancellationToken);
+
+                if (tooLarge)
+                {
+                    httpContext.Response.Headers.Connection = "close";
+                    return Results.Json(
+                        new { succeeded = false, errorMessageTr = $"İstek gövdesi {AdvisorContextConstants.MaxRequestBodyBytes} baytı aşamaz." },
+                        statusCode: StatusCodes.Status413PayloadTooLarge);
+                }
+
+                payload = bytes;
+            }
+            catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
+            {
+                httpContext.Response.Headers.Connection = "close";
+                return Results.Json(
+                    new { succeeded = false, errorMessageTr = $"İstek gövdesi {AdvisorContextConstants.MaxRequestBodyBytes} baytı aşamaz." },
+                    statusCode: StatusCodes.Status413PayloadTooLarge);
+            }
+
+            if (payload.Length == 0)
+            {
+                return Results.BadRequest(new { succeeded = false, errorMessageTr = "Soru gövdesi boş olamaz." });
+            }
+
+            string jsonText;
+            try
+            {
+                var strictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+                jsonText = strictUtf8.GetString(payload);
+            }
+            catch (DecoderFallbackException)
+            {
+                return Results.BadRequest(new { succeeded = false, errorMessageTr = "İstek geçerli UTF-8 biçiminde olmalıdır." });
+            }
+
+            string? question;
+            var useCampaignContext = true;
+            try
+            {
+                using var doc = JsonDocument.Parse(jsonText);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    return Results.BadRequest(new { succeeded = false, errorMessageTr = "İstek gövdesi JSON nesnesi olmalıdır." });
+                }
+
+                if (!doc.RootElement.TryGetProperty("question", out var questionProp) ||
+                    questionProp.ValueKind != JsonValueKind.String)
+                {
+                    return Results.BadRequest(new { succeeded = false, errorMessageTr = "Geçerli bir soru metni girilmelidir." });
+                }
+
+                question = questionProp.GetString();
+
+                if (doc.RootElement.TryGetProperty("useCampaignContext", out var ctxProp))
+                {
+                    if (ctxProp.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    {
+                        return Results.BadRequest(new { succeeded = false, errorMessageTr = "useCampaignContext alanı mantıksal (true/false) olmalıdır." });
+                    }
+                    useCampaignContext = ctxProp.GetBoolean();
+                }
+            }
+            catch (JsonException)
+            {
+                return Results.BadRequest(new { succeeded = false, errorMessageTr = "JSON isteği okunamadı." });
+            }
+
+            var trimmedQuestion = question?.Trim();
+            if (string.IsNullOrWhiteSpace(trimmedQuestion))
+            {
+                return Results.BadRequest(new { succeeded = false, errorMessageTr = "Önce bir soru yaz." });
+            }
+
+            if (trimmedQuestion.Length > AdvisorContextConstants.MaxQuestionLength)
+            {
+                return Results.BadRequest(new
+                {
+                    succeeded = false,
+                    errorMessageTr = $"Soru en fazla {AdvisorContextConstants.MaxQuestionLength} karakter olabilir."
+                });
+            }
+
+            try
+            {
+                var result = await inGameAdvisorService.AskAsync(trimmedQuestion, useCampaignContext, cancellationToken);
+                return Results.Ok(result);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return Results.Json(
+                    new { succeeded = false, errorMessageTr = "İstek iptal edildi." },
+                    statusCode: 499);
+            }
+        });
+
+        app.MapPost("/api/advisor/clear-history", (
+            HttpContext httpContext,
+            IInGameAdvisorService inGameAdvisorService) =>
+        {
+            httpContext.Response.Headers.CacheControl = "no-store";
+            inGameAdvisorService.ClearHistory();
+            return Results.Ok(new { cleared = true });
         });
 
         app.MapPost("/api/snapshots", async (

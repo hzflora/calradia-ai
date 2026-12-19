@@ -1,5 +1,6 @@
 using CalradiaAI.Advisor.Models;
 using CalradiaAI.Advisor.Prompting;
+using CalradiaAI.Advisor.Providers;
 using CalradiaAI.Services;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -38,7 +39,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _speech = new SpeechServices(_settings);
-        _advisor = advisorProvider ?? new GeminiHeliumAdvisor(_settings);
+        _advisor = advisorProvider ?? new GeminiHeliumAdvisor(_settings.ToGeminiOptions());
         _contextClient = new AdvisorContextClient();
         ReviewCheck.IsChecked = _settings.ReviewTranscriptionBeforeSend;
         _selectedMic = RefreshMicrophoneStatus();

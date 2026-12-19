@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 using CalradiaAI.Advisor.Models;
 using CalradiaAI.Advisor.Prompting;
 
-namespace CalradiaAI.Services;
+namespace CalradiaAI.Advisor.Providers;
 
 internal sealed record GeminiUsageMetadata(
     int? PromptTokenCount,
@@ -24,10 +24,10 @@ internal sealed record GeminiUsageMetadata(
 public sealed class GeminiHeliumAdvisor : IAdvisorProvider
 {
     public const string ApiKeyEnvironmentVariable = "GEMINI_API_KEY";
-    public const string DefaultModelId = "gemini-helium";
-    public const string DefaultThinkingLevel = "LOW";
-    public const int DefaultTimeoutSeconds = 120;
-    public const int DefaultMaxOutputTokens = 2048;
+    public const string DefaultModelId = GeminiAdvisorOptions.DefaultModelId;
+    public const string DefaultThinkingLevel = GeminiAdvisorOptions.DefaultThinkingLevel;
+    public const int DefaultTimeoutSeconds = GeminiAdvisorOptions.DefaultTimeoutSeconds;
+    public const int DefaultMaxOutputTokens = GeminiAdvisorOptions.DefaultMaxOutputTokens;
 
     public const string MaxTokensTruncationNoticeTr =
         "[Not: Yanıt çıktı uzunluk sınırına ulaştığı için kesildi.]";
@@ -62,42 +62,54 @@ public sealed class GeminiHeliumAdvisor : IAdvisorProvider
         WriteIndented = false
     };
 
-    private readonly LocalSettings _config;
+    private readonly GeminiAdvisorOptions _options;
     private readonly HttpClient _http;
     private readonly Func<string?> _apiKeyProvider;
+    private readonly object _stateLock = new();
     private readonly List<ConversationTurn> _history = [];
     private string? _activeSessionPartitionKey;
 
     private sealed record ConversationTurn(string Role, string Text);
 
     public string ProviderDisplayName => "Gemini Helium";
-    public string ModelName => NormalizeModelIdOrDefault(_config.GeminiModel);
+    public string ModelName => NormalizeModelIdOrDefault(_options.ModelId);
 
-    internal int HistoryTurnCount => _history.Count / 2;
-    internal string? ActiveSessionPartitionKey => _activeSessionPartitionKey;
+    internal int HistoryTurnCount
+    {
+        get { lock (_stateLock) return _history.Count / 2; }
+    }
+
+    internal string? ActiveSessionPartitionKey
+    {
+        get { lock (_stateLock) return _activeSessionPartitionKey; }
+    }
+
     internal string? LastFinishReason { get; private set; }
     internal bool LastResponseWasTruncatedByMaxTokens { get; private set; }
     internal GeminiUsageMetadata? LastUsageMetadata { get; private set; }
 
-    public GeminiHeliumAdvisor(LocalSettings config)
-        : this(config, SharedHttp, () => Environment.GetEnvironmentVariable(ApiKeyEnvironmentVariable))
+    public GeminiHeliumAdvisor(GeminiAdvisorOptions? options = null)
+        : this(options ?? new GeminiAdvisorOptions(), SharedHttp, () => Environment.GetEnvironmentVariable(ApiKeyEnvironmentVariable))
     {
     }
 
     internal GeminiHeliumAdvisor(
-        LocalSettings config,
+        GeminiAdvisorOptions options,
         HttpClient http,
         Func<string?>? apiKeyProvider = null)
     {
-        _config = config ?? throw new ArgumentNullException(nameof(config));
+        _options = options ?? throw new ArgumentNullException(nameof(options));
         _http = http ?? throw new ArgumentNullException(nameof(http));
         _apiKeyProvider = apiKeyProvider ?? (() => Environment.GetEnvironmentVariable(ApiKeyEnvironmentVariable));
     }
 
     public void ClearHistory()
     {
-        _history.Clear();
-        _activeSessionPartitionKey = null;
+        lock (_stateLock)
+        {
+            _history.Clear();
+            _activeSessionPartitionKey = null;
+        }
     }
 
     /// <summary>
@@ -108,8 +120,8 @@ public sealed class GeminiHeliumAdvisor : IAdvisorProvider
     {
         cancellationToken.ThrowIfCancellationRequested();
         _ = ValidateApiKey();
-        _ = ValidateModelId(_config.GeminiModel);
-        _ = ValidateThinkingLevel(_config.GeminiThinkingLevel);
+        _ = ValidateModelId(_options.ModelId);
+        _ = ValidateThinkingLevel(_options.ThinkingLevel);
         return Task.CompletedTask;
     }
 
@@ -128,10 +140,10 @@ public sealed class GeminiHeliumAdvisor : IAdvisorProvider
         cancellationToken.ThrowIfCancellationRequested();
 
         var apiKey = ValidateApiKey();
-        var modelId = ValidateModelId(_config.GeminiModel);
-        var thinkingLevel = ValidateThinkingLevel(_config.GeminiThinkingLevel);
-        var timeoutSeconds = Math.Clamp(_config.GeminiTimeoutSeconds, 1, 600);
-        var maxOutputTokens = Math.Clamp(_config.GeminiMaxOutputTokens, 16, 65536);
+        var modelId = ValidateModelId(_options.ModelId);
+        var thinkingLevel = ValidateThinkingLevel(_options.ThinkingLevel);
+        var timeoutSeconds = Math.Clamp(_options.TimeoutSeconds, 1, 600);
+        var maxOutputTokens = Math.Clamp(_options.MaxOutputTokens, 16, 65536);
 
         LastFinishReason = null;
         LastResponseWasTruncatedByMaxTokens = false;
@@ -140,19 +152,24 @@ public sealed class GeminiHeliumAdvisor : IAdvisorProvider
         var hasScreenshot = screenshot is { Length: > 0 };
         var prompt = AdvisorPromptBuilder.Build(context, hasScreenshot: hasScreenshot);
 
-        // Isolate conversation history across campaign sessions and context-mode transitions
-        // so stale or cross-campaign facts can never leak into a new session or generic fallback.
-        if (_activeSessionPartitionKey is not null &&
-            !string.Equals(_activeSessionPartitionKey, prompt.SessionPartitionKey, StringComparison.Ordinal))
+        ConversationTurn[] historySnapshot;
+        lock (_stateLock)
         {
-            _history.Clear();
+            // Isolate conversation history across campaign sessions and context-mode transitions
+            // so stale or cross-campaign facts can never leak into a new session or generic fallback.
+            if (_activeSessionPartitionKey is not null &&
+                !string.Equals(_activeSessionPartitionKey, prompt.SessionPartitionKey, StringComparison.Ordinal))
+            {
+                _history.Clear();
+            }
+            _activeSessionPartitionKey = prompt.SessionPartitionKey;
+            historySnapshot = _history.ToArray();
         }
-        _activeSessionPartitionKey = prompt.SessionPartitionKey;
 
         var endpoint = BuildGenerateContentUri(modelId);
         var payloadJson = BuildRequestJson(
             prompt.SystemPrompt,
-            _history,
+            historySnapshot,
             question,
             hasScreenshot ? screenshot : null,
             maxOutputTokens,
@@ -192,11 +209,17 @@ public sealed class GeminiHeliumAdvisor : IAdvisorProvider
 
             token.ThrowIfCancellationRequested();
 
-            _history.Add(new ConversationTurn("user", question));
-            _history.Add(new ConversationTurn("model", parsed.UserText));
-            if (_history.Count > 8)
+            lock (_stateLock)
             {
-                _history.RemoveRange(0, 2);
+                if (string.Equals(_activeSessionPartitionKey, prompt.SessionPartitionKey, StringComparison.Ordinal))
+                {
+                    _history.Add(new ConversationTurn("user", question));
+                    _history.Add(new ConversationTurn("model", parsed.UserText));
+                    if (_history.Count > 8)
+                    {
+                        _history.RemoveRange(0, 2);
+                    }
+                }
             }
 
             return finalAnswer;

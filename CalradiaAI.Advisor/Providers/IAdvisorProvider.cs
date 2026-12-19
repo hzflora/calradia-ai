@@ -1,12 +1,12 @@
 using CalradiaAI.Advisor.Models;
 
-namespace CalradiaAI.Services;
+namespace CalradiaAI.Advisor.Providers;
 
 /// <summary>
-/// Provider abstraction for the CalradiaAI WPF advisor layer.
-/// Allows swapping the active LLM backend (currently Google Gemini Helium;
-/// a future local Ollama provider can be reintroduced behind this contract)
-/// without changing WPF orchestration, context building, or speech pipelines.
+/// Provider abstraction for CalradiaAI's advisor layer.
+/// Shared across the WPF desktop assistant and the local companion backend serving
+/// Bannerlord's native in-game Gauntlet UI, allowing a future local Ollama provider
+/// to be reintroduced behind this contract without changing callers.
 /// </summary>
 public interface IAdvisorProvider
 {
