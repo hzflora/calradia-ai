@@ -32,6 +32,7 @@ var tests = new (string Name, Action Run)[]
 .Concat(NativeOverlayTests.GetTests())
 .Concat(NativeVoiceTests.GetTests())
 .Concat(Phase10StabilizationTests.GetTests())
+.Concat(ConversationHistoryPipelineTests.GetTests())
 .ToArray();
 
 foreach (var test in tests)

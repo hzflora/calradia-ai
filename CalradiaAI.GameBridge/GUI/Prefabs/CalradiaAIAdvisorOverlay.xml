@@ -77,7 +77,7 @@
                             <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Brush="CalradiaAI.Button.Text" Text="@RefreshButtonText" DoNotAcceptEvents="true" />
                           </Children>
                         </ButtonWidget>
-                        <ButtonWidget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="156" SuggestedHeight="34" VerticalAlignment="Center" Brush="Popup.Cancel.Button" IsEnabled="@CanSend" Command.Click="ExecuteClearHistory" DoNotPassEventsToChildren="true">
+                        <ButtonWidget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="156" SuggestedHeight="34" VerticalAlignment="Center" Brush="Popup.Cancel.Button" Command.Click="ExecuteClearHistory" DoNotPassEventsToChildren="true">
                           <Children>
                             <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Brush="CalradiaAI.Button.Text" Text="@ClearHistoryButtonText" DoNotAcceptEvents="true" />
                           </Children>

@@ -8,16 +8,19 @@ namespace CalradiaAI.GameBridge
         Hidden = 0,
         Recording = 1,
         Processing = 2,
-        Error = 3
+        Speaking = 3,
+        Error = 4
     }
 
     /// <summary>
     /// Pure, TaleWorlds-free state machine for the compact upper-right Bannerlord microphone HUD indicator.
-    /// Reflects backend-confirmed recording state rather than raw physical key presses:
-    /// - Shows active recording pill + elapsed timer only when recording is accepted/active.
-    /// - Shows brief processing state after key release, then hides cleanly.
-    /// - Shows brief Turkish error pill on rejected start (never displays false active recording).
-    /// - Hides cleanly on cancel, overlay close, screen change, campaign end, or module unload.
+    /// Reflects backend-confirmed pipeline stages accurately:
+    /// - Recording: "Dinleniyor" + live elapsed timer (00:ss).
+    /// - Processing: "Kayıt durduruluyor" / "Metne dönüştürülüyor" / "Danışman düşünüyor"
+    ///   (optionally persistent while backend is actively processing, or auto-expiring when requested).
+    /// - Speaking: "Yanıt seslendiriliyor" while local Piper TTS plays.
+    /// - Error: concise Turkish error badge for 4 seconds (never displays false active recording).
+    /// - Hidden: cleanly cleared on completion, cancel, campaign end, or module unload.
     /// </summary>
     public sealed class VoiceHudStateMachine
     {
@@ -26,18 +29,22 @@ namespace CalradiaAI.GameBridge
 
         public const string ColorRecordingDot = "#E04A3FFF";
         public const string ColorProcessingDot = "#D8B16AFF";
+        public const string ColorSpeakingDot = "#68B5E8FF";
         public const string ColorErrorDot = "#D9534FFF";
         public const string ColorRecordingBorder = "#D86A5EFF";
         public const string ColorProcessingBorder = "#C69D59FF";
+        public const string ColorSpeakingBorder = "#68B5E8FF";
         public const string ColorErrorBorder = "#C94A4AFF";
 
         private DateTimeOffset _stateEnteredUtc;
         private DateTimeOffset _recordingStartedUtc;
+        private bool _processingAutoExpires;
 
         public VoiceHudMode Mode { get; private set; }
         public bool IsVisible => Mode != VoiceHudMode.Hidden;
         public bool IsRecordingActive => Mode == VoiceHudMode.Recording;
         public bool IsProcessing => Mode == VoiceHudMode.Processing;
+        public bool IsSpeaking => Mode == VoiceHudMode.Speaking;
         public bool IsError => Mode == VoiceHudMode.Error;
         public string LabelText { get; private set; }
         public string DetailText { get; private set; }
@@ -58,26 +65,40 @@ namespace CalradiaAI.GameBridge
             Mode = VoiceHudMode.Recording;
             _stateEnteredUtc = utcNow;
             _recordingStartedUtc = utcNow;
+            _processingAutoExpires = false;
             LabelText = "Dinleniyor";
             DetailText = "00:00";
             IndicatorColorHex = ColorRecordingDot;
             BorderColorHex = ColorRecordingBorder;
         }
 
-        public void ShowProcessing(string labelTr, DateTimeOffset utcNow)
+        public void ShowProcessing(string labelTr, DateTimeOffset utcNow, bool autoExpire = true)
         {
             Mode = VoiceHudMode.Processing;
             _stateEnteredUtc = utcNow;
-            LabelText = string.IsNullOrWhiteSpace(labelTr) ? "Kayıt durduruluyor" : labelTr.Trim();
+            _processingAutoExpires = autoExpire;
+            LabelText = string.IsNullOrWhiteSpace(labelTr) ? "Kayıt durduruluyor" : ShortenForHud(labelTr);
             DetailText = string.Empty;
             IndicatorColorHex = ColorProcessingDot;
             BorderColorHex = ColorProcessingBorder;
+        }
+
+        public void ShowSpeaking(string labelTr, DateTimeOffset utcNow)
+        {
+            Mode = VoiceHudMode.Speaking;
+            _stateEnteredUtc = utcNow;
+            _processingAutoExpires = false;
+            LabelText = string.IsNullOrWhiteSpace(labelTr) ? "Yanıt seslendiriliyor" : ShortenForHud(labelTr);
+            DetailText = string.Empty;
+            IndicatorColorHex = ColorSpeakingDot;
+            BorderColorHex = ColorSpeakingBorder;
         }
 
         public void ShowError(string errorMessageTr, DateTimeOffset utcNow)
         {
             Mode = VoiceHudMode.Error;
             _stateEnteredUtc = utcNow;
+            _processingAutoExpires = false;
             LabelText = string.IsNullOrWhiteSpace(errorMessageTr) ? "Ses hatası" : ShortenForHud(errorMessageTr);
             DetailText = string.Empty;
             IndicatorColorHex = ColorErrorDot;
@@ -87,16 +108,13 @@ namespace CalradiaAI.GameBridge
         public void Hide()
         {
             Mode = VoiceHudMode.Hidden;
+            _processingAutoExpires = false;
             LabelText = string.Empty;
             DetailText = string.Empty;
             IndicatorColorHex = ColorProcessingDot;
             BorderColorHex = ColorProcessingBorder;
         }
 
-        /// <summary>
-        /// Advances elapsed recording timer or expires transient error/processing pills.
-        /// Returns true if any displayed HUD state changed.
-        /// </summary>
         public bool UpdateTick(DateTimeOffset utcNow)
         {
             if (Mode == VoiceHudMode.Hidden)
@@ -133,7 +151,8 @@ namespace CalradiaAI.GameBridge
                 return true;
             }
 
-            if (Mode == VoiceHudMode.Processing && (utcNow - _stateEnteredUtc) >= ProcessingDisplayDuration)
+            if (Mode == VoiceHudMode.Processing && _processingAutoExpires &&
+                (utcNow - _stateEnteredUtc) >= ProcessingDisplayDuration)
             {
                 Hide();
                 return true;

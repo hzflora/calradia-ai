@@ -88,9 +88,15 @@ namespace CalradiaAI.GameBridge
             EnsureAttachedAndSync();
         }
 
-        public void ShowProcessing(string labelTr, DateTimeOffset utcNow)
+        public void ShowProcessing(string labelTr, DateTimeOffset utcNow, bool autoExpire = true)
         {
-            _state.ShowProcessing(labelTr, utcNow);
+            _state.ShowProcessing(labelTr, utcNow, autoExpire);
+            EnsureAttachedAndSync();
+        }
+
+        public void ShowSpeaking(string labelTr, DateTimeOffset utcNow)
+        {
+            _state.ShowSpeaking(labelTr, utcNow);
             EnsureAttachedAndSync();
         }
 

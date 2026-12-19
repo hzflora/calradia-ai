@@ -29,7 +29,9 @@ namespace CalradiaAI.GameBridge
         public bool HasDetailText => !string.IsNullOrEmpty(_state.DetailText);
 
         [DataSourceProperty]
-        public string BadgeText => _state.IsRecordingActive ? "MIC" : (_state.IsError ? "!" : "...");
+        public string BadgeText => _state.IsRecordingActive
+            ? "MIC"
+            : (_state.IsSpeaking ? "SES" : (_state.IsError ? "!" : "..."));
 
         [DataSourceProperty]
         public string LabelText => _state.LabelText;

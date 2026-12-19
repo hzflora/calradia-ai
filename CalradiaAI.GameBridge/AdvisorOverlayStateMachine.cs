@@ -1,13 +1,14 @@
 using System;
 using System.Globalization;
+using System.Text;
 
 namespace CalradiaAI.GameBridge
 {
     /// <summary>
     /// Pure, TaleWorlds-free presentation state machine for the native Bannerlord advisor overlay.
-    /// Coordinates both typed questions (Phase 8) and push-to-talk local Whisper + Gemini + Piper voice
-    /// turns (Phase 10) with deterministic Turkish status labels, atomic option capture, validation,
-    /// Markdown formatting, live settings synchronization, and Gemini free-tier privacy disclosure.
+    /// Coordinates typed questions (Phase 8), push-to-talk local Whisper + Gemini + Piper voice turns
+    /// (Phase 10), and the unified F10 conversation timeline backed by CalradiaAI.Web's
+    /// ConversationHistoryStore.
     /// </summary>
     public sealed class AdvisorOverlayStateMachine
     {
@@ -27,6 +28,9 @@ namespace CalradiaAI.GameBridge
         private string _trackedVoiceSessionId;
         private string _lastRenderedVoiceAnswerSessionId;
         private long _lastAppliedVoiceSequence;
+        private long _lastAppliedHistoryVersion;
+        private bool _hasServerHistory;
+        private int _historyEntryCount;
 
         public string TitleText { get; }
         public string SubtitleText { get; private set; }
@@ -49,6 +53,8 @@ namespace CalradiaAI.GameBridge
         public bool IsVoiceRecording => _isVoiceRecording;
         public bool CanSend => !IsBusy;
         public bool CanCancel => IsBusy;
+        public long LastAppliedHistoryVersion => _lastAppliedHistoryVersion;
+        public int HistoryEntryCount => _historyEntryCount;
 
         public AdvisorOverlayStateMachine(AdvisorOverlayConfig config = null)
         {
@@ -76,6 +82,114 @@ namespace CalradiaAI.GameBridge
             _trackedVoiceSessionId = string.Empty;
             _lastRenderedVoiceAnswerSessionId = string.Empty;
             _lastAppliedVoiceSequence = -1;
+            _lastAppliedHistoryVersion = -1;
+            _hasServerHistory = false;
+            _historyEntryCount = 0;
+        }
+
+        public void ApplyConversationHistory(CompanionConversationHistoryResult history)
+        {
+            if (history == null || !history.BackendReachable)
+            {
+                return;
+            }
+
+            if (history.Version < _lastAppliedHistoryVersion)
+            {
+                // Ignore stale out-of-order async responses.
+                return;
+            }
+
+            _hasServerHistory = true;
+            _lastAppliedHistoryVersion = history.Version;
+            _historyEntryCount = history.Entries.Length;
+
+            if (history.Entries.Length == 0)
+            {
+                ResponseText = DefaultWelcomeTextTr;
+                return;
+            }
+
+            ResponseText = FormatConversationTimeline(history.Entries);
+        }
+
+        public static string FormatConversationTimeline(CompanionConversationEntry[] entries)
+        {
+            if (entries == null || entries.Length == 0)
+            {
+                return DefaultWelcomeTextTr;
+            }
+
+            var sb = new StringBuilder(entries.Length * 256);
+            for (var i = 0; i < entries.Length; i++)
+            {
+                if (i > 0)
+                {
+                    sb.Append("\n\n────────────────────────────\n\n");
+                }
+
+                var e = entries[i];
+                var sourceTag = string.IsNullOrWhiteSpace(e.Source) ? "Yazılı" : e.Source;
+                var stageBadge = FormatStageBadge(e);
+
+                sb.Append('[');
+                sb.Append(sourceTag);
+                if (!string.IsNullOrWhiteSpace(stageBadge))
+                {
+                    sb.Append(" · ");
+                    sb.Append(stageBadge);
+                }
+
+                if (e.ElapsedMilliseconds > 0 &&
+                    string.Equals(e.Stage, "Completed", StringComparison.OrdinalIgnoreCase))
+                {
+                    var sec = e.ElapsedMilliseconds / 1000.0;
+                    sb.Append(" · ");
+                    sb.Append(sec.ToString("F2", CultureInfo.InvariantCulture));
+                    sb.Append(" sn");
+                }
+
+                sb.Append(']');
+
+                if (!string.IsNullOrWhiteSpace(e.UserQuestion))
+                {
+                    sb.Append("\nSen: ");
+                    sb.Append(InGameMarkdownFormatter.FormatForOverlay(e.UserQuestion));
+                }
+
+                if (!string.IsNullOrWhiteSpace(e.AssistantResponse))
+                {
+                    sb.Append("\n\nDanışman:\n");
+                    sb.Append(InGameMarkdownFormatter.FormatForOverlay(e.AssistantResponse));
+                }
+                else if (string.Equals(e.Stage, "Failed", StringComparison.OrdinalIgnoreCase))
+                {
+                    var errText = string.IsNullOrWhiteSpace(e.ErrorMessageTr) ? e.StatusLabelTr : e.ErrorMessageTr;
+                    sb.Append("\nHata");
+                    if (!string.IsNullOrWhiteSpace(e.ErrorStage))
+                    {
+                        sb.Append(" (");
+                        sb.Append(TranslateErrorStageTr(e.ErrorStage));
+                        sb.Append(')');
+                    }
+
+                    sb.Append(": ");
+                    sb.Append(InGameMarkdownFormatter.FormatForOverlay(errText));
+                }
+                else if (!string.IsNullOrWhiteSpace(e.StatusLabelTr))
+                {
+                    sb.Append("\nDurum: ");
+                    sb.Append(InGameMarkdownFormatter.FormatForOverlay(e.StatusLabelTr));
+                }
+
+                if (!string.IsNullOrWhiteSpace(e.TtsWarningTr))
+                {
+                    sb.Append("\nSes uyarısı: ");
+                    sb.Append(InGameMarkdownFormatter.FormatForOverlay(e.TtsWarningTr));
+                }
+            }
+
+            return sb.ToString();
         }
 
         public void ApplyConfigUpdate(AdvisorOverlayConfig config)
@@ -216,7 +330,10 @@ namespace CalradiaAI.GameBridge
             if (result == null)
             {
                 ProgressStatusText = "Yanıt alınamadı.";
-                ResponseText = "Beklenmeyen bir hata oluştu; yanıt alınamadı.";
+                if (!_hasServerHistory)
+                {
+                    ResponseText = "Beklenmeyen bir hata oluştu; yanıt alınamadı.";
+                }
                 return;
             }
 
@@ -233,7 +350,10 @@ namespace CalradiaAI.GameBridge
             if (!result.Succeeded)
             {
                 ProgressStatusText = "İstek başarısız oldu.";
-                ResponseText = "Hata:\n" + InGameMarkdownFormatter.FormatForOverlay(result.ErrorMessageTr);
+                if (!_hasServerHistory)
+                {
+                    ResponseText = "Hata:\n" + InGameMarkdownFormatter.FormatForOverlay(result.ErrorMessageTr);
+                }
                 return;
             }
 
@@ -241,9 +361,13 @@ namespace CalradiaAI.GameBridge
             ProgressStatusText = "Gemini Helium yanıtı alındı (" +
                                  seconds.ToString("F2", CultureInfo.InvariantCulture) + " sn).";
 
-            var formattedAnswer = InGameMarkdownFormatter.FormatForOverlay(result.Answer);
-            var safeQuestion = InGameMarkdownFormatter.FormatForOverlay(askedQuestion);
-            ResponseText = "Soru:\n" + safeQuestion + "\n\nDanışman:\n" + formattedAnswer;
+            if (!_hasServerHistory)
+            {
+                var formattedAnswer = InGameMarkdownFormatter.FormatForOverlay(result.Answer);
+                var safeQuestion = InGameMarkdownFormatter.FormatForOverlay(askedQuestion);
+                ResponseText = "Soru:\n" + safeQuestion + "\n\nDanışman:\n" + formattedAnswer;
+            }
+
             QuestionText = string.Empty;
         }
 
@@ -306,7 +430,7 @@ namespace CalradiaAI.GameBridge
 
             _isVoiceRecording = false;
             VoiceStatusText = "Ses: Kayıt durduruluyor";
-            ProgressStatusText = "Kayıt durduruluyor…";
+            ProgressStatusText = "Ses kaydı tamamlandı, işleniyor…";
         }
 
         public void ApplyVoiceStatusResult(CompanionVoiceStatusResult status)
@@ -387,7 +511,11 @@ namespace CalradiaAI.GameBridge
                     {
                         ContextStatusText = "Bağlam: " + status.ContextStatusLabelTr;
                     }
-                    ResponseText = "Ses Hatası:\n" + InGameMarkdownFormatter.FormatForOverlay(errorText);
+
+                    if (!_hasServerHistory)
+                    {
+                        ResponseText = "Ses Hatası:\n" + InGameMarkdownFormatter.FormatForOverlay(errorText);
+                    }
                 }
 
                 _trackedVoiceSessionId = string.Empty;
@@ -395,7 +523,6 @@ namespace CalradiaAI.GameBridge
                 return;
             }
 
-            // Idle state
             if ((wasVoiceBusy || isTrackedTurn) && !string.IsNullOrWhiteSpace(status.Answer))
             {
                 RenderVoiceAnswerIfNew(status);
@@ -437,14 +564,14 @@ namespace CalradiaAI.GameBridge
 
         public void MarkHistoryCleared(bool backendCleared)
         {
-            if (IsBusy)
+            if (!IsBusy)
             {
-                return;
+                ResponseText = DefaultWelcomeTextTr;
+                _historyEntryCount = 0;
             }
 
-            ResponseText = DefaultWelcomeTextTr;
             ProgressStatusText = backendCleared
-                ? "Sohbet geçmişi temizlendi."
+                ? (IsBusy ? "Önceki sohbet geçmişi temizlendi (etkin işlem sürüyor)." : "Sohbet geçmişi temizlendi.")
                 : "Ekran temizlendi (yerel sunucuya ulaşılamadı).";
         }
 
@@ -462,6 +589,11 @@ namespace CalradiaAI.GameBridge
             if (!string.IsNullOrWhiteSpace(status.ContextStatusLabelTr))
             {
                 ContextStatusText = "Bağlam: " + status.ContextStatusLabelTr;
+            }
+
+            if (_hasServerHistory)
+            {
+                return;
             }
 
             var sessionKey = string.IsNullOrWhiteSpace(status.SessionId)
@@ -515,6 +647,29 @@ namespace CalradiaAI.GameBridge
             }
 
             return "Ses: Hazır (" + _pttShortcutLabel + ")" + micShort;
+        }
+
+        private static string FormatStageBadge(CompanionConversationEntry entry)
+        {
+            if (string.Equals(entry.Stage, "Recording", StringComparison.OrdinalIgnoreCase)) return "Dinleniyor";
+            if (string.Equals(entry.Stage, "ProcessingAudio", StringComparison.OrdinalIgnoreCase)) return "Ses işleniyor";
+            if (string.Equals(entry.Stage, "Transcribing", StringComparison.OrdinalIgnoreCase)) return "Metne dönüştürülüyor";
+            if (string.Equals(entry.Stage, "Thinking", StringComparison.OrdinalIgnoreCase)) return "Danışman düşünüyor";
+            if (string.Equals(entry.Stage, "Speaking", StringComparison.OrdinalIgnoreCase)) return "Seslendiriliyor";
+            if (string.Equals(entry.Stage, "Completed", StringComparison.OrdinalIgnoreCase)) return "Yanıt hazır";
+            if (string.Equals(entry.Stage, "Failed", StringComparison.OrdinalIgnoreCase)) return "Başarısız";
+            if (string.Equals(entry.Stage, "Cancelled", StringComparison.OrdinalIgnoreCase)) return "İptal edildi";
+            return entry.StatusLabelTr;
+        }
+
+        private static string TranslateErrorStageTr(string stage)
+        {
+            if (string.Equals(stage, "Recording", StringComparison.OrdinalIgnoreCase)) return "Kayıt";
+            if (string.Equals(stage, "AudioValidation", StringComparison.OrdinalIgnoreCase)) return "Ses Doğrulama";
+            if (string.Equals(stage, "Whisper", StringComparison.OrdinalIgnoreCase)) return "Whisper";
+            if (string.Equals(stage, "Advisor", StringComparison.OrdinalIgnoreCase)) return "Danışman";
+            if (string.Equals(stage, "Piper", StringComparison.OrdinalIgnoreCase)) return "Piper";
+            return stage;
         }
 
         private static string ShortenMicName(string mic)

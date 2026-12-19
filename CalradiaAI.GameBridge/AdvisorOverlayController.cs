@@ -13,8 +13,8 @@ namespace CalradiaAI.GameBridge
     /// <summary>
     /// Manages the native Bannerlord v1.4.8.119303 Gauntlet UI overlay lifecycle,
     /// hotkey toggle (F10), native push-to-talk trigger (F8), upper-right microphone HUD,
-    /// dedicated native Settings screen, focus/input-restriction handoff, main-thread UI marshaling,
-    /// and non-blocking companion backend requests.
+    /// unified F10 conversation history synchronization, dedicated native Settings screen,
+    /// focus/input-restriction handoff, and non-blocking companion backend requests.
     /// Read-only: never mutates campaign state, save data, or game time control.
     /// </summary>
     internal sealed class AdvisorOverlayController : IDisposable
@@ -55,6 +55,8 @@ namespace CalradiaAI.GameBridge
         private CancellationTokenSource _activeRequestCts;
         private CancellationTokenSource _voicePollCts;
         private string _activeVoiceSessionId;
+        private string _lastCompletedVoiceToastSessionId;
+        private long _lastRequestedHistoryVersion;
         private bool _voiceStartInFlight;
         private bool _voiceStopPending;
         private bool _voiceCancelPending;
@@ -79,6 +81,8 @@ namespace CalradiaAI.GameBridge
             _pushToTalkKey = ResolveInputKey(_config.PushToTalkKeyName, InputKey.F8);
             _ptt = new PushToTalkStateMachine(_config.MaxRecordingSeconds);
             _activeVoiceSessionId = string.Empty;
+            _lastCompletedVoiceToastSessionId = string.Empty;
+            _lastRequestedHistoryVersion = -1;
         }
 
         public string[] GetCachedMicrophoneNames()
@@ -128,13 +132,18 @@ namespace CalradiaAI.GameBridge
                 return;
             }
 
+            // Skip redundant MCMv5 initialization/open setter callbacks when values did not actually change.
+            if (!resetPathsToDefaults && _config.ValuesEqual(updatedConfig))
+            {
+                return;
+            }
+
             _config = updatedConfig;
             _config.SaveAtomic(logWarning: msg => _logger?.Warn(msg));
 
             _toggleKey = ResolveInputKey(_config.ToggleKeyName, InputKey.F10);
             _pushToTalkKey = ResolveInputKey(_config.PushToTalkKeyName, InputKey.F8);
 
-            // Never interrupt or reset an active recording mid-session; update PTT duration when idle.
             if (!_ptt.IsRecording && !_state.IsVoiceBusy)
             {
                 _ptt = new PushToTalkStateMachine(_config.MaxRecordingSeconds);
@@ -201,7 +210,7 @@ namespace CalradiaAI.GameBridge
                 if (!campaignActive || currentTop == null || !ReferenceEquals(currentTop, _settingsAttachedScreen))
                 {
                     CloseSettingsOverlay();
-                    CloseOverlay("Ekran veya kampanya değiştiği için kapatıldı.");
+                    CloseOverlay("Ekran veya kampanya değiştiği için kapatıldı.", cancelActiveVoice: !campaignActive);
                     return;
                 }
 
@@ -218,20 +227,20 @@ namespace CalradiaAI.GameBridge
                 var currentTop = ScreenManager.TopScreen;
                 if (!campaignActive || currentTop == null || !ReferenceEquals(currentTop, _attachedScreen))
                 {
-                    CloseOverlay("Ekran veya kampanya değiştiği için kapatıldı.");
+                    CloseOverlay("Ekran veya kampanya değiştiği için kapatıldı.", cancelActiveVoice: !campaignActive);
                     return;
                 }
 
                 if (IsKeyPressedOnAnyContext(InputKey.Escape, _layer))
                 {
-                    CloseOverlay("ESC ile kapatıldı.");
+                    // Closing F10 returns gameplay control without killing an in-flight Whisper/Gemini/Piper turn!
+                    CloseOverlay("ESC ile kapatıldı.", cancelActiveVoice: _ptt.IsRecording);
                     return;
                 }
 
-                // Allow closing with the configured toggle key only when not actively typing inside EditableTextWidget.
                 if (IsToggleShortcutPressed(_layer) && (_layer == null || !_layer.IsFocusedOnInput()))
                 {
-                    CloseOverlay("Kısayol ile kapatıldı.");
+                    CloseOverlay("Kısayol ile kapatıldı.", cancelActiveVoice: _ptt.IsRecording);
                     return;
                 }
 
@@ -249,10 +258,6 @@ namespace CalradiaAI.GameBridge
                 return;
             }
 
-            // While overlay is closed during active campaign:
-            // - Never block normal gameplay input.
-            // - Allow F10 overlay toggle when another layer is not focused on text input.
-            // - Allow F8 push-to-talk cleanly, and cancel on ESC if a voice turn is active.
             if (_state.IsVoiceBusy && Input.IsKeyPressed(InputKey.Escape))
             {
                 CancelActiveVoice(sendBackendCancel: true, waitBriefly: false);
@@ -277,7 +282,7 @@ namespace CalradiaAI.GameBridge
             CloseSettingsOverlay();
             CancelActiveVoice(sendBackendCancel: true, waitBriefly: false);
             _voiceHud.Hide();
-            CloseOverlay("Kampanya oturumu sona erdi.");
+            CloseOverlay("Kampanya oturumu sona erdi.", cancelActiveVoice: true);
             CancelActiveRequest();
         }
 
@@ -292,14 +297,12 @@ namespace CalradiaAI.GameBridge
             CloseSettingsOverlay();
             CancelActiveVoice(sendBackendCancel: true, waitBriefly: true);
             _voiceHud.Dispose();
-            CloseOverlay("Modül kapatılıyor.");
+            CloseOverlay("Modül kapatılıyor.", cancelActiveVoice: true);
             CancelActiveRequest();
         }
 
         private void EvaluatePushToTalkTick(bool allowStart, bool forceCancel, GauntletLayer activeLayer, DateTimeOffset utcNow)
         {
-            // Inspect BOTH global TaleWorlds.InputSystem.Input (including immediate hardware state)
-            // AND the focused GauntletLayer's InputContext so F8 works reliably whether the overlay is open or closed.
             var isKeyDown = Input.IsKeyDown(_pushToTalkKey) ||
                             Input.IsKeyDownImmediate(_pushToTalkKey) ||
                             (activeLayer != null && activeLayer.Input.IsKeyDown(_pushToTalkKey));
@@ -309,7 +312,6 @@ namespace CalradiaAI.GameBridge
                                 (activeLayer != null && activeLayer.Input.IsKeyReleased(_pushToTalkKey));
             var modifiersMatch = ArePushToTalkModifiersMatching(activeLayer);
 
-            // Rate-limited feedback when the player presses F8 while voice is disabled or busy so keys are never silently ignored.
             if (isKeyPressed && !_ptt.IsRecording)
             {
                 if (!_config.VoiceEnabled)
@@ -425,6 +427,7 @@ namespace CalradiaAI.GameBridge
 
                     _state.ApplyVoiceStartResult(startResult);
                     _viewModel?.SyncAllProperties();
+                    TriggerHistorySyncIfNewer(startResult.HistoryVersion);
 
                     if (!startResult.BackendReachable || !startResult.Accepted)
                     {
@@ -446,11 +449,10 @@ namespace CalradiaAI.GameBridge
                     }
 
                     _activeVoiceSessionId = startResult.SessionId ?? string.Empty;
-                    _logger?.Debug("PTT kayıt kabul edildi. SessionId=" + _activeVoiceSessionId);
+                    _logger?.Info("[Interaction:" + _activeVoiceSessionId + "] PTT kayıt kabul edildi.");
 
-                    // Show active upper-right microphone HUD ONLY after backend confirms recording started!
                     _voiceHud.ShowRecordingStarted(now);
-                    StartVoiceStatusPolling();
+                    EnsureVoiceStatusPollingRunning();
 
                     if (_voiceStopPending)
                     {
@@ -463,10 +465,10 @@ namespace CalradiaAI.GameBridge
 
         private void StopPushToTalkRecording(DateTimeOffset utcNow)
         {
-            _logger?.Debug("PTT tuşu bırakıldı; kayıt durduruluyor. SessionId=" + _activeVoiceSessionId);
+            _logger?.Info("[Interaction:" + _activeVoiceSessionId + "] PTT tuşu bırakıldı; kayıt durduruluyor.");
             _state.MarkVoiceStopping();
             _viewModel?.SyncAllProperties();
-            _voiceHud.ShowProcessing("Kayıt durduruluyor", utcNow);
+            _voiceHud.ShowProcessing("Kayıt durduruluyor", utcNow, autoExpire: false);
 
             if (_voiceStartInFlight)
             {
@@ -479,8 +481,6 @@ namespace CalradiaAI.GameBridge
 
         private void SendStopToBackend(string sessionId)
         {
-            StartVoiceStatusPolling();
-
             Task.Run(async () =>
             {
                 var stopResult = await _client.StopVoiceRecordingAsync(sessionId, CancellationToken.None).ConfigureAwait(false);
@@ -514,19 +514,24 @@ namespace CalradiaAI.GameBridge
                             ttsWarningTr: string.Empty,
                             privacyNoticeTr: CompanionAdvisorClient.DefaultPrivacyNoticeTr));
                         _viewModel?.SyncAllProperties();
+                        return;
                     }
+
+                    _logger?.Debug("[Interaction:" + sessionId + "] Stop yanıtı alındı: Accepted=" + stopResult.Accepted +
+                                   " | State=" + stopResult.State);
+                    TriggerHistorySyncIfNewer(stopResult.HistoryVersion);
+                    EnsureVoiceStatusPollingRunning();
                 });
             });
         }
 
-        private void StartVoiceStatusPolling()
+        private void EnsureVoiceStatusPollingRunning()
         {
-            if (_disposed)
+            if (_disposed || _voicePollCts != null)
             {
                 return;
             }
 
-            StopVoiceStatusPolling();
             var pollCts = new CancellationTokenSource();
             _voicePollCts = pollCts;
             var token = pollCts.Token;
@@ -547,63 +552,17 @@ namespace CalradiaAI.GameBridge
                                 return;
                             }
 
+                            var wasVoiceBusy = _state.IsVoiceBusy;
                             _latestVoiceStatus = status;
                             _state.ApplyVoiceStatusResult(status);
+                            TriggerHistorySyncIfNewer(status.HistoryVersion);
+
                             if (!status.IsRecording)
                             {
                                 _ptt.NotifyRecordingRejectedOrEnded();
                             }
 
-                            var now = DateTimeOffset.UtcNow;
-                            if (!status.BackendReachable)
-                            {
-                                _voiceHud.ShowError("Web bağlantısı yok", now);
-                            }
-                            else if (status.IsRecording)
-                            {
-                                if (!_voiceHud.State.IsRecordingActive)
-                                {
-                                    _voiceHud.ShowRecordingStarted(now);
-                                }
-                            }
-                            else if (string.Equals(status.State, "Error", StringComparison.OrdinalIgnoreCase))
-                            {
-                                var err = string.IsNullOrWhiteSpace(status.ErrorMessageTr)
-                                    ? status.StatusLabelTr
-                                    : status.ErrorMessageTr;
-                                _logger?.Warn("Sesli işlem hata ile sonlandı: " + err);
-                                _voiceHud.ShowError(err, now);
-                                if (!IsOpen)
-                                {
-                                    TryDisplayBannerlordToast("CalradiaAI: " + err, isError: true);
-                                }
-                            }
-                            else if (string.Equals(status.State, "Cancelled", StringComparison.OrdinalIgnoreCase))
-                            {
-                                _voiceHud.Hide();
-                            }
-                            else if (status.IsBusy)
-                            {
-                                // Recording phase finished; hide the recording-specific HUD once overlay displays progress,
-                                // or show a brief processing pill if overlay is closed.
-                                if (IsOpen)
-                                {
-                                    _voiceHud.Hide();
-                                }
-                                else if (string.Equals(status.State, "Transcribing", StringComparison.OrdinalIgnoreCase))
-                                {
-                                    _voiceHud.ShowProcessing("Dönüştürülüyor", now);
-                                }
-                                else
-                                {
-                                    _voiceHud.Hide();
-                                }
-                            }
-                            else
-                            {
-                                _voiceHud.Hide();
-                                _logger?.Debug("Sesli işlem tamamlandı (Hazır).");
-                            }
+                            UpdateHudAndNotificationsFromStatus(status, wasVoiceBusy);
 
                             if (!shouldContinue)
                             {
@@ -628,6 +587,137 @@ namespace CalradiaAI.GameBridge
                 catch (Exception ex)
                 {
                     _logger?.Debug("Ses durumu yoklaması durdu: " + ex.Message);
+                    EnqueueMainThread(() => ClearVoicePollReference(pollCts));
+                }
+            });
+        }
+
+        private void UpdateHudAndNotificationsFromStatus(CompanionVoiceStatusResult status, bool wasVoiceBusy)
+        {
+            var now = DateTimeOffset.UtcNow;
+
+            if (!status.BackendReachable)
+            {
+                _voiceHud.ShowError("Web bağlantısı yok", now);
+                return;
+            }
+
+            if (status.IsRecording)
+            {
+                if (!_voiceHud.State.IsRecordingActive)
+                {
+                    _voiceHud.ShowRecordingStarted(now);
+                }
+                return;
+            }
+
+            if (string.Equals(status.State, "Error", StringComparison.OrdinalIgnoreCase))
+            {
+                var err = string.IsNullOrWhiteSpace(status.ErrorMessageTr)
+                    ? status.StatusLabelTr
+                    : status.ErrorMessageTr;
+                _logger?.Warn("[Interaction:" + status.SessionId + "] Sesli işlem hata ile sonlandı (" + status.ErrorStage + "): " + err);
+                _voiceHud.ShowError(err, now);
+                if (!IsOpen)
+                {
+                    TryDisplayBannerlordToast("CalradiaAI: " + err, isError: true);
+                }
+                return;
+            }
+
+            if (string.Equals(status.State, "Cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                _voiceHud.Hide();
+                return;
+            }
+
+            if (status.IsBusy)
+            {
+                // When F10 overlay is open, the overlay itself shows live timeline stages; hide redundant HUD pill.
+                if (IsOpen)
+                {
+                    _voiceHud.Hide();
+                    return;
+                }
+
+                // When F10 overlay is closed, keep HUD truthfully visible across EVERY stage so the player never thinks it froze!
+                if (string.Equals(status.State, "Speaking", StringComparison.OrdinalIgnoreCase))
+                {
+                    _voiceHud.ShowSpeaking("Yanıt seslendiriliyor", now);
+                }
+                else if (string.Equals(status.State, "Thinking", StringComparison.OrdinalIgnoreCase))
+                {
+                    _voiceHud.ShowProcessing("Danışman düşünüyor", now, autoExpire: false);
+                }
+                else if (string.Equals(status.State, "Transcribing", StringComparison.OrdinalIgnoreCase))
+                {
+                    _voiceHud.ShowProcessing("Metne dönüştürülüyor", now, autoExpire: false);
+                }
+                else
+                {
+                    _voiceHud.ShowProcessing("Kayıt durduruluyor", now, autoExpire: false);
+                }
+                return;
+            }
+
+            // Idle / Completed
+            _voiceHud.Hide();
+            if (wasVoiceBusy && !string.IsNullOrWhiteSpace(status.Answer) &&
+                !string.Equals(_lastCompletedVoiceToastSessionId, status.SessionId, StringComparison.Ordinal))
+            {
+                _lastCompletedVoiceToastSessionId = status.SessionId;
+                _logger?.Info("[Interaction:" + status.SessionId + "] Sesli yanıt GameBridge'e ulaştı (YanıtUzunluğu=" +
+                              status.Answer.Length + ", TtsUyarı=" + (string.IsNullOrWhiteSpace(status.TtsWarningTr) ? "-" : status.TtsWarningTr) + ").");
+
+                if (!IsOpen)
+                {
+                    var toast = string.IsNullOrWhiteSpace(status.TtsWarningTr)
+                        ? "CalradiaAI: Yanıt hazır (F10 ile gör)."
+                        : "CalradiaAI: Yanıt hazır (" + status.TtsWarningTr + " · F10).";
+                    TryDisplayBannerlordToast(toast, isError: !string.IsNullOrWhiteSpace(status.TtsWarningTr));
+                }
+            }
+        }
+
+        private void TriggerHistorySyncIfNewer(long reportedVersion, bool force = false)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (!force && reportedVersion <= _lastRequestedHistoryVersion && reportedVersion <= _state.LastAppliedHistoryVersion)
+            {
+                return;
+            }
+
+            if (reportedVersion > _lastRequestedHistoryVersion)
+            {
+                _lastRequestedHistoryVersion = reportedVersion;
+            }
+
+            Task.Run(async () =>
+            {
+                try
+                {
+                    var history = await _client.GetConversationHistoryAsync(CancellationToken.None).ConfigureAwait(false);
+                    if (!history.BackendReachable)
+                    {
+                        return;
+                    }
+
+                    EnqueueMainThread(() =>
+                    {
+                        _state.ApplyConversationHistory(history);
+                        if (history.Version > _lastRequestedHistoryVersion)
+                        {
+                            _lastRequestedHistoryVersion = history.Version;
+                        }
+                        _viewModel?.SyncAllProperties();
+                    });
+                }
+                catch
+                {
                 }
             });
         }
@@ -655,6 +745,7 @@ namespace CalradiaAI.GameBridge
         private void CancelActiveVoice(bool sendBackendCancel, bool waitBriefly)
         {
             var hadVoiceActivity = _ptt.IsRecording || _state.IsVoiceBusy || _voiceStartInFlight || !string.IsNullOrEmpty(_activeVoiceSessionId);
+            var cancelledId = _activeVoiceSessionId;
             _ptt.Reset();
             _voiceHud.Hide();
             StopVoiceStatusPolling();
@@ -668,14 +759,18 @@ namespace CalradiaAI.GameBridge
 
             if (hadVoiceActivity)
             {
-                _logger?.Debug("Etkin ses oturumu iptal edildi.");
+                _logger?.Info("[Interaction:" + cancelledId + "] Etkin ses oturumu iptal edildi.");
                 _state.MarkCancelled();
                 _viewModel?.SyncAllProperties();
             }
 
             if (sendBackendCancel && hadVoiceActivity)
             {
-                var cancelTask = Task.Run(() => _client.CancelVoiceAsync(CancellationToken.None));
+                var cancelTask = Task.Run(async () =>
+                {
+                    var res = await _client.CancelVoiceAsync(CancellationToken.None).ConfigureAwait(false);
+                    EnqueueMainThread(() => TriggerHistorySyncIfNewer(res.HistoryVersion));
+                });
                 if (waitBriefly)
                 {
                     try { cancelTask.Wait(TimeSpan.FromMilliseconds(500)); } catch { }
@@ -711,7 +806,7 @@ namespace CalradiaAI.GameBridge
                     _state,
                     onSend: HandleSendRequested,
                     onCancel: HandleCancelRequested,
-                    onClose: () => CloseOverlay("Kapat düğmesiyle kapatıldı."),
+                    onClose: () => CloseOverlay("Kapat düğmesiyle kapatıldı.", cancelActiveVoice: _ptt.IsRecording),
                     onRefreshStatus: HandleRefreshStatusRequested,
                     onClearHistory: HandleClearHistoryRequested,
                     onOpenSettings: OpenSettingsOverlay);
@@ -725,23 +820,32 @@ namespace CalradiaAI.GameBridge
                 _attachedScreen.AddLayer(_layer);
                 ScreenManager.TrySetFocus(_layer);
 
+                // Hide non-recording HUD while overlay is open (overlay displays live status directly).
+                if (!_voiceHud.State.IsRecordingActive)
+                {
+                    _voiceHud.Hide();
+                }
+
                 _viewModel.SyncAllProperties();
                 _logger?.Info("Yerel oyun içi danışman arayüzü açıldı (" + _config.FormatShortcutLabel() + ").");
 
                 HandleRefreshStatusRequested();
+                TriggerHistorySyncIfNewer(_lastRequestedHistoryVersion + 1, force: true);
             }
             catch (Exception ex)
             {
                 _logger?.Error("Oyun içi danışman arayüzü açılamadı.", ex);
-                CloseOverlay("Açılış hatası sonrası temizlik.");
+                CloseOverlay("Açılış hatası sonrası temizlik.", cancelActiveVoice: false);
             }
         }
 
-        private void CloseOverlay(string reason)
+        private void CloseOverlay(string reason, bool cancelActiveVoice)
         {
             CloseSettingsOverlay();
-            CancelActiveVoice(sendBackendCancel: true, waitBriefly: false);
-            CancelActiveRequest();
+            if (cancelActiveVoice)
+            {
+                CancelActiveVoice(sendBackendCancel: true, waitBriefly: false);
+            }
 
             var layer = _layer;
             var screen = _attachedScreen;
@@ -768,6 +872,13 @@ namespace CalradiaAI.GameBridge
             try { if (movie != null) layer.ReleaseMovie(movie); } catch { }
             try { if (screen != null && screen.HasLayer(layer)) screen.RemoveLayer(layer); } catch { }
             try { vm?.OnFinalize(); } catch { }
+
+            // If a voice turn is still processing/speaking in the background after closing F10,
+            // make sure the HUD + poller keep the user informed cleanly!
+            if (!cancelActiveVoice && _state.IsVoiceBusy)
+            {
+                EnsureVoiceStatusPollingRunning();
+            }
 
             _logger?.Debug("Oyun içi danışman arayüzü kapatıldı: " + reason);
         }
@@ -900,6 +1011,14 @@ namespace CalradiaAI.GameBridge
                         _state.ApplyVoiceStatusResult(voiceStatus);
                         _viewModel?.SyncAllProperties();
 
+                        var maxVer = Math.Max(status.HistoryVersion, voiceStatus.HistoryVersion);
+                        TriggerHistorySyncIfNewer(maxVer);
+
+                        if (voiceStatus.BackendReachable && voiceStatus.IsBusy)
+                        {
+                            EnsureVoiceStatusPollingRunning();
+                        }
+
                         if (_settingsViewModel != null)
                         {
                             _settingsViewModel.PopulateVoiceDiagnostics(voiceStatus);
@@ -952,6 +1071,7 @@ namespace CalradiaAI.GameBridge
 
                         ClearActiveRequestReference(cts);
                         _state.ApplyAskResult(question, result);
+                        TriggerHistorySyncIfNewer(result.HistoryVersion, force: result.HistoryVersion > 0);
                         _viewModel?.SyncAllProperties();
                     });
                 }
@@ -965,6 +1085,7 @@ namespace CalradiaAI.GameBridge
                         }
 
                         _state.MarkCancelled();
+                        TriggerHistorySyncIfNewer(_lastRequestedHistoryVersion + 1, force: true);
                         _viewModel?.SyncAllProperties();
                     });
                 }
@@ -1004,11 +1125,7 @@ namespace CalradiaAI.GameBridge
 
         private void HandleClearHistoryRequested()
         {
-            if (_state.IsBusy)
-            {
-                return;
-            }
-
+            // Clearing inactive history MUST NEVER cancel or corrupt an active recording or request.
             Task.Run(async () =>
             {
                 var cleared = false;
@@ -1024,6 +1141,10 @@ namespace CalradiaAI.GameBridge
                 EnqueueMainThread(() =>
                 {
                     _state.MarkHistoryCleared(cleared);
+                    if (cleared)
+                    {
+                        TriggerHistorySyncIfNewer(_lastRequestedHistoryVersion + 1, force: true);
+                    }
                     _viewModel?.SyncAllProperties();
                 });
             });

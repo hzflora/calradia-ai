@@ -249,6 +249,30 @@ namespace CalradiaAI.GameBridge
                 piperVoicePath: string.Empty);
         }
 
+        public bool ValuesEqual(AdvisorOverlayConfig other)
+        {
+            if (ReferenceEquals(this, other)) return true;
+            if (other == null) return false;
+            return string.Equals(ToggleKeyName, other.ToggleKeyName, StringComparison.OrdinalIgnoreCase) &&
+                   RequireAlt == other.RequireAlt &&
+                   RequireControl == other.RequireControl &&
+                   RequireShift == other.RequireShift &&
+                   string.Equals(PushToTalkKeyName, other.PushToTalkKeyName, StringComparison.OrdinalIgnoreCase) &&
+                   PushToTalkRequireAlt == other.PushToTalkRequireAlt &&
+                   PushToTalkRequireControl == other.PushToTalkRequireControl &&
+                   PushToTalkRequireShift == other.PushToTalkRequireShift &&
+                   MaxRecordingSeconds == other.MaxRecordingSeconds &&
+                   VoiceEnabled == other.VoiceEnabled &&
+                   VoiceOutputEnabled == other.VoiceOutputEnabled &&
+                   DefaultUseCampaignContext == other.DefaultUseCampaignContext &&
+                   string.Equals(PreferredMicDeviceName, other.PreferredMicDeviceName, StringComparison.OrdinalIgnoreCase) &&
+                   PreferredMicDeviceIndex == other.PreferredMicDeviceIndex &&
+                   string.Equals(WhisperExePath, other.WhisperExePath, StringComparison.Ordinal) &&
+                   string.Equals(WhisperModelPath, other.WhisperModelPath, StringComparison.Ordinal) &&
+                   string.Equals(PiperExePath, other.PiperExePath, StringComparison.Ordinal) &&
+                   string.Equals(PiperVoicePath, other.PiperVoicePath, StringComparison.Ordinal);
+        }
+
         public bool HasTechnicalOverrides =>
             PreferredMicDeviceIndex >= 0 ||
             !string.IsNullOrWhiteSpace(PreferredMicDeviceName) ||

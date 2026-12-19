@@ -24,6 +24,7 @@ namespace CalradiaAI.GameBridge
         public bool IsDemo { get; }
         public string ConnectionStatus { get; }
         public string PrivacyNoticeTr { get; }
+        public long HistoryVersion { get; }
 
         public CompanionAdvisorStatusResult(
             bool backendReachable,
@@ -37,7 +38,8 @@ namespace CalradiaAI.GameBridge
             bool isStale,
             bool isDemo,
             string connectionStatus,
-            string privacyNoticeTr)
+            string privacyNoticeTr,
+            long historyVersion = 0)
         {
             BackendReachable = backendReachable;
             IsReady = isReady;
@@ -51,6 +53,7 @@ namespace CalradiaAI.GameBridge
             IsDemo = isDemo;
             ConnectionStatus = connectionStatus ?? "waiting";
             PrivacyNoticeTr = privacyNoticeTr ?? CompanionAdvisorClient.DefaultPrivacyNoticeTr;
+            HistoryVersion = historyVersion;
         }
     }
 
@@ -63,6 +66,8 @@ namespace CalradiaAI.GameBridge
         public string ContextStatusKind { get; }
         public long ElapsedMilliseconds { get; }
         public string PrivacyNoticeTr { get; }
+        public string InteractionId { get; }
+        public long HistoryVersion { get; }
 
         public CompanionAdvisorAskResult(
             bool succeeded,
@@ -71,7 +76,9 @@ namespace CalradiaAI.GameBridge
             string contextStatusLabelTr,
             string contextStatusKind,
             long elapsedMilliseconds,
-            string privacyNoticeTr)
+            string privacyNoticeTr,
+            string interactionId = "",
+            long historyVersion = 0)
         {
             Succeeded = succeeded;
             Answer = answer ?? string.Empty;
@@ -80,6 +87,66 @@ namespace CalradiaAI.GameBridge
             ContextStatusKind = contextStatusKind ?? "Neutral";
             ElapsedMilliseconds = elapsedMilliseconds;
             PrivacyNoticeTr = privacyNoticeTr ?? CompanionAdvisorClient.DefaultPrivacyNoticeTr;
+            InteractionId = interactionId ?? string.Empty;
+            HistoryVersion = historyVersion;
+        }
+    }
+
+    public sealed class CompanionConversationEntry
+    {
+        public string InteractionId { get; }
+        public string Source { get; }
+        public string Stage { get; }
+        public string StatusLabelTr { get; }
+        public string UserQuestion { get; }
+        public string AssistantResponse { get; }
+        public string ErrorStage { get; }
+        public string ErrorMessageTr { get; }
+        public string TtsWarningTr { get; }
+        public string ContextStatusLabelTr { get; }
+        public long ElapsedMilliseconds { get; }
+
+        public CompanionConversationEntry(
+            string interactionId,
+            string source,
+            string stage,
+            string statusLabelTr,
+            string userQuestion,
+            string assistantResponse,
+            string errorStage,
+            string errorMessageTr,
+            string ttsWarningTr,
+            string contextStatusLabelTr,
+            long elapsedMilliseconds)
+        {
+            InteractionId = interactionId ?? string.Empty;
+            Source = string.IsNullOrWhiteSpace(source) ? "Yazılı" : source;
+            Stage = stage ?? string.Empty;
+            StatusLabelTr = statusLabelTr ?? string.Empty;
+            UserQuestion = userQuestion ?? string.Empty;
+            AssistantResponse = assistantResponse ?? string.Empty;
+            ErrorStage = errorStage ?? string.Empty;
+            ErrorMessageTr = errorMessageTr ?? string.Empty;
+            TtsWarningTr = ttsWarningTr ?? string.Empty;
+            ContextStatusLabelTr = contextStatusLabelTr ?? string.Empty;
+            ElapsedMilliseconds = elapsedMilliseconds;
+        }
+    }
+
+    public sealed class CompanionConversationHistoryResult
+    {
+        public bool BackendReachable { get; }
+        public long Version { get; }
+        public CompanionConversationEntry[] Entries { get; }
+
+        public CompanionConversationHistoryResult(
+            bool backendReachable,
+            long version,
+            CompanionConversationEntry[] entries)
+        {
+            BackendReachable = backendReachable;
+            Version = version;
+            Entries = entries ?? Array.Empty<CompanionConversationEntry>();
         }
     }
 
@@ -121,6 +188,8 @@ namespace CalradiaAI.GameBridge
         public string ErrorMessageTr { get; }
         public string TtsWarningTr { get; }
         public string PrivacyNoticeTr { get; }
+        public long HistoryVersion { get; }
+        public string ErrorStage { get; }
 
         public CompanionVoiceStatusResult(
             bool backendReachable,
@@ -158,7 +227,9 @@ namespace CalradiaAI.GameBridge
             string piperExePath = "",
             bool piperExeExists = false,
             string piperVoicePath = "",
-            bool piperVoiceExists = false)
+            bool piperVoiceExists = false,
+            long historyVersion = 0,
+            string errorStage = "")
         {
             BackendReachable = backendReachable;
             State = state ?? "Idle";
@@ -202,6 +273,8 @@ namespace CalradiaAI.GameBridge
             ErrorMessageTr = errorMessageTr ?? string.Empty;
             TtsWarningTr = ttsWarningTr ?? string.Empty;
             PrivacyNoticeTr = privacyNoticeTr ?? CompanionAdvisorClient.DefaultPrivacyNoticeTr;
+            HistoryVersion = historyVersion;
+            ErrorStage = errorStage ?? string.Empty;
         }
     }
 
@@ -258,6 +331,7 @@ namespace CalradiaAI.GameBridge
         public string SessionId { get; }
         public long Sequence { get; }
         public string ErrorMessageTr { get; }
+        public long HistoryVersion { get; }
 
         public CompanionVoiceActionResult(
             bool backendReachable,
@@ -267,7 +341,8 @@ namespace CalradiaAI.GameBridge
             string statusLabelTr,
             string sessionId,
             long sequence,
-            string errorMessageTr)
+            string errorMessageTr,
+            long historyVersion = 0)
         {
             BackendReachable = backendReachable;
             Accepted = accepted;
@@ -277,6 +352,7 @@ namespace CalradiaAI.GameBridge
             SessionId = sessionId ?? string.Empty;
             Sequence = sequence;
             ErrorMessageTr = errorMessageTr ?? string.Empty;
+            HistoryVersion = historyVersion;
         }
     }
 
@@ -284,6 +360,7 @@ namespace CalradiaAI.GameBridge
     {
         Task<CompanionAdvisorStatusResult> GetStatusAsync(CancellationToken cancellationToken);
         Task<CompanionAdvisorAskResult> AskAsync(string question, bool useCampaignContext, CancellationToken cancellationToken);
+        Task<CompanionConversationHistoryResult> GetConversationHistoryAsync(CancellationToken cancellationToken);
         Task<bool> ClearHistoryAsync(CancellationToken cancellationToken);
 
         Task<CompanionVoiceStatusResult> GetVoiceStatusAsync(CancellationToken cancellationToken);
@@ -384,7 +461,8 @@ namespace CalradiaAI.GameBridge
                             isStale: GetBool(fields, "isStale", false),
                             isDemo: GetBool(fields, "isDemo", false),
                             connectionStatus: GetString(fields, "connectionStatus", "waiting"),
-                            privacyNoticeTr: GetString(fields, "privacyNoticeTr", DefaultPrivacyNoticeTr));
+                            privacyNoticeTr: GetString(fields, "privacyNoticeTr", DefaultPrivacyNoticeTr),
+                            historyVersion: GetLong(fields, "historyVersion", 0));
                     }
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -457,7 +535,9 @@ namespace CalradiaAI.GameBridge
                                 ctxLabel,
                                 ctxKind,
                                 elapsedMs,
-                                privacy);
+                                privacy,
+                                interactionId: GetString(fields, "interactionId", string.Empty),
+                                historyVersion: GetLong(fields, "historyVersion", 0));
                         }
                     }
                 }
@@ -497,6 +577,58 @@ namespace CalradiaAI.GameBridge
                         "Warning",
                         0,
                         DefaultPrivacyNoticeTr);
+                }
+            }
+        }
+
+        public async Task<CompanionConversationHistoryResult> GetConversationHistoryAsync(CancellationToken cancellationToken)
+        {
+            using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            {
+                linked.CancelAfter(_statusTimeout);
+                var uri = new Uri(_baseUri, "/api/advisor/history");
+                try
+                {
+                    using (var request = new HttpRequestMessage(HttpMethod.Get, uri))
+                    using (var response = await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, linked.Token).ConfigureAwait(false))
+                    {
+                        if (!response.IsSuccessStatusCode)
+                        {
+                            return new CompanionConversationHistoryResult(false, 0, Array.Empty<CompanionConversationEntry>());
+                        }
+
+                        var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        var root = SimpleJsonObjectParser.ParseFlatObject(json);
+                        var version = GetLong(root, "version", 0);
+                        var rawItems = SimpleJsonObjectParser.ParseArrayObjects(json, "entries");
+                        var entries = new CompanionConversationEntry[rawItems.Length];
+                        for (var i = 0; i < rawItems.Length; i++)
+                        {
+                            var f = rawItems[i];
+                            entries[i] = new CompanionConversationEntry(
+                                interactionId: GetString(f, "interactionId", string.Empty),
+                                source: GetString(f, "source", "Yazılı"),
+                                stage: GetString(f, "stage", string.Empty),
+                                statusLabelTr: GetString(f, "statusLabelTr", string.Empty),
+                                userQuestion: GetString(f, "userQuestion", string.Empty),
+                                assistantResponse: GetString(f, "assistantResponse", string.Empty),
+                                errorStage: GetString(f, "errorStage", string.Empty),
+                                errorMessageTr: GetString(f, "errorMessageTr", string.Empty),
+                                ttsWarningTr: GetString(f, "ttsWarningTr", string.Empty),
+                                contextStatusLabelTr: GetString(f, "contextStatusLabelTr", string.Empty),
+                                elapsedMilliseconds: GetLong(f, "elapsedMilliseconds", 0));
+                        }
+
+                        return new CompanionConversationHistoryResult(true, version, entries);
+                    }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch
+                {
+                    return new CompanionConversationHistoryResult(false, 0, Array.Empty<CompanionConversationEntry>());
                 }
             }
         }
@@ -585,7 +717,9 @@ namespace CalradiaAI.GameBridge
                             piperExePath: GetString(fields, "piperExePath", string.Empty),
                             piperExeExists: GetBool(fields, "piperExeExists", false),
                             piperVoicePath: GetString(fields, "piperVoicePath", string.Empty),
-                            piperVoiceExists: GetBool(fields, "piperVoiceExists", false));
+                            piperVoiceExists: GetBool(fields, "piperVoiceExists", false),
+                            historyVersion: GetLong(fields, "historyVersion", 0),
+                            errorStage: GetString(fields, "errorStage", string.Empty));
                     }
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -761,7 +895,8 @@ namespace CalradiaAI.GameBridge
                                 statusLabelTr: label,
                                 sessionId: GetString(fields, "sessionId", string.Empty),
                                 sequence: GetLong(fields, "sequence", 0),
-                                errorMessageTr: errorTr);
+                                errorMessageTr: errorTr,
+                                historyVersion: GetLong(fields, "historyVersion", 0));
                         }
                     }
                 }
@@ -999,6 +1134,49 @@ namespace CalradiaAI.GameBridge
             }
 
             return result;
+        }
+
+        public static Dictionary<string, object>[] ParseArrayObjects(string json, string arrayKey)
+        {
+            if (string.IsNullOrWhiteSpace(json) || string.IsNullOrWhiteSpace(arrayKey))
+            {
+                return Array.Empty<Dictionary<string, object>>();
+            }
+
+            var needle = "\"" + arrayKey + "\"";
+            var keyIdx = json.IndexOf(needle, StringComparison.OrdinalIgnoreCase);
+            if (keyIdx < 0)
+            {
+                return Array.Empty<Dictionary<string, object>>();
+            }
+
+            var index = keyIdx + needle.Length;
+            SkipWhitespace(json, ref index);
+            if (index >= json.Length || json[index] != ':') return Array.Empty<Dictionary<string, object>>();
+            index++;
+            SkipWhitespace(json, ref index);
+            if (index >= json.Length || json[index] != '[') return Array.Empty<Dictionary<string, object>>();
+            index++;
+
+            var results = new List<Dictionary<string, object>>();
+            while (index < json.Length)
+            {
+                SkipWhitespace(json, ref index);
+                if (index >= json.Length || json[index] == ']') break;
+                if (json[index] == ',')
+                {
+                    index++;
+                    continue;
+                }
+
+                if (json[index] != '{') break;
+                var objStart = index;
+                SkipNested(json, ref index);
+                var objSlice = json.Substring(objStart, index - objStart);
+                results.Add(ParseFlatObject(objSlice));
+            }
+
+            return results.ToArray();
         }
 
         public static string[] ParseArrayObjectStringProperty(string json, string arrayKey, string propertyKey)
