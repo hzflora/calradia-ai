@@ -10,18 +10,22 @@ internal sealed record VoiceDispatchRequest(
 /// <summary>
 /// Deterministic state machine for the optional F8 transcription-review workflow.
 /// Guarantees that:
-/// 1. When review is enabled, Whisper output is NOT dispatched to Ollama until explicit user confirmation.
-/// 2. Confirmed or direct-sent F8 transcripts ALWAYS preserve useCampaignContext = false (Phase 7 boundary).
+/// 1. When review is enabled, Whisper output is NOT dispatched to the advisor until explicit user confirmation.
+/// 2. Direct-sent and reviewed F8 transcripts faithfully preserve the ContextCheck state captured
+///    when the recording started (editing the transcript or toggling ContextCheck afterward does not
+///    silently alter the captured choice).
 /// </summary>
 internal sealed class VoiceTranscriptionReviewState
 {
     public bool HasPendingReview { get; private set; }
     public string? PendingTranscript { get; private set; }
     public CapturedFrame? PendingFrame { get; private set; }
+    public bool PendingUseCampaignContext { get; private set; }
 
     public VoiceDispatchRequest? HandleTranscribedSpeech(
         string transcript,
         CapturedFrame? frame,
+        bool useCampaignContext,
         bool reviewEnabled)
     {
         var cleaned = transcript?.Trim() ?? string.Empty;
@@ -36,12 +40,12 @@ internal sealed class VoiceTranscriptionReviewState
             HasPendingReview = true;
             PendingTranscript = cleaned;
             PendingFrame = frame;
+            PendingUseCampaignContext = useCampaignContext;
             return null; // Must wait for explicit user confirmation.
         }
 
         Cancel();
-        // Phase 7 boundary: F8 voice questions always run with useCampaignContext = false.
-        return new VoiceDispatchRequest(cleaned, frame, UseCampaignContext: false);
+        return new VoiceDispatchRequest(cleaned, frame, UseCampaignContext: useCampaignContext);
     }
 
     public bool TryConfirm(string? editedTranscript, out VoiceDispatchRequest? request)
@@ -59,11 +63,10 @@ internal sealed class VoiceTranscriptionReviewState
         }
 
         var frame = PendingFrame;
+        var useCampaignContext = PendingUseCampaignContext;
         Cancel();
 
-        // Phase 7 boundary: Even after manual text editing, an F8 voice transcript
-        // must remain context-independent (useCampaignContext = false) until Phase 9.
-        request = new VoiceDispatchRequest(cleaned, frame, UseCampaignContext: false);
+        request = new VoiceDispatchRequest(cleaned, frame, UseCampaignContext: useCampaignContext);
         return true;
     }
 
@@ -72,6 +75,7 @@ internal sealed class VoiceTranscriptionReviewState
         HasPendingReview = false;
         PendingTranscript = null;
         PendingFrame = null;
+        PendingUseCampaignContext = false;
     }
 
     public static string ExportSampleWav(string sourceWavPath, string? targetDirectoryOverride = null)

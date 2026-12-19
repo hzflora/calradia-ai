@@ -13,7 +13,7 @@ public partial class MainWindow : Window
 {
     private readonly LocalSettings _settings;
     private readonly SpeechServices _speech;
-    private readonly OllamaAdvisor _advisor;
+    private readonly IAdvisorProvider _advisor;
     private readonly AdvisorContextClient _contextClient;
     private readonly VoiceTranscriptionReviewState _reviewState = new();
     private SelectedMicrophoneStatus _selectedMic;
@@ -29,12 +29,16 @@ public partial class MainWindow : Window
     private bool _closing;
     private bool _canClose;
 
-    public MainWindow()
+    public MainWindow() : this(LocalSettings.Load(), advisorProvider: null)
+    {
+    }
+
+    internal MainWindow(LocalSettings settings, IAdvisorProvider? advisorProvider = null)
     {
         InitializeComponent();
-        _settings = LocalSettings.Load();
+        _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _speech = new SpeechServices(_settings);
-        _advisor = new OllamaAdvisor(_settings);
+        _advisor = advisorProvider ?? new GeminiHeliumAdvisor(_settings);
         _contextClient = new AdvisorContextClient();
         ReviewCheck.IsChecked = _settings.ReviewTranscriptionBeforeSend;
         _selectedMic = RefreshMicrophoneStatus();
@@ -88,7 +92,8 @@ public partial class MainWindow : Window
         _recordingStarted = time;
         _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         bool includeImage = ScreenCheck.IsChecked == true;
-        StartOperation(token => RecordAndAskAsync(includeImage ? window : null, token));
+        bool useCampaignContext = ContextCheck.IsChecked == true;
+        StartOperation(token => RecordAndAskAsync(includeImage ? window : null, useCampaignContext, token));
     }
 
     private void ReleaseRecording(WindowSnapshot window, long time)
@@ -132,11 +137,11 @@ public partial class MainWindow : Window
         Status("Ön plandaki pencere değişti. Kayıt atıldı.");
     }
 
-    private async Task RecordAndAskAsync(WindowSnapshot? imageWindow, CancellationToken token)
+    private async Task RecordAndAskAsync(WindowSnapshot? imageWindow, bool useCampaignContext, CancellationToken token)
     {
         using var captureScope = CancellationTokenSource.CreateLinkedTokenSource(token);
         var imageTask = imageWindow is { } window ? CaptureForQuestionAsync(window, captureScope.Token) : null;
-        try { await RecordAndAskCoreAsync(imageTask, token); }
+        try { await RecordAndAskCoreAsync(imageTask, useCampaignContext, token); }
         finally
         {
             await captureScope.CancelAsync();
@@ -150,7 +155,7 @@ public partial class MainWindow : Window
         try
         {
             var frame = await ScreenReader.CaptureJpegAsync(window, token);
-            ImageStatus.Text = $"Görüntü alındı. {frame.Details}. Ollama isteğine henüz eklenmedi.";
+            ImageStatus.Text = $"Görüntü alındı. {frame.Details}. Gemini isteğine henüz eklenmedi.";
             return frame;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -160,12 +165,12 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ImageStatus.Text = $"Görüntü alınamadı. {ex.Message} Ollama isteği gönderilmedi.";
+            ImageStatus.Text = $"Görüntü alınamadı. {ex.Message} Gemini isteği gönderilmedi.";
             return null;
         }
     }
 
-    private async Task RecordAndAskCoreAsync(Task<CapturedFrame?>? imageTask, CancellationToken token)
+    private async Task RecordAndAskCoreAsync(Task<CapturedFrame?>? imageTask, bool useCampaignContext, CancellationToken token)
     {
         using var wav = new TemporaryFile("mic", ".wav");
         var release = _release!;
@@ -299,15 +304,18 @@ public partial class MainWindow : Window
             return;
         }
 
-        var dispatch = _reviewState.HandleTranscribedSpeech(text, frame, reviewEnabled: ReviewCheck.IsChecked == true);
+        var dispatch = _reviewState.HandleTranscribedSpeech(
+            text,
+            frame,
+            useCampaignContext: useCampaignContext,
+            reviewEnabled: ReviewCheck.IsChecked == true);
         if (dispatch is null)
         {
-            ShowReviewPanel(_reviewState.PendingTranscript ?? text);
+            ShowReviewPanel(_reviewState.PendingTranscript ?? text, _reviewState.PendingUseCampaignContext);
             Status("Transkripsiyon hazır. Göndermeden önce inceleyip 'Onayla ve gönder'e bas.");
             return;
         }
 
-        // Phase 7 boundary: F8 voice questions intentionally remain context-independent until Phase 9.
         await AskAndSpeakAsync(dispatch.Question, dispatch.Frame, useCampaignContext: dispatch.UseCampaignContext, token);
     }
 
@@ -324,7 +332,6 @@ public partial class MainWindow : Window
         {
             QuestionLabel.Text = "Whisper transkripsiyonu (incelendi)";
             LastQuestion.Text = dispatch.Question;
-            // Phase 7 boundary: Reviewed F8 transcript MUST remain useCampaignContext: false.
             await AskAndSpeakAsync(dispatch.Question, dispatch.Frame, useCampaignContext: dispatch.UseCampaignContext, token);
         }, resetResults: false);
     }
@@ -335,9 +342,12 @@ public partial class MainWindow : Window
         Status("F8 transkripsiyonu gönderilmeden iptal edildi.");
     }
 
-    private void ShowReviewPanel(string transcript)
+    private void ShowReviewPanel(string transcript, bool useCampaignContext)
     {
         if (_closing) return;
+        ReviewHeaderText.Text = useCampaignContext
+            ? "F8 transkripsiyonu — göndermeden önce düzenleyip onayla (canlı kampanya bağlamı açık):"
+            : "F8 transkripsiyonu — göndermeden önce düzenleyip onayla (genel mod — bağlam kapalı):";
         ReviewInput.Text = transcript;
         ReviewPanel.Visibility = Visibility.Visible;
         ReviewInput.Focus();
@@ -415,28 +425,25 @@ public partial class MainWindow : Window
                 envelope: contextEnvelope);
             SetContextStatus(presentation);
         }
-        else if (ContextCheck.IsChecked != true)
+        else
         {
             SetContextStatus(AdvisorContextStatusResolver.Resolve(
                 contextEnabled: false,
                 webUnreachable: false,
                 envelope: null));
         }
-        else
-        {
-            SetContextStatus(new AdvisorContextStatusPresentation(
-                "Sesli soru genel modda yanıtlanıyor (Faz 7).",
-                AdvisorContextStatusKind.Neutral));
-        }
 
-        Status(frame is null
-            ? (contextEnvelope is not null ? "Yerel model bağlamla yanıt hazırlıyor…" : "Yerel model yanıt hazırlıyor…")
-            : "Yerel model görüntüyü inceliyor…");
+        Status(frame is not null
+            ? "Soru ve ekran görüntüsü Gemini Helium'a gönderiliyor…"
+            : (contextEnvelope is not null
+                ? "Soru ve kampanya bağlamı Gemini Helium'a gönderiliyor…"
+                : "Soru Gemini Helium'a gönderiliyor…"));
 
-        var answer = await MeasureAsync("Ollama", () => _advisor.AskAsync(question, frame?.Jpeg, contextEnvelope, token));
+        var answer = await MeasureAsync("Gemini", () => _advisor.AskAsync(question, frame?.Jpeg, contextEnvelope, token));
         token.ThrowIfCancellationRequested();
+        Status("Gemini Helium yanıtı alındı.");
         LastAnswer.Text = answer;
-        if (frame is not null) ImageStatus.Text = $"Ollama JPEG ekli isteği yanıtladı. {frame.Details}.";
+        if (frame is not null) ImageStatus.Text = $"Gemini Helium JPEG ekli isteği yanıtladı. {frame.Details}.";
         if (VoiceCheck.IsChecked == true)
         {
             var spokenText = SpeechTextFormatter.FormatForSpeech(answer);
@@ -468,7 +475,7 @@ public partial class MainWindow : Window
         if (ContextCheck.IsChecked == true)
         {
             SetContextStatus(new AdvisorContextStatusPresentation(
-                "Canlı kampanya bağlamı yazılı sorularda etkin.",
+                "Canlı kampanya bağlamı yazılı ve F8 sesli sorularda etkin.",
                 AdvisorContextStatusKind.Neutral));
         }
         else
@@ -562,14 +569,15 @@ public partial class MainWindow : Window
     private async Task CheckDependenciesAsync(CancellationToken token)
     {
         _selectedMic = RefreshMicrophoneStatus();
-        Status("Yerel Ollama kurulumu kontrol ediliyor…");
+        Status("Gemini Helium ve ses bileşenleri kontrol ediliyor…");
         await _advisor.CheckAsync(token);
         var missing = new List<string>();
         if (!_speech.IsWhisperAvailable) missing.Add("Whisper");
         if (!_speech.IsPiperAvailable) missing.Add("Piper");
         if (_hook is null) missing.Add("F8 kısayolu");
-        Status(missing.Count == 0 ? "Ollama ve ses bileşenleri hazır." :
-            $"Ollama hazır. Yazılı soru sorabilirsin. Eksik: {string.Join(", ", missing)}.");
+        Status(missing.Count == 0
+            ? "Gemini Helium API anahtarı bulundu. Bağlantı ilk soruda doğrulanacak. Ses bileşenleri hazır."
+            : $"Gemini Helium API anahtarı bulundu. Bağlantı ilk soruda doğrulanacak. Yazılı soru sorabilirsin. Eksik: {string.Join(", ", missing)}.");
     }
 
     private async Task<T> MeasureAsync<T>(string stage, Func<Task<T>> action)

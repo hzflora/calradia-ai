@@ -1,6 +1,8 @@
 {
-  "OllamaUrl": "http://127.0.0.1:11434",
-  "OllamaModel": "qwen3.5:9b",
+  "GeminiModel": "gemini-helium",
+  "GeminiThinkingLevel": "LOW",
+  "GeminiTimeoutSeconds": 120,
+  "GeminiMaxOutputTokens": 2048,
   "WhisperExe": "tools/whisper/whisper-cli.exe",
   "WhisperModel": "models/ggml-small.bin",
   "WhisperLanguage": "tr",
@@ -21,9 +23,5 @@
   "PiperExe": "tools/piper/piper.exe",
   "PiperVoice": "models/tr_TR-dfki-medium.onnx",
   "MicDeviceNumber": 0,
-  "MaxSpeechSeconds": 30,
-  "OllamaKeepAlive": "0",
-  "OllamaTimeoutSeconds": 90,
-  "OllamaMaxOutputTokens": 320,
-  "OllamaTemperature": 0.3
+  "MaxSpeechSeconds": 30
 }
