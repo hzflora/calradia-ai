@@ -98,8 +98,27 @@ All TaleWorlds UI APIs and Gauntlet assets were verified directly via reflection
 | **2. Release build (`0w/0e`)** | **Done** | All 14 projects—including `CalradiaAI.GameBridge` compiled against real Bannerlord `v1.4.8.119303` DLLs (0 TaleWorlds DLLs copied)—built cleanly with `0 warnings, 0 errors` |
 | **3. Offline automated tests** | **Done (258 / 258 PASS)** | `CalradiaAI.Tests` 12/12, `CalradiaAI.Advisor.Tests` 13/13, `CalradiaAI.Contracts.Tests` 50/50, `CalradiaAI.GameData.Tests` 19/19, `CalradiaAI.Intelligence.Tests` 27/27, `CalradiaAI.Web.Tests` 15/15, `CalradiaAI.GameBridge.Tests` 86/86, `roster-viewer.test.cjs` 36/36 (**0 Gemini API quota consumed**) |
 | **4. Synthetic loopback integration tests** | **Done** | `NativeOverlayTests` verified `GameBridge CompanionAdvisorClient ↔ live Kestrel CalradiaAI.Web /api/advisor/status, /ask, /clear-history ↔ FakeIAdvisorProvider` (live V5 context ON/OFF, missing key, HTTP 429, timeout, cancellation, clear-history, XML parsing) |
-| **5. Actual Bannerlord `v1.4.8.119303` launch** | **Pending (User-Side Manual)** | Coding agent cannot launch Steam/Bannerlord interactively |
-| **6. Actual in-game overlay interaction** | **Pending (User-Side Manual)** | Requires live gameplay verification by the repository owner |
+| **5. Actual Bannerlord `v1.4.8.119303` launch** | **Done (Owner-Reported Manual)** | Repository owner confirmed Bannerlord `v1.4.8.119303` launches cleanly with the updated `CalradiaAI.GameBridge` and `GUI/` assets loaded |
+| **6. Actual in-game overlay interaction** | **Partially Verified (Owner-Reported Manual)** | Repository owner confirmed `F10` opens the native Gauntlet overlay, Turkish questions enter and submit cleanly, Gemini Helium returns answers inside the overlay, multiple real army questions gave accurate/coherent responses, and one live army analysis completed in **~1.85 seconds** identifying the lack of infantry for general field battles with an appropriate tactical suggestion. **Remaining unverified scenarios:** `ESC` input release, in-flight cancellation, context-OFF isolation, long-response scrolling, and offline/API-error recovery states |
+
+---
+
+## 5.1 Repository-Owner-Reported Real In-Game Verification (`2026-12-19 / 2026-12-20`)
+
+> **Verification Attribution:** The results below were manually executed and reported by the repository owner in a live Mount & Blade II: Bannerlord `v1.4.8.119303` campaign—not executed by the coding agent.
+
+- **Verified by owner:**
+  - Bannerlord `v1.4.8.119303` launches cleanly with the updated `CalradiaAI.GameBridge` module and native Gauntlet `GUI/` assets.
+  - Pressing `F10` opens the native Gauntlet overlay directly inside the game.
+  - Turkish questions can be typed and submitted from the overlay, and Gemini Helium answers appear inside the native response panel.
+  - Multiple real-campaign questions about the active army produced consistently accurate, coherent responses.
+  - One live army analysis completed in approximately **1.85 seconds**, accurately identifying the lack of infantry for general field battles and recommending an appropriate tactical response.
+- **Explicitly still pending verification (Phase 8 remains `[~]`):**
+  - `ESC` close & input-restriction release verification across repeated open/close cycles.
+  - Mid-flight `İptal` (cancellation) behavior.
+  - `Canlı kampanya bağlamını kullan` OFF isolation in-game.
+  - Long-response scrolling in `ScrollablePanel`.
+  - Graceful failure states (Web offline, missing key, HTTP 429, timeout) inside live gameplay.
 
 ---
 
