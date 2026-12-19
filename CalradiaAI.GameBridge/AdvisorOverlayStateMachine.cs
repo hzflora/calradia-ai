@@ -7,7 +7,7 @@ namespace CalradiaAI.GameBridge
     /// Pure, TaleWorlds-free presentation state machine for the native Bannerlord advisor overlay.
     /// Coordinates both typed questions (Phase 8) and push-to-talk local Whisper + Gemini + Piper voice
     /// turns (Phase 10) with deterministic Turkish status labels, atomic option capture, validation,
-    /// Markdown formatting, and Gemini free-tier privacy disclosure.
+    /// Markdown formatting, live settings synchronization, and Gemini free-tier privacy disclosure.
     /// </summary>
     public sealed class AdvisorOverlayStateMachine
     {
@@ -19,7 +19,8 @@ namespace CalradiaAI.GameBridge
             "• Ordumda hangi kültürler var?\n" +
             "• Dağ Haydutları hangi birliklere yükseltilebilir?";
 
-        private readonly string _pttShortcutLabel;
+        private string _toggleShortcutLabel;
+        private string _pttShortcutLabel;
         private bool _isTextAskBusy;
         private bool _isVoiceBusy;
         private bool _isVoiceRecording;
@@ -28,8 +29,8 @@ namespace CalradiaAI.GameBridge
         private long _lastAppliedVoiceSequence;
 
         public string TitleText { get; }
-        public string SubtitleText { get; }
-        public string PushToTalkHintText { get; }
+        public string SubtitleText { get; private set; }
+        public string PushToTalkHintText { get; private set; }
         public string QuestionPlaceholder { get; }
         public string QuestionText { get; set; }
         public string ResponseText { get; private set; }
@@ -38,6 +39,7 @@ namespace CalradiaAI.GameBridge
         public string ProgressStatusText { get; private set; }
         public string VoiceStatusText { get; private set; }
         public string PrivacyDisclosureText { get; private set; }
+        public bool VoiceEnabled { get; private set; }
         public bool UseCampaignContext { get; private set; }
         public bool VoiceOutputEnabled { get; private set; }
         public bool BackendReachable { get; private set; }
@@ -51,26 +53,55 @@ namespace CalradiaAI.GameBridge
         public AdvisorOverlayStateMachine(AdvisorOverlayConfig config = null)
         {
             var effectiveConfig = config ?? new AdvisorOverlayConfig();
+            _toggleShortcutLabel = effectiveConfig.FormatShortcutLabel();
             _pttShortcutLabel = effectiveConfig.FormatPushToTalkShortcutLabel();
 
-            TitleText = "CALRADIA AI — SEFER DANIŞMANI";
-            SubtitleText = "Gemini Helium · Panel: " + effectiveConfig.FormatShortcutLabel() +
-                           " · Bas-konuş: " + _pttShortcutLabel + " · Kapat: ESC";
-            PushToTalkHintText = "Bas-konuş: " + _pttShortcutLabel + " basılı tut · Bırakınca sor";
+            TitleText = "CALRADIA AI — SEFER DANIŞMANI (" + ModIdentity.VersionTag + ")";
+            VoiceEnabled = effectiveConfig.VoiceEnabled;
+            UseCampaignContext = effectiveConfig.DefaultUseCampaignContext;
+            VoiceOutputEnabled = effectiveConfig.VoiceOutputEnabled;
+            RebuildShortcutLabels();
+
             QuestionPlaceholder = "Sorunu buraya yaz (ör. Ordumun mevcut kompozisyonu nasıl?)";
             QuestionText = string.Empty;
             ResponseText = DefaultWelcomeTextTr;
             ConnectionStatusText = "Bağlantı: Yerel CalradiaAI.Web durumu kontrol ediliyor…";
-            ContextStatusText = "Bağlam: Canlı kampanya bağlamı etkin.";
+            ContextStatusText = UseCampaignContext
+                ? "Bağlam: Canlı kampanya bağlamı etkin."
+                : "Bağlam: Kampanya bağlamı kapalı (genel mod).";
             ProgressStatusText = "Hazır.";
-            VoiceStatusText = "Ses: Hazır";
+            VoiceStatusText = VoiceEnabled ? "Ses: Hazır" : "Ses: Devre dışı";
             PrivacyDisclosureText = CompanionAdvisorClient.DefaultPrivacyNoticeTr;
-            UseCampaignContext = true;
-            VoiceOutputEnabled = effectiveConfig.VoiceOutputEnabled;
             BackendReachable = false;
             _trackedVoiceSessionId = string.Empty;
             _lastRenderedVoiceAnswerSessionId = string.Empty;
             _lastAppliedVoiceSequence = -1;
+        }
+
+        public void ApplyConfigUpdate(AdvisorOverlayConfig config)
+        {
+            if (config == null)
+            {
+                return;
+            }
+
+            _toggleShortcutLabel = config.FormatShortcutLabel();
+            _pttShortcutLabel = config.FormatPushToTalkShortcutLabel();
+            VoiceEnabled = config.VoiceEnabled;
+            RebuildShortcutLabels();
+
+            if (!IsBusy)
+            {
+                VoiceOutputEnabled = config.VoiceOutputEnabled;
+                UseCampaignContext = config.DefaultUseCampaignContext;
+                ContextStatusText = UseCampaignContext
+                    ? "Bağlam: Canlı kampanya bağlamı etkin."
+                    : "Bağlam: Kampanya bağlamı kapalı (genel mod).";
+                if (!VoiceEnabled)
+                {
+                    VoiceStatusText = "Ses: Devre dışı";
+                }
+            }
         }
 
         public void ToggleCampaignContext()
@@ -221,7 +252,7 @@ namespace CalradiaAI.GameBridge
             useCampaignContext = UseCampaignContext;
             speakAnswer = VoiceOutputEnabled;
 
-            if (IsBusy)
+            if (!VoiceEnabled || IsBusy)
             {
                 return false;
             }
@@ -387,7 +418,6 @@ namespace CalradiaAI.GameBridge
                 return;
             }
 
-            // Passive readiness probe while idle (does not overwrite existing response text).
             if (status.Sequence != _lastAppliedVoiceSequence || !wasVoiceBusy)
             {
                 VoiceStatusText = FormatIdleVoiceReadiness(status);
@@ -418,6 +448,15 @@ namespace CalradiaAI.GameBridge
                 : "Ekran temizlendi (yerel sunucuya ulaşılamadı).";
         }
 
+        private void RebuildShortcutLabels()
+        {
+            SubtitleText = "Gemini Helium · Panel: " + _toggleShortcutLabel +
+                           " · Bas-konuş: " + _pttShortcutLabel + " · Kapat: ESC";
+            PushToTalkHintText = VoiceEnabled
+                ? "Bas-konuş: " + _pttShortcutLabel + " basılı tut · Bırakınca sor"
+                : "Sesli etkileşim Ayarlar'dan devre dışı bırakıldı";
+        }
+
         private void RenderVoiceAnswerIfNew(CompanionVoiceStatusResult status)
         {
             if (!string.IsNullOrWhiteSpace(status.ContextStatusLabelTr))
@@ -443,9 +482,17 @@ namespace CalradiaAI.GameBridge
 
         private string FormatIdleVoiceReadiness(CompanionVoiceStatusResult status)
         {
+            if (!VoiceEnabled)
+            {
+                return "Ses: Devre dışı";
+            }
+
             if (!status.WhisperAvailable)
             {
-                return "Ses: Whisper modeli bulunamadı";
+                var detail = string.IsNullOrWhiteSpace(status.WhisperStatusTr)
+                    ? "Whisper modeli bulunamadı"
+                    : status.WhisperStatusTr;
+                return "Ses: " + detail;
             }
 
             if (!status.MicrophoneAvailable)
@@ -458,12 +505,22 @@ namespace CalradiaAI.GameBridge
                 return "Ses: " + status.TtsWarningTr;
             }
 
+            var micShort = string.IsNullOrWhiteSpace(status.MicrophoneName)
+                ? string.Empty
+                : " · " + ShortenMicName(status.MicrophoneName);
+
             if (VoiceOutputEnabled && !status.PiperAvailable)
             {
-                return "Ses: Hazır (Piper kullanılamıyor)";
+                return "Ses: Hazır (" + _pttShortcutLabel + ", Piper kullanılamıyor)";
             }
 
-            return "Ses: Hazır (" + _pttShortcutLabel + ")";
+            return "Ses: Hazır (" + _pttShortcutLabel + ")" + micShort;
+        }
+
+        private static string ShortenMicName(string mic)
+        {
+            var trimmed = mic.Trim();
+            return trimmed.Length > 28 ? trimmed.Substring(0, 25) + "..." : trimmed;
         }
     }
 }

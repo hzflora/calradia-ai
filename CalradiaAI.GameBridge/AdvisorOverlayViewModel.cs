@@ -15,6 +15,7 @@ namespace CalradiaAI.GameBridge
         private readonly Action _onClose;
         private readonly Action _onRefreshStatus;
         private readonly Action _onClearHistory;
+        private readonly Action _onOpenSettings;
 
         public AdvisorOverlayViewModel(
             AdvisorOverlayStateMachine state,
@@ -22,7 +23,8 @@ namespace CalradiaAI.GameBridge
             Action onCancel,
             Action onClose,
             Action onRefreshStatus,
-            Action onClearHistory)
+            Action onClearHistory,
+            Action onOpenSettings = null)
         {
             _state = state ?? throw new ArgumentNullException(nameof(state));
             _onSend = onSend ?? throw new ArgumentNullException(nameof(onSend));
@@ -30,6 +32,7 @@ namespace CalradiaAI.GameBridge
             _onClose = onClose ?? throw new ArgumentNullException(nameof(onClose));
             _onRefreshStatus = onRefreshStatus ?? throw new ArgumentNullException(nameof(onRefreshStatus));
             _onClearHistory = onClearHistory ?? throw new ArgumentNullException(nameof(onClearHistory));
+            _onOpenSettings = onOpenSettings ?? (() => { });
         }
 
         [DataSourceProperty]
@@ -60,7 +63,10 @@ namespace CalradiaAI.GameBridge
         public string CloseButtonText => "Kapat";
 
         [DataSourceProperty]
-        public string RefreshButtonText => "Durumu Yenile";
+        public string RefreshButtonText => "Yenile";
+
+        [DataSourceProperty]
+        public string SettingsButtonText => "Ayarlar";
 
         [DataSourceProperty]
         public string ClearHistoryButtonText => "Geçmişi Temizle";
@@ -115,6 +121,8 @@ namespace CalradiaAI.GameBridge
 
         public void SyncAllProperties()
         {
+            OnPropertyChangedWithValue(_state.SubtitleText, nameof(SubtitleText));
+            OnPropertyChangedWithValue(_state.PushToTalkHintText, nameof(PushToTalkHintText));
             OnPropertyChangedWithValue(_state.QuestionText, nameof(QuestionText));
             OnPropertyChangedWithValue(_state.ResponseText, nameof(ResponseText));
             OnPropertyChangedWithValue(_state.ConnectionStatusText, nameof(ConnectionStatusText));
@@ -130,20 +138,12 @@ namespace CalradiaAI.GameBridge
             OnPropertyChangedWithValue(SendButtonText, nameof(SendButtonText));
         }
 
-        public void ExecuteSend()
-        {
-            _onSend();
-        }
-
-        public void ExecuteCancel()
-        {
-            _onCancel();
-        }
-
-        public void ExecuteClose()
-        {
-            _onClose();
-        }
+        public void ExecuteSend() => _onSend();
+        public void ExecuteCancel() => _onCancel();
+        public void ExecuteClose() => _onClose();
+        public void ExecuteRefreshStatus() => _onRefreshStatus();
+        public void ExecuteClearHistory() => _onClearHistory();
+        public void ExecuteOpenSettings() => _onOpenSettings();
 
         public void ExecuteToggleCampaignContext()
         {
@@ -155,16 +155,6 @@ namespace CalradiaAI.GameBridge
         {
             _state.ToggleVoiceOutput();
             SyncAllProperties();
-        }
-
-        public void ExecuteRefreshStatus()
-        {
-            _onRefreshStatus();
-        }
-
-        public void ExecuteClearHistory()
-        {
-            _onClearHistory();
         }
     }
 }

@@ -1,0 +1,41 @@
+<Prefab>
+  <Window>
+    <!-- Compact non-interactive upper-right microphone HUD indicator (never captures input or steals focus) -->
+    <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" IsVisible="@IsVisible" DoNotAcceptEvents="true" DoNotPassEventsToChildren="true">
+      <Children>
+        <Widget WidthSizePolicy="CoverChildren" HeightSizePolicy="Fixed" SuggestedHeight="44" MinWidth="185" MaxWidth="340" HorizontalAlignment="Right" VerticalAlignment="Top" MarginRight="26" MarginTop="22" DoNotAcceptEvents="true">
+          <Children>
+            <!-- Dark translucent slate pill + Bannerlord antique gold frame -->
+            <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="BlankWhiteSquare_9" Color="#101722E8" DoNotAcceptEvents="true" />
+            <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="WhiteFrame_9" Color="#C69D59FF" AlphaFactor="0.88" DoNotAcceptEvents="true" />
+
+            <!-- Active recording crimson accent bar on left edge -->
+            <Widget WidthSizePolicy="Fixed" HeightSizePolicy="StretchToParent" SuggestedWidth="5" HorizontalAlignment="Left" Sprite="BlankWhiteSquare_9" Color="#E04A3FFF" IsVisible="@IsRecordingActive" DoNotAcceptEvents="true" />
+            <!-- Error crimson accent bar on left edge -->
+            <Widget WidthSizePolicy="Fixed" HeightSizePolicy="StretchToParent" SuggestedWidth="5" HorizontalAlignment="Left" Sprite="BlankWhiteSquare_9" Color="#C94A4AFF" IsVisible="@IsError" DoNotAcceptEvents="true" />
+
+            <ListPanel WidthSizePolicy="CoverChildren" HeightSizePolicy="StretchToParent" MarginLeft="14" MarginRight="14" StackLayout.LayoutMethod="HorizontalLeftToRight" DoNotAcceptEvents="true">
+              <Children>
+                <!-- Compact microphone / alert badge -->
+                <Widget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="36" SuggestedHeight="24" VerticalAlignment="Center" MarginRight="10" DoNotAcceptEvents="true">
+                  <Children>
+                    <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="BlankWhiteSquare_9" Color="#8F2D27EE" IsVisible="@IsRecordingActive" DoNotAcceptEvents="true" />
+                    <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="BlankWhiteSquare_9" Color="#7D2929EE" IsVisible="@IsError" DoNotAcceptEvents="true" />
+                    <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="WhiteFrame_9" Color="#E5C27AFF" AlphaFactor="0.85" DoNotAcceptEvents="true" />
+                    <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Brush="CalradiaAI.Button.Text" Text="@BadgeText" DoNotAcceptEvents="true" />
+                  </Children>
+                </Widget>
+
+                <!-- Turkish voice state label (Dinleniyor / Kayıt durduruluyor / concise error) -->
+                <TextWidget WidthSizePolicy="CoverChildren" HeightSizePolicy="StretchToParent" VerticalAlignment="Center" Brush="CalradiaAI.Progress.Text" Text="@LabelText" DoNotAcceptEvents="true" />
+
+                <!-- Elapsed recording timer (00:03) -->
+                <TextWidget WidthSizePolicy="CoverChildren" HeightSizePolicy="StretchToParent" VerticalAlignment="Center" MarginLeft="10" Brush="CalradiaAI.Header.Subtitle.Text" Text="@DetailText" IsVisible="@HasDetailText" DoNotAcceptEvents="true" />
+              </Children>
+            </ListPanel>
+          </Children>
+        </Widget>
+      </Children>
+    </Widget>
+  </Window>
+</Prefab>

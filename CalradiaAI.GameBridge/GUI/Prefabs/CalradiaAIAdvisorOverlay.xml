@@ -67,12 +67,17 @@
 
                     <ListPanel WidthSizePolicy="CoverChildren" HeightSizePolicy="StretchToParent" HorizontalAlignment="Right" VerticalAlignment="Center" StackLayout.LayoutMethod="HorizontalLeftToRight">
                       <Children>
-                        <ButtonWidget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="148" SuggestedHeight="34" VerticalAlignment="Center" MarginRight="10" Brush="Popup.Cancel.Button" IsEnabled="@CanSend" Command.Click="ExecuteRefreshStatus" DoNotPassEventsToChildren="true">
+                        <ButtonWidget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="96" SuggestedHeight="34" VerticalAlignment="Center" MarginRight="8" Brush="Popup.Cancel.Button" IsEnabled="@CanSend" Command.Click="ExecuteOpenSettings" DoNotPassEventsToChildren="true">
+                          <Children>
+                            <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Brush="CalradiaAI.Button.Text" Text="@SettingsButtonText" DoNotAcceptEvents="true" />
+                          </Children>
+                        </ButtonWidget>
+                        <ButtonWidget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="96" SuggestedHeight="34" VerticalAlignment="Center" MarginRight="8" Brush="Popup.Cancel.Button" IsEnabled="@CanSend" Command.Click="ExecuteRefreshStatus" DoNotPassEventsToChildren="true">
                           <Children>
                             <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Brush="CalradiaAI.Button.Text" Text="@RefreshButtonText" DoNotAcceptEvents="true" />
                           </Children>
                         </ButtonWidget>
-                        <ButtonWidget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="166" SuggestedHeight="34" VerticalAlignment="Center" Brush="Popup.Cancel.Button" IsEnabled="@CanSend" Command.Click="ExecuteClearHistory" DoNotPassEventsToChildren="true">
+                        <ButtonWidget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="156" SuggestedHeight="34" VerticalAlignment="Center" Brush="Popup.Cancel.Button" IsEnabled="@CanSend" Command.Click="ExecuteClearHistory" DoNotPassEventsToChildren="true">
                           <Children>
                             <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Brush="CalradiaAI.Button.Text" Text="@ClearHistoryButtonText" DoNotAcceptEvents="true" />
                           </Children>

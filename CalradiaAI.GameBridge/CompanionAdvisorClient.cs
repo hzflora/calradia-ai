@@ -93,9 +93,23 @@ namespace CalradiaAI.GameBridge
         public bool IsBusy { get; }
         public bool IsRecording { get; }
         public bool MicrophoneAvailable { get; }
+        public int SelectedMicIndex { get; }
         public string MicrophoneName { get; }
+        public string[] AvailableMicrophoneNames { get; }
         public bool WhisperAvailable { get; }
+        public string WhisperStatusCode { get; }
+        public string WhisperStatusTr { get; }
         public bool PiperAvailable { get; }
+        public string PiperStatusTr { get; }
+        public string ResolvedSpeechRoot { get; }
+        public string WhisperExePath { get; }
+        public bool WhisperExeExists { get; }
+        public string WhisperModelPath { get; }
+        public bool WhisperModelExists { get; }
+        public string PiperExePath { get; }
+        public bool PiperExeExists { get; }
+        public string PiperVoicePath { get; }
+        public bool PiperVoiceExists { get; }
         public int MaxDurationSeconds { get; }
         public bool UseCampaignContext { get; }
         public bool SpeakAnswer { get; }
@@ -130,7 +144,21 @@ namespace CalradiaAI.GameBridge
             long elapsedMilliseconds,
             string errorMessageTr,
             string ttsWarningTr,
-            string privacyNoticeTr)
+            string privacyNoticeTr,
+            int selectedMicIndex = 0,
+            string[] availableMicrophoneNames = null,
+            string whisperStatusCode = "",
+            string whisperStatusTr = "",
+            string piperStatusTr = "",
+            string resolvedSpeechRoot = "",
+            string whisperExePath = "",
+            bool whisperExeExists = false,
+            string whisperModelPath = "",
+            bool whisperModelExists = false,
+            string piperExePath = "",
+            bool piperExeExists = false,
+            string piperVoicePath = "",
+            bool piperVoiceExists = false)
         {
             BackendReachable = backendReachable;
             State = state ?? "Idle";
@@ -140,9 +168,29 @@ namespace CalradiaAI.GameBridge
             IsBusy = isBusy;
             IsRecording = isRecording;
             MicrophoneAvailable = microphoneAvailable;
+            SelectedMicIndex = selectedMicIndex;
             MicrophoneName = microphoneName ?? string.Empty;
+            AvailableMicrophoneNames = availableMicrophoneNames ?? Array.Empty<string>();
             WhisperAvailable = whisperAvailable;
+            WhisperStatusCode = string.IsNullOrWhiteSpace(whisperStatusCode)
+                ? (whisperAvailable ? "Ready" : "ModelMissing")
+                : whisperStatusCode;
+            WhisperStatusTr = string.IsNullOrWhiteSpace(whisperStatusTr)
+                ? (whisperAvailable ? "Whisper çalışmaya hazır" : "Whisper modeli bulunamadı")
+                : whisperStatusTr;
             PiperAvailable = piperAvailable;
+            PiperStatusTr = string.IsNullOrWhiteSpace(piperStatusTr)
+                ? (piperAvailable ? "Piper hazır" : "Piper kullanılamıyor")
+                : piperStatusTr;
+            ResolvedSpeechRoot = resolvedSpeechRoot ?? string.Empty;
+            WhisperExePath = whisperExePath ?? string.Empty;
+            WhisperExeExists = whisperExeExists;
+            WhisperModelPath = whisperModelPath ?? string.Empty;
+            WhisperModelExists = whisperModelExists;
+            PiperExePath = piperExePath ?? string.Empty;
+            PiperExeExists = piperExeExists;
+            PiperVoicePath = piperVoicePath ?? string.Empty;
+            PiperVoiceExists = piperVoiceExists;
             MaxDurationSeconds = maxDurationSeconds;
             UseCampaignContext = useCampaignContext;
             SpeakAnswer = speakAnswer;
@@ -154,6 +202,49 @@ namespace CalradiaAI.GameBridge
             ErrorMessageTr = errorMessageTr ?? string.Empty;
             TtsWarningTr = ttsWarningTr ?? string.Empty;
             PrivacyNoticeTr = privacyNoticeTr ?? CompanionAdvisorClient.DefaultPrivacyNoticeTr;
+        }
+    }
+
+    public sealed class CompanionMicTestResult
+    {
+        public bool BackendReachable { get; }
+        public bool Succeeded { get; }
+        public bool HasAudibleInput { get; }
+        public double PeakPercent { get; }
+        public string MessageTr { get; }
+
+        public CompanionMicTestResult(
+            bool backendReachable,
+            bool succeeded,
+            bool hasAudibleInput,
+            double peakPercent,
+            string messageTr)
+        {
+            BackendReachable = backendReachable;
+            Succeeded = succeeded;
+            HasAudibleInput = hasAudibleInput;
+            PeakPercent = peakPercent;
+            MessageTr = messageTr ?? string.Empty;
+        }
+    }
+
+    public sealed class CompanionVoiceConfigApplyResult
+    {
+        public bool BackendReachable { get; }
+        public bool Applied { get; }
+        public bool DeferredUntilIdle { get; }
+        public string MessageTr { get; }
+
+        public CompanionVoiceConfigApplyResult(
+            bool backendReachable,
+            bool applied,
+            bool deferredUntilIdle,
+            string messageTr)
+        {
+            BackendReachable = backendReachable;
+            Applied = applied;
+            DeferredUntilIdle = deferredUntilIdle;
+            MessageTr = messageTr ?? string.Empty;
         }
     }
 
@@ -203,6 +294,11 @@ namespace CalradiaAI.GameBridge
             CancellationToken cancellationToken);
         Task<CompanionVoiceActionResult> StopVoiceRecordingAsync(string sessionId, CancellationToken cancellationToken);
         Task<CompanionVoiceActionResult> CancelVoiceAsync(CancellationToken cancellationToken);
+        Task<CompanionVoiceConfigApplyResult> ApplyVoiceConfigAsync(
+            AdvisorOverlayConfig config,
+            bool resetPathsToDefaults,
+            CancellationToken cancellationToken);
+        Task<CompanionMicTestResult> TestMicrophoneAsync(CancellationToken cancellationToken);
     }
 
     /// <summary>
@@ -451,6 +547,7 @@ namespace CalradiaAI.GameBridge
 
                         var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                         var fields = SimpleJsonObjectParser.ParseFlatObject(json);
+                        var micNames = SimpleJsonObjectParser.ParseArrayObjectStringProperty(json, "availableMicrophones", "name");
 
                         return new CompanionVoiceStatusResult(
                             backendReachable: true,
@@ -474,7 +571,21 @@ namespace CalradiaAI.GameBridge
                             elapsedMilliseconds: GetLong(fields, "elapsedMilliseconds", 0),
                             errorMessageTr: GetString(fields, "errorMessageTr", string.Empty),
                             ttsWarningTr: GetString(fields, "ttsWarningTr", string.Empty),
-                            privacyNoticeTr: GetString(fields, "privacyNoticeTr", DefaultPrivacyNoticeTr));
+                            privacyNoticeTr: GetString(fields, "privacyNoticeTr", DefaultPrivacyNoticeTr),
+                            selectedMicIndex: (int)GetLong(fields, "selectedMicIndex", 0),
+                            availableMicrophoneNames: micNames,
+                            whisperStatusCode: GetString(fields, "whisperStatusCode", string.Empty),
+                            whisperStatusTr: GetString(fields, "whisperStatusTr", string.Empty),
+                            piperStatusTr: GetString(fields, "piperStatusTr", string.Empty),
+                            resolvedSpeechRoot: GetString(fields, "resolvedSpeechRoot", string.Empty),
+                            whisperExePath: GetString(fields, "whisperExePath", string.Empty),
+                            whisperExeExists: GetBool(fields, "whisperExeExists", false),
+                            whisperModelPath: GetString(fields, "whisperModelPath", string.Empty),
+                            whisperModelExists: GetBool(fields, "whisperModelExists", false),
+                            piperExePath: GetString(fields, "piperExePath", string.Empty),
+                            piperExeExists: GetBool(fields, "piperExeExists", false),
+                            piperVoicePath: GetString(fields, "piperVoicePath", string.Empty),
+                            piperVoiceExists: GetBool(fields, "piperVoiceExists", false));
                     }
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -509,6 +620,114 @@ namespace CalradiaAI.GameBridge
         public async Task<CompanionVoiceActionResult> CancelVoiceAsync(CancellationToken cancellationToken)
         {
             return await SendVoiceActionAsync("/api/voice/cancel", "{}", cancellationToken).ConfigureAwait(false);
+        }
+
+        public async Task<CompanionVoiceConfigApplyResult> ApplyVoiceConfigAsync(
+            AdvisorOverlayConfig config,
+            bool resetPathsToDefaults,
+            CancellationToken cancellationToken)
+        {
+            if (config == null)
+            {
+                return new CompanionVoiceConfigApplyResult(false, false, false, "Geçersiz yapılandırma.");
+            }
+
+            var payload = BuildVoiceConfigJson(config, resetPathsToDefaults);
+            using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            {
+                linked.CancelAfter(_statusTimeout);
+                var uri = new Uri(_baseUri, "/api/voice/config");
+                try
+                {
+                    using (var request = new HttpRequestMessage(HttpMethod.Post, uri))
+                    {
+                        request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+                        using (var response = await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, linked.Token).ConfigureAwait(false))
+                        {
+                            var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            var fields = SimpleJsonObjectParser.ParseFlatObject(json);
+                            return new CompanionVoiceConfigApplyResult(
+                                backendReachable: true,
+                                applied: response.IsSuccessStatusCode && GetBool(fields, "applied", false),
+                                deferredUntilIdle: GetBool(fields, "deferredUntilIdle", false),
+                                messageTr: GetString(fields, "messageTr", "Yapılandırma güncellendi."));
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch
+                {
+                    return new CompanionVoiceConfigApplyResult(false, false, false, "Web bağlantısı yok");
+                }
+            }
+        }
+
+        public async Task<CompanionMicTestResult> TestMicrophoneAsync(CancellationToken cancellationToken)
+        {
+            using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            {
+                linked.CancelAfter(TimeSpan.FromSeconds(6));
+                var uri = new Uri(_baseUri, "/api/voice/test-mic");
+                try
+                {
+                    using (var request = new HttpRequestMessage(HttpMethod.Post, uri))
+                    {
+                        request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+                        using (var response = await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, linked.Token).ConfigureAwait(false))
+                        {
+                            var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            var fields = SimpleJsonObjectParser.ParseFlatObject(json);
+                            var peak = 0.0;
+                            if (fields.TryGetValue("peakPercent", out var pObj))
+                            {
+                                if (pObj is double pd) peak = pd;
+                                else if (pObj is long pl) peak = pl;
+                            }
+
+                            return new CompanionMicTestResult(
+                                backendReachable: true,
+                                succeeded: response.IsSuccessStatusCode && GetBool(fields, "succeeded", false),
+                                hasAudibleInput: GetBool(fields, "hasAudibleInput", false),
+                                peakPercent: peak,
+                                messageTr: GetString(fields, "messageTr", "Mikrofon testi tamamlandı."));
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch
+                {
+                    return new CompanionMicTestResult(false, false, false, 0, "Web bağlantısı yok");
+                }
+            }
+        }
+
+        internal static string BuildVoiceConfigJson(AdvisorOverlayConfig config, bool resetPathsToDefaults)
+        {
+            var sb = new StringBuilder(256);
+            sb.Append("{\"micDeviceNumber\":");
+            sb.Append(config.PreferredMicDeviceIndex.ToString(CultureInfo.InvariantCulture));
+            sb.Append(",\"preferredMicDeviceName\":\"");
+            AppendJsonEscaped(sb, config.PreferredMicDeviceName ?? string.Empty);
+            sb.Append("\",\"whisperExe\":\"");
+            AppendJsonEscaped(sb, config.WhisperExePath ?? string.Empty);
+            sb.Append("\",\"whisperModel\":\"");
+            AppendJsonEscaped(sb, config.WhisperModelPath ?? string.Empty);
+            sb.Append("\",\"piperExe\":\"");
+            AppendJsonEscaped(sb, config.PiperExePath ?? string.Empty);
+            sb.Append("\",\"piperVoice\":\"");
+            AppendJsonEscaped(sb, config.PiperVoicePath ?? string.Empty);
+            sb.Append("\",\"maxSpeechSeconds\":");
+            sb.Append(config.MaxRecordingSeconds.ToString(CultureInfo.InvariantCulture));
+            sb.Append(",\"resetPathsToDefaults\":");
+            sb.Append(resetPathsToDefaults ? "true" : "false");
+            sb.Append('}');
+            return sb.ToString();
         }
 
         private async Task<CompanionVoiceActionResult> SendVoiceActionAsync(
@@ -780,6 +999,53 @@ namespace CalradiaAI.GameBridge
             }
 
             return result;
+        }
+
+        public static string[] ParseArrayObjectStringProperty(string json, string arrayKey, string propertyKey)
+        {
+            if (string.IsNullOrWhiteSpace(json) || string.IsNullOrWhiteSpace(arrayKey) || string.IsNullOrWhiteSpace(propertyKey))
+            {
+                return Array.Empty<string>();
+            }
+
+            var needle = "\"" + arrayKey + "\"";
+            var keyIdx = json.IndexOf(needle, StringComparison.OrdinalIgnoreCase);
+            if (keyIdx < 0)
+            {
+                return Array.Empty<string>();
+            }
+
+            var index = keyIdx + needle.Length;
+            SkipWhitespace(json, ref index);
+            if (index >= json.Length || json[index] != ':') return Array.Empty<string>();
+            index++;
+            SkipWhitespace(json, ref index);
+            if (index >= json.Length || json[index] != '[') return Array.Empty<string>();
+            index++;
+
+            var results = new List<string>();
+            while (index < json.Length)
+            {
+                SkipWhitespace(json, ref index);
+                if (index >= json.Length || json[index] == ']') break;
+                if (json[index] == ',')
+                {
+                    index++;
+                    continue;
+                }
+
+                if (json[index] != '{') break;
+                var objStart = index;
+                SkipNested(json, ref index);
+                var objSlice = json.Substring(objStart, index - objStart);
+                var fields = ParseFlatObject(objSlice);
+                if (fields.TryGetValue(propertyKey, out var val) && val is string s && !string.IsNullOrWhiteSpace(s))
+                {
+                    results.Add(s);
+                }
+            }
+
+            return results.ToArray();
         }
 
         private static object ReadJsonValue(string json, ref int index)
