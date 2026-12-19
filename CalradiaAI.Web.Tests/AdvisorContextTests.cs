@@ -323,7 +323,58 @@ internal static class AdvisorContextTests
                 partialDemoEnv.Diagnostics.Any(d => d.Code == "CampaignSnapshotDemo"),
             "Demo + Partial + missing runtime Hero culture (no static battania fallback) check failed.");
 
-        // 13. GameData unavailable server -> graceful degraded context (no startup crash, explicit unavailable status)
+        // 13. Exact canonical StringId bug regression: mountain_bandits_raider must NOT falsely match steppe_bandits_chief ("Raider" / "Akıncı")
+        var (_, exactRaiderEnv) = await PostContextAsync(http, "mountain_bandits_raider hangi birliklere yükseltilebilir?");
+        Require(exactRaiderEnv.GameData.MatchedTroops.Count == 1 &&
+                exactRaiderEnv.GameData.MatchedTroops[0].StringId == "mountain_bandits_raider" &&
+                !exactRaiderEnv.GameData.MatchedTroops.Any(t => t.StringId == "steppe_bandits_chief") &&
+                (exactRaiderEnv.GameData.MatchedCultures is null || exactRaiderEnv.GameData.MatchedCultures.Count == 0) &&
+                exactRaiderEnv.GameData.UpgradeTrees.Count == 1 &&
+                exactRaiderEnv.GameData.UpgradeTrees[0].DirectUpgrades.Any(d => d.TargetStringId == "mountain_bandits_chief" && d.RequiredItemCategory == "horse") &&
+                exactRaiderEnv.GameData.UpgradeTrees[0].DirectUpgrades.Any(d => d.TargetStringId == "vlandian_billman" && d.RequiredItemCategory is null),
+            "Exact mountain_bandits_raider query matched unexpected troop (e.g. steppe_bandits_chief) or missed direct upgrades.");
+
+        // 14. Exact StringId + separate named troop in same question preserves BOTH without spurious steppe_bandits_chief
+        var (_, multiEntityEnv) = await PostContextAsync(http, "mountain_bandits_raider ile Vlandiya Öncüsü farkı nedir?");
+        Require(multiEntityEnv.GameData.MatchedTroops.Count == 2 &&
+                multiEntityEnv.GameData.MatchedTroops.Any(t => t.StringId == "mountain_bandits_raider") &&
+                multiEntityEnv.GameData.MatchedTroops.Any(t => t.StringId == "vlandian_vanguard") &&
+                !multiEntityEnv.GameData.MatchedTroops.Any(t => t.StringId == "steppe_bandits_chief"),
+            "Separate named troop alongside exact canonical StringId was lost or produced false positive.");
+
+        // 15. Culture-level query ("Dağ Haydutları" & singular "Dağ Haydutu") resolves mountain_bandits, prioritizes live roster troops, includes both upgrade trees, excludes obsolete
+        await PostSnapshotOkAsync(http, BuildVerified29MemberV5Snapshot(clock.GetUtcNow(), SnapshotConstants.SourceGameBridge, "p7-culture-live"));
+        foreach (var cultureQuestion in new[]
+        {
+            "Dağ Haydutları hangi birliklere yükseltilebilir?",
+            "Dağ Haydutu hangi birliklere yükseltilebilir?"
+        })
+        {
+            var (_, cultureEnv) = await PostContextAsync(http, cultureQuestion);
+            Require(cultureEnv.GameData.MatchedCultures is { Count: 1 } &&
+                    cultureEnv.GameData.MatchedCultures[0].CultureId == "mountain_bandits" &&
+                    cultureEnv.GameData.MatchedCultures[0].TotalActiveCombatTroopCount == 2 &&
+                    cultureEnv.GameData.MatchedTroops.Count == 2 &&
+                    cultureEnv.GameData.MatchedTroops[0].StringId == "mountain_bandits_chief" && // count 4 in live roster prioritized before count 3
+                    cultureEnv.GameData.MatchedTroops[1].StringId == "mountain_bandits_raider" &&
+                    !cultureEnv.GameData.MatchedTroops.Any(t => t.StringId == "mountain_bandits_obsolete") &&
+                    cultureEnv.GameData.UpgradeTrees.Count == 2 &&
+                    cultureEnv.GameData.UpgradeTrees.Any(t => t.SourceStringId == "mountain_bandits_chief" &&
+                        t.DirectUpgrades.Any(d => d.TargetStringId == "vlandian_champion")) &&
+                    cultureEnv.GameData.UpgradeTrees.Any(t => t.SourceStringId == "mountain_bandits_raider" &&
+                        t.DirectUpgrades.Any(d => d.TargetStringId == "mountain_bandits_chief" && d.RequiredItemCategory == "horse") &&
+                        t.DirectUpgrades.Any(d => d.TargetStringId == "vlandian_billman")),
+                $"Culture-level query failed for: {cultureQuestion}");
+        }
+
+        // 16. Individual troop containing a culture word ("Vlandiya Öncüsü") must NOT falsely trigger a culture-wide vlandia match
+        var (_, singleVlandiaEnv) = await PostContextAsync(http, "Vlandiya Öncüsü hangi birliklere yükseltilebilir?");
+        Require(singleVlandiaEnv.GameData.MatchedTroops.Count == 1 &&
+                singleVlandiaEnv.GameData.MatchedTroops[0].StringId == "vlandian_vanguard" &&
+                (singleVlandiaEnv.GameData.MatchedCultures is null || singleVlandiaEnv.GameData.MatchedCultures.Count == 0),
+            "Individual troop query 'Vlandiya Öncüsü' must not trigger a culture-wide Vlandia dump.");
+
+        // 17. GameData unavailable server -> graceful degraded context (no startup crash, explicit unavailable status)
         var unavailProvider = SharedGameDataRepositoryProvider.CreateUnavailable("GameDataDatasetNotFound");
         await using var noGdServer = await RunningDashboard.StartAsync(
             webContentRoot,
@@ -468,15 +519,26 @@ internal static class AdvisorContextTests
             Troop("vlandian_vanguard", "Vlandian Vanguard", TroopKind.CombatTroop, TroopRole.Cavalry, "vlandia", 26, 5,
                 mounted: true, shield: true, polearm: true, req: "war_horse"),
             Troop("vlandian_champion", "Vlandian Champion", TroopKind.CombatTroop, TroopRole.Cavalry, "vlandia", 26, 5,
-                mounted: true, shield: true, polearm: true, req: "war_horse"),
+                mounted: true, shield: true, polearm: true, req: "war_horse",
+                upgrades: ("vlandian_banner_knight", null)),
+            Troop("vlandian_banner_knight", "Vlandian Banner Knight", TroopKind.CombatTroop, TroopRole.Cavalry, "vlandia", 31, 6,
+                mounted: true, shield: true, polearm: true),
+            Troop("vlandian_billman", "Vlandian Billman", TroopKind.CombatTroop, TroopRole.Infantry, "vlandia", 21, 4,
+                polearm: true),
             Troop("vlandian_sergeant", "Vlandian Sergeant", TroopKind.CombatTroop, TroopRole.Infantry, "vlandia", 26, 5,
                 shield: true),
             Troop("vlandian_pikeman", "Vlandian Pikeman", TroopKind.CombatTroop, TroopRole.Infantry, "vlandia", 26, 5,
                 polearm: true),
-            Troop("mountain_bandits_chief", "Brigand", TroopKind.CombatTroop, TroopRole.Cavalry, "mountain_bandits", 21, 4,
-                mounted: true, shield: true),
-            Troop("mountain_bandits_raider", "Highwayman", TroopKind.CombatTroop, TroopRole.Infantry, "mountain_bandits", 16, 3,
-                shield: true),
+            Troop("mountain_bandits_chief", "Highwayman", TroopKind.CombatTroop, TroopRole.Cavalry, "mountain_bandits", 21, 4,
+                mounted: true, shield: true,
+                upgrades: ("vlandian_champion", null)),
+            Troop("mountain_bandits_raider", "Brigand", TroopKind.CombatTroop, TroopRole.Infantry, "mountain_bandits", 16, 3,
+                shield: true,
+                upgrades: new (string, string?)[] { ("mountain_bandits_chief", "horse"), ("vlandian_billman", null) }),
+            Troop("mountain_bandits_obsolete", "Old Bandit", TroopKind.Obsolete, TroopRole.Infantry, "mountain_bandits", 11, 2),
+            // Exact real Bannerlord English fallback name "Raider" on steppe_bandits_chief that previously caused false positive on "mountain_bandits_raider":
+            Troop("steppe_bandits_chief", "Raider", TroopKind.CombatTroop, TroopRole.HorseArcher, "steppe_bandits", 21, 4,
+                mounted: true),
             // Two distinct active troops sharing the exact same localized Turkish name to verify ambiguity preservation:
             Troop("guard_infantry_a", "Guard A", TroopKind.CombatTroop, TroopRole.Infantry, "empire", 16, 3, shield: true),
             Troop("guard_cavalry_b", "Guard B", TroopKind.CombatTroop, TroopRole.Cavalry, "empire", 21, 4, mounted: true)
@@ -489,7 +551,8 @@ internal static class AdvisorContextTests
             new CultureDefinition("khuzait", "SandBoxCore", "spcultures.xml", "Khuzait", null, "Khuzait", true, false, null, null, null, null),
             new CultureDefinition("aserai", "SandBoxCore", "spcultures.xml", "Aserai", null, "Aserai", true, false, null, null, null, null),
             new CultureDefinition("empire", "SandBoxCore", "spcultures.xml", "Empire", null, "Empire", true, false, null, null, null, null),
-            new CultureDefinition("mountain_bandits", "SandBox", "spcultures.xml", "Mountain Bandits", null, "Mountain Bandits", false, true, null, null, null, null)
+            new CultureDefinition("mountain_bandits", "SandBox", "spcultures.xml", "Mountain Bandits", null, "Mountain Bandits", false, true, null, null, null, null),
+            new CultureDefinition("steppe_bandits", "SandBox", "spcultures.xml", "Steppe Bandits", null, "Steppe Bandits", false, true, null, null, null, null)
         };
 
         var localizations = new[]
@@ -500,15 +563,18 @@ internal static class AdvisorContextTests
             new TroopLocalization("vlandian_gallant", "loc_vlandian_gallant", "tr", "Vlandiya Yiğidi", "SandBoxCore"),
             new TroopLocalization("vlandian_vanguard", "loc_vlandian_vanguard", "tr", "Vlandiya Öncüsü", "SandBoxCore"),
             new TroopLocalization("vlandian_champion", "loc_vlandian_champion", "tr", "Vlandiya Şampiyonu", "SandBoxCore"),
+            new TroopLocalization("vlandian_banner_knight", "loc_vlandian_banner_knight", "tr", "Vlandiya Sancak Şövalyesi", "SandBoxCore"),
+            new TroopLocalization("vlandian_billman", "loc_vlandian_billman", "tr", "Vlandiya Baltalısı", "SandBoxCore"),
             new TroopLocalization("vlandian_sergeant", "loc_vlandian_sergeant", "tr", "Vlandiya Çavuşu", "SandBoxCore"),
             new TroopLocalization("vlandian_pikeman", "loc_vlandian_pikeman", "tr", "Vlandiya Mızraklısı", "SandBoxCore"),
             new TroopLocalization("mountain_bandits_chief", "loc_mountain_bandits_chief", "tr", "Eşkıya", "SandBox"),
             new TroopLocalization("mountain_bandits_raider", "loc_mountain_bandits_raider", "tr", "Soyguncu", "SandBox"),
+            new TroopLocalization("steppe_bandits_chief", "loc_steppe_bandits_chief", "tr", "Akıncı", "SandBox"),
             new TroopLocalization("guard_infantry_a", "loc_guard_infantry_a", "tr", "Muhafız", "SandBoxCore"),
             new TroopLocalization("guard_cavalry_b", "loc_guard_cavalry_b", "tr", "Muhafız", "SandBoxCore")
         };
 
-        var stats = new ExtractionStatistics(12, 12, 0, 0, 11, 1, 0, 0, 6, 0, 0, 0, 12, 12, 12, 0, 0, 0, 0, new Dictionary<string, int>());
+        var stats = new ExtractionStatistics(16, 16, 0, 0, 14, 1, 0, 1, 7, 0, 0, 0, 16, 15, 15, 0, 0, 0, 0, new Dictionary<string, int>());
         var manifest = new GameDataManifest(1, "v1.4.8.119303", "119303", DateTimeOffset.UtcNow, "phase7-test-hash", false, Array.Empty<SourceModuleInfo>(), stats, Array.Empty<DataDiagnostic>());
         return new GameDataDataset(manifest, cultures, Array.Empty<ItemDefinition>(), Array.Empty<EquipmentRosterDefinition>(), Array.Empty<SkillSetDefinition>(), troops, localizations);
     }

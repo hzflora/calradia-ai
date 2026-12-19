@@ -29,7 +29,7 @@ public sealed class StaticGameDataRetriever : IStaticGameDataRetriever
         "Statik GameData XML tanımlarını ve yükseltme yollarını gösterir; canlı asker XP'si, envanterdeki at/eşya miktarı ve anlık yükseltme hazırlığını kanıtlamaz.";
 
     private static readonly CultureInfo TurkishCulture = CultureInfo.GetCultureInfo("tr-TR");
-    private static readonly Regex TokenSplitRegex = new(@"[^A-Za-z0-9_.-]+", RegexOptions.Compiled);
+    private static readonly Regex CanonicalTokenRegex = new(@"[A-Za-z0-9_.-]+", RegexOptions.Compiled);
 
     private static readonly string[] UpgradeKeywords =
     [
@@ -64,6 +64,7 @@ public sealed class StaticGameDataRetriever : IStaticGameDataRetriever
     private readonly IGameDataMetadataProvider _metadataProvider;
     private readonly IUpgradeTreeService? _upgradeTreeService;
     private readonly IReadOnlyList<IndexedNameGroup> _indexedNameGroups;
+    private readonly IReadOnlyList<IndexedCultureTerm> _indexedCultureTerms;
 
     internal ITroopRepository? SharedRepository => _repositoryProvider.Repository;
 
@@ -79,11 +80,13 @@ public sealed class StaticGameDataRetriever : IStaticGameDataRetriever
         {
             _upgradeTreeService = new UpgradeTreeService(repo);
             _indexedNameGroups = BuildNormalizedNameIndex(repo);
+            _indexedCultureTerms = BuildNormalizedCultureIndex(repo, _metadataProvider);
         }
         else
         {
             _upgradeTreeService = null;
             _indexedNameGroups = Array.Empty<IndexedNameGroup>();
+            _indexedCultureTerms = Array.Empty<IndexedCultureTerm>();
         }
     }
 
@@ -109,7 +112,8 @@ public sealed class StaticGameDataRetriever : IStaticGameDataRetriever
                 AmbiguousMatches: Array.Empty<AdvisorAmbiguousTroopMatch>(),
                 UpgradeTrees: Array.Empty<AdvisorUpgradeTreeSummary>(),
                 StaticBoundaryNoticeTr: StaticBoundaryNoticeTr,
-                IsTruncated: false);
+                IsTruncated: false,
+                MatchedCultures: Array.Empty<AdvisorMatchedCultureGroup>());
         }
 
         var normalizedQuestion = question?.Trim() ?? string.Empty;
@@ -119,11 +123,22 @@ public sealed class StaticGameDataRetriever : IStaticGameDataRetriever
         var matchedIds = new HashSet<string>(StringComparer.Ordinal);
         var ambiguousMatches = new List<AdvisorAmbiguousTroopMatch>();
         var ambiguousTerms = new HashSet<string>(StringComparer.Ordinal);
+        var matchedCultures = new List<AdvisorMatchedCultureGroup>();
+        var matchedCultureIds = new HashSet<string>(StringComparer.Ordinal);
         var isTruncated = false;
 
+        // Build regular-roster lookup early so culture-level queries can prioritize player's live roster troops.
+        var rosterById = BuildRegularRosterLookup(regularRoster);
+
         // Pass 1: Exact canonical StringId tokens (case-sensitive).
-        foreach (var token in TokenSplitRegex.Split(normalizedQuestion))
+        // Mask matched StringId spans in the text passed to Pass 2/3 so fragments like "raider" inside
+        // "mountain_bandits_raider" cannot falsely match unrelated English fallback names (e.g., steppe_bandits_chief).
+        var phrasePassBuffer = normalizedQuestion.ToCharArray();
+        var explicitCultureIdTokens = new List<(string CultureId, string Term)>();
+
+        foreach (Match tokenMatch in CanonicalTokenRegex.Matches(normalizedQuestion))
         {
+            var token = tokenMatch.Value;
             if (token.Length < 3)
             {
                 continue;
@@ -131,6 +146,8 @@ public sealed class StaticGameDataRetriever : IStaticGameDataRetriever
 
             if (repository.TryGetById(token, out var byId) && byId is not null)
             {
+                MaskRange(phrasePassBuffer, tokenMatch.Index, tokenMatch.Length);
+
                 if (matchedIds.Contains(byId.StringId))
                 {
                     continue;
@@ -139,16 +156,24 @@ public sealed class StaticGameDataRetriever : IStaticGameDataRetriever
                 if (matchedTroops.Count >= MaxMatchedTroops)
                 {
                     isTruncated = true;
-                    break;
+                    continue;
                 }
 
                 matchedIds.Add(byId.StringId);
                 matchedTroops.Add(byId);
+                continue;
+            }
+
+            var exactCulture = repository.GetCultureById(token);
+            if (exactCulture is not null)
+            {
+                MaskRange(phrasePassBuffer, tokenMatch.Index, tokenMatch.Length);
+                explicitCultureIdTokens.Add((exactCulture.StringId, token));
             }
         }
 
-        // Pass 2: Deterministic phrase matching over normalized Turkish & English localized names.
-        var normalizedLowerTr = NormalizeTurkishText(normalizedQuestion);
+        // Pass 2: Deterministic phrase matching over normalized Turkish & English localized troop names.
+        var normalizedLowerTr = NormalizeTurkishText(new string(phrasePassBuffer));
         var coveredSpans = new List<(int Start, int End)>();
 
         if (normalizedLowerTr.Length >= 3)
@@ -217,8 +242,92 @@ public sealed class StaticGameDataRetriever : IStaticGameDataRetriever
             }
         }
 
-        // Build regular-roster lookup to cross-reference counts without conflating static & live data.
-        var rosterById = BuildRegularRosterLookup(regularRoster);
+        // Pass 3: Culture-level resolution (e.g., "Dağ Haydutları hangi birliklere yükseltilebilir?").
+        // Only matches culture terms outside spans already claimed by exact individual troops or StringIds.
+        void AddCultureGroup(string cultureId, string matchedTerm)
+        {
+            if (!matchedCultureIds.Add(cultureId))
+            {
+                return;
+            }
+
+            var activeCombatTroops = repository.GetByCulture(cultureId)
+                .Where(t => t.TroopKind == TroopKind.CombatTroop)
+                .OrderByDescending(t => rosterById.TryGetValue(t.StringId, out var r) ? r.Count : 0)
+                .ThenBy(t => t.DerivedBaseTier ?? int.MaxValue)
+                .ThenBy(t => repository.GetLocalizedName(t.StringId, "tr"), StringComparer.OrdinalIgnoreCase)
+                .ThenBy(t => t.StringId, StringComparer.Ordinal)
+                .ToArray();
+
+            var includedForCulture = 0;
+            var cultureTruncated = false;
+
+            foreach (var troop in activeCombatTroops)
+            {
+                if (matchedIds.Contains(troop.StringId))
+                {
+                    includedForCulture++;
+                    continue;
+                }
+
+                if (matchedTroops.Count >= MaxMatchedTroops)
+                {
+                    cultureTruncated = true;
+                    isTruncated = true;
+                    break;
+                }
+
+                matchedIds.Add(troop.StringId);
+                matchedTroops.Add(troop);
+                includedForCulture++;
+            }
+
+            if (activeCombatTroops.Length > includedForCulture)
+            {
+                cultureTruncated = true;
+                isTruncated = true;
+            }
+
+            var cultureDisplayTr = _metadataProvider.ResolveCultureDisplayName(cultureId) ?? cultureId;
+            var noticeTr = activeCombatTroops.Length == 0
+                ? $"'{cultureDisplayTr}' kültürü için statik veride aktif savaşçı birlik tanımı bulunamadı."
+                : cultureTruncated
+                    ? $"'{cultureDisplayTr}' tek bir birlik değil, birden fazla birlik türü içeren bir kültürdür (toplam {activeCombatTroops.Length} aktif savaşçı birlik türünden ilk {includedForCulture} tanesi dahil edildi; oyuncu ordusundaki birliklere öncelik verildi)."
+                    : $"'{cultureDisplayTr}' tek bir birlik değil, {activeCombatTroops.Length} farklı aktif savaşçı birlik türü içeren bir kültürdür.";
+
+            matchedCultures.Add(new AdvisorMatchedCultureGroup(
+                CultureId: cultureId,
+                CultureDisplayNameTr: cultureDisplayTr,
+                MatchedTerm: matchedTerm,
+                TotalActiveCombatTroopCount: activeCombatTroops.Length,
+                IncludedTroopCount: includedForCulture,
+                IsTruncated: cultureTruncated,
+                NoticeTr: noticeTr));
+        }
+
+        foreach (var (cultureId, term) in explicitCultureIdTokens)
+        {
+            AddCultureGroup(cultureId, term);
+        }
+
+        if (normalizedLowerTr.Length >= 3)
+        {
+            foreach (var cultureTerm in _indexedCultureTerms)
+            {
+                if (!TryFindBoundedPhrase(normalizedLowerTr, cultureTerm.NormalizedTerm, out var spanStart, out var spanEnd, allowShortTurkishSuffix: true))
+                {
+                    continue;
+                }
+
+                if (IsCoveredByExistingSpan(coveredSpans, spanStart, spanEnd))
+                {
+                    continue;
+                }
+
+                coveredSpans.Add((spanStart, spanEnd));
+                AddCultureGroup(cultureTerm.CultureId, cultureTerm.DisplayTerm);
+            }
+        }
 
         var troopFacts = new List<AdvisorStaticTroopFact>(matchedTroops.Count);
         foreach (var troop in matchedTroops)
@@ -272,7 +381,8 @@ public sealed class StaticGameDataRetriever : IStaticGameDataRetriever
             AmbiguousMatches: Array.AsReadOnly(ambiguousMatches.ToArray()),
             UpgradeTrees: Array.AsReadOnly(upgradeTrees.ToArray()),
             StaticBoundaryNoticeTr: StaticBoundaryNoticeTr,
-            IsTruncated: isTruncated);
+            IsTruncated: isTruncated,
+            MatchedCultures: Array.AsReadOnly(matchedCultures.ToArray()));
     }
 
     private AdvisorUpgradeTreeSummary BuildUpgradeTreeSummary(
@@ -479,10 +589,15 @@ public sealed class StaticGameDataRetriever : IStaticGameDataRetriever
         return (true, active.Length > 1 ? Array.AsReadOnly(active) : troops);
     }
 
-    private static bool TryFindBoundedPhrase(string text, string phrase, out int start, out int end)
+    private static bool TryFindBoundedPhrase(
+        string text,
+        string phrase,
+        out int start,
+        out int end,
+        bool allowShortTurkishSuffix = false)
     {
         var searchFrom = 0;
-        var allowTurkishSuffix = phrase.Contains(' ') && phrase.Length >= 8;
+        var allowTurkishSuffix = allowShortTurkishSuffix || (phrase.Contains(' ') && phrase.Length >= 8);
 
         while (searchFrom <= text.Length - phrase.Length)
         {
@@ -503,11 +618,11 @@ public sealed class StaticGameDataRetriever : IStaticGameDataRetriever
                     return true;
                 }
 
-                // Allow short agglutinative Turkish suffix on multi-word troop names (e.g., "vlandiya öncüsünü").
+                // Allow short agglutinative Turkish suffix (e.g., "vlandiya öncüsünü", "dağ haydutu", "dağ haydutlarının").
                 if (allowTurkishSuffix)
                 {
                     var suffixEnd = phraseEnd;
-                    while (suffixEnd < text.Length && char.IsLetter(text[suffixEnd]) && (suffixEnd - phraseEnd) <= 5)
+                    while (suffixEnd < text.Length && char.IsLetter(text[suffixEnd]) && (suffixEnd - phraseEnd) <= 7)
                     {
                         suffixEnd++;
                     }
@@ -527,6 +642,66 @@ public sealed class StaticGameDataRetriever : IStaticGameDataRetriever
         start = -1;
         end = -1;
         return false;
+    }
+
+    private static void MaskRange(char[] buffer, int start, int length)
+    {
+        var end = Math.Min(buffer.Length, start + length);
+        for (var i = Math.Max(0, start); i < end; i++)
+        {
+            buffer[i] = ' ';
+        }
+    }
+
+    private static IReadOnlyList<IndexedCultureTerm> BuildNormalizedCultureIndex(
+        ITroopRepository repository,
+        IGameDataMetadataProvider metadataProvider)
+    {
+        var seen = new Dictionary<string, IndexedCultureTerm>(StringComparer.Ordinal);
+
+        void AddTerm(string? rawTerm, string cultureId, string displayTerm)
+        {
+            if (string.IsNullOrWhiteSpace(rawTerm))
+            {
+                return;
+            }
+
+            var norm = NormalizeTurkishText(rawTerm);
+            if (norm.Length < 4 || seen.ContainsKey(norm))
+            {
+                return;
+            }
+
+            seen[norm] = new IndexedCultureTerm(norm, cultureId, displayTerm);
+        }
+
+        foreach (var culture in repository.GetAllCultures())
+        {
+            var displayTr = metadataProvider.ResolveCultureDisplayName(culture.StringId) ?? culture.FallbackNameEn;
+            AddTerm(displayTr, culture.StringId, displayTr);
+            AddTerm(culture.FallbackNameEn, culture.StringId, displayTr);
+
+            // Derive Turkish singular stem for plural culture labels (e.g., "Dağ Haydutları" -> "Dağ Haydut",
+            // "Deniz Yağmacıları" -> "Deniz Yağmacı", "Çapulcular" -> "Çapulcu") so inflected forms like
+            // "Dağ Haydutu" cleanly resolve to mountain_bandits without hardcoding per-troop exceptions.
+            var normTr = NormalizeTurkishText(displayTr);
+            foreach (var pluralSuffix in new[] { "ları", "leri", "lar", "ler" })
+            {
+                if (normTr.EndsWith(pluralSuffix, StringComparison.Ordinal) && normTr.Length - pluralSuffix.Length >= 5)
+                {
+                    var stem = normTr[..^pluralSuffix.Length];
+                    AddTerm(stem, culture.StringId, displayTr);
+                    break;
+                }
+            }
+        }
+
+        var ordered = seen.Values
+            .OrderByDescending(t => t.NormalizedTerm.Length)
+            .ThenBy(t => t.NormalizedTerm, StringComparer.Ordinal)
+            .ToArray();
+
+        return Array.AsReadOnly(ordered);
     }
 
     private static bool IsCoveredByExistingSpan(List<(int Start, int End)> spans, int start, int end)
@@ -650,4 +825,9 @@ public sealed class StaticGameDataRetriever : IStaticGameDataRetriever
         string NormalizedName,
         string DisplayTerm,
         IReadOnlyList<TroopDefinition> Troops);
+
+    private sealed record IndexedCultureTerm(
+        string NormalizedTerm,
+        string CultureId,
+        string DisplayTerm);
 }

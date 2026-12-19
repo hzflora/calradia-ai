@@ -160,7 +160,17 @@ public sealed record AdvisorGameDataContext(
     IReadOnlyList<AdvisorAmbiguousTroopMatch> AmbiguousMatches,
     IReadOnlyList<AdvisorUpgradeTreeSummary> UpgradeTrees,
     string StaticBoundaryNoticeTr,
-    bool IsTruncated);
+    bool IsTruncated,
+    IReadOnlyList<AdvisorMatchedCultureGroup>? MatchedCultures = null);
+
+public sealed record AdvisorMatchedCultureGroup(
+    string CultureId,
+    string CultureDisplayNameTr,
+    string MatchedTerm,
+    int TotalActiveCombatTroopCount,
+    int IncludedTroopCount,
+    bool IsTruncated,
+    string NoticeTr);
 
 public sealed record AdvisorStaticTroopFact(
     string StringId,

@@ -16,7 +16,8 @@ var tests = new (string Name, Action Run)[]
     ("WPF Turkish context status resolver accuracy (no misleading live state)", CheckStatusResolver),
     ("Population & culture denominator separation (29 active vs 26 combat, prisoners excluded)", CheckPopulationAndCultureDenominators),
     ("Army composition population labels, role/tier combat denominators, and structured rules", CheckArmyCompositionPromptStructure),
-    ("Static upgrade path vs live eligibility distinction (absent path + horse vs war_horse)", CheckStaticVsLiveUpgradeSemantics)
+    ("Static upgrade path vs live eligibility distinction (absent path + horse vs war_horse)", CheckStaticVsLiveUpgradeSemantics),
+    ("Culture-level GameData match rendering and non-single-path guardrail", CheckCultureLevelGameDataPromptSemantics)
 };
 
 foreach (var test in tests)
@@ -404,6 +405,57 @@ static void CheckStaticVsLiveUpgradeSemantics()
             branchPrompt.ContextBlock.Contains("gerekli_esya=\"war_horse\"", StringComparison.Ordinal) &&
             branchPrompt.ContextBlock.Contains("CanliYukseltmeUygunlugu=Bilinmiyor", StringComparison.Ordinal),
         "Branching static upgrade path must preserve horse vs war_horse and mark live eligibility unknown.");
+}
+
+static void CheckCultureLevelGameDataPromptSemantics()
+{
+    var baseEnv = BuildSampleLiveEnvelope();
+    var cultureEnv = baseEnv with
+    {
+        GameData = baseEnv.GameData with
+        {
+            MatchedCultures = new[]
+            {
+                new AdvisorMatchedCultureGroup(
+                    CultureId: "mountain_bandits",
+                    CultureDisplayNameTr: "Dağ Haydutları",
+                    MatchedTerm: "Dağ Haydutları",
+                    TotalActiveCombatTroopCount: 2,
+                    IncludedTroopCount: 2,
+                    IsTruncated: false,
+                    NoticeTr: "'Dağ Haydutları' tek bir birlik değil, 2 farklı aktif savaşçı birlik türü içeren bir kültürdür.")
+            },
+            MatchedTroops = new[]
+            {
+                new AdvisorStaticTroopFact("mountain_bandits_chief", "Eşkıya", "CombatTroop", "Savaşçı Birlik", "Cavalry", "Süvari", "mountain_bandits", "Dağ Haydutları", 4, new[] { "Atlı / Binekli" }, new[] { "vlandian_champion" }, new[] { "Vlandiya Şampiyonu" }, true, 4, 0),
+                new AdvisorStaticTroopFact("mountain_bandits_raider", "Soyguncu", "CombatTroop", "Savaşçı Birlik", "Infantry", "Piyade", "mountain_bandits", "Dağ Haydutları", 3, new[] { "Kalkanlı" }, new[] { "mountain_bandits_chief", "vlandian_billman" }, new[] { "Eşkıya", "Vlandiya Baltalısı" }, true, 3, 0)
+            },
+            UpgradeTrees = new[]
+            {
+                new AdvisorUpgradeTreeSummary("mountain_bandits_chief", "Eşkıya",
+                    new[] { new AdvisorDirectUpgradeOption("vlandian_champion", "Vlandiya Şampiyonu", "Süvari", 5, null, true) },
+                    null, 2, Array.Empty<AdvisorReachableTroopSummary>(), Array.Empty<string>(), false),
+                new AdvisorUpgradeTreeSummary("mountain_bandits_raider", "Soyguncu",
+                    new[]
+                    {
+                        new AdvisorDirectUpgradeOption("mountain_bandits_chief", "Eşkıya", "Süvari", 4, "horse", true),
+                        new AdvisorDirectUpgradeOption("vlandian_billman", "Vlandiya Baltalısı", "Piyade", 4, null, true)
+                    },
+                    null, 5, Array.Empty<AdvisorReachableTroopSummary>(), Array.Empty<string>(), false)
+            }
+        }
+    };
+
+    var prompt = AdvisorPromptBuilder.Build(cultureEnv);
+    Require(prompt.ContextBlock.Contains("KulturEslesmesi:", StringComparison.Ordinal) &&
+            prompt.ContextBlock.Contains("mountain_bandits", StringComparison.Ordinal) &&
+            prompt.ContextBlock.Contains("Eşkıya", StringComparison.Ordinal) &&
+            prompt.ContextBlock.Contains("Soyguncu", StringComparison.Ordinal) &&
+            prompt.ContextBlock.Contains("gerekli_esya=\"horse\"", StringComparison.Ordinal) &&
+            prompt.ContextBlock.Contains("CanliYukseltmeUygunlugu=Bilinmiyor", StringComparison.Ordinal),
+        "Culture-level GameData prompt section missing expected troop trees or boundaries.");
+    Require(prompt.SystemPrompt.Contains("tüm kültür için tek bir yükseltme yolu varmış gibi konuşma", StringComparison.Ordinal),
+        "System prompt missing culture-wide non-single-path guardrail.");
 }
 
 static AdvisorContextEnvelope BuildSampleLiveEnvelope()

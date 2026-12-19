@@ -126,7 +126,9 @@ public static class AdvisorPromptBuilder
         - Kullanıcı özellikle yalnızca savaşçı birlikleri/askerleri sorarsa SavasciBirlikKulturDagilimi verisini savaşçı paydasıyla kullan. Birden fazla grup verirsen her grubun adını ve paydasını açıkça etiketle.
         - Ordu kompozisyonu sorularında yanıtı en fazla 6-7 kısa satırda, tekrar yapmadan ve şu sırayla ver: (1) Aktif birlik üye sayısı (esirler hariç), (2) Savaşçı birlik sayısı, (3) Kahraman sayısı, (4) Savaşçı rol dağılımı (savaşçı paydasıyla), (5) Savaşçı seviye dağılımı ve ağırlıklı ortalama seviye (varsa), (6) Kültür dağılımı (aktif üye paydası açıkça belirtilerek; gerekirse esir durumu 1 kısa notla ayrılır). Veri canlı ve tam ise gereksiz ek dipnot ekleme. Tüm aktif üyeleri asla "savaşçı birlik" diye adlandırma.
 
-        Statik yükseltme yolu ve canlı uygunluk kuralları:
+        Statik yükseltme yolu, kültür grubu ve canlı uygunluk kuralları:
+        - Tekil birlik, birliğin kültürü, birden fazla birlik içeren kültür grubu, doğrudan yükseltme hedefi, ulaşılabilir üst birlik, statik eşya gereksinimi ve canlı yükseltme uygunluğu kavramlarını birbirinden ayır.
+        - Bağlamda KulturEslesmesi varsa soru tek bir birliği değil, birden fazla birlik türü barındıran bir kültürü ifade eder; tüm kültür için tek bir yükseltme yolu varmış gibi konuşma, her ilgili birliği kendi adı, rolü, seviyesi, doğrudan yükseltme hedefleri ve statik gereksinimleriyle ayrı belirt.
         - Statik yükseltme yolu (GameData XML tanımları) ile canlı yükseltme uygunluğunu (asker XP'si, envanterdeki binek/ekipman, canlı koşullar) kesin olarak ayır.
         - Bağlamda canlı XP, binek/ekipman envanteri veya canlı yükseltme koşulu bulunmadıkça bir askerin şu an yükseltilmeye uygun olduğunu veya olmadığını ASLA iddia etme.
         - Bir birlik için statik veride doğrudan yükseltme yolu bulunamadıysa şu ifadeyi kullan: "Mevcut statik oyun verilerinde bu birlik için tanımlı bir yükseltme yolu bulunamadı." Bundan kesinlikle "yükseltilemez", "kesin son kademedir" veya "canlı oyunda yükseltme seçeneği yoktur" sonucu çıkarma; canlı yükseltme uygunluğunun (XP, ekipman, binek) bağlamda bulunmadığını açıkça belirt.
@@ -544,9 +546,21 @@ public static class AdvisorPromptBuilder
             isTruncated = true;
         }
 
-        if (troopCount == 0 && g.AmbiguousMatches.Count == 0)
+        if (troopCount == 0 && g.AmbiguousMatches.Count == 0 && (g.MatchedCultures is null || g.MatchedCultures.Count == 0))
         {
             sb.AppendLine("- Soruyla eslesen ozgul statik birlik tanimi bulunamadi.");
+        }
+
+        if (g.MatchedCultures is { Count: > 0 })
+        {
+            foreach (var mc in g.MatchedCultures)
+            {
+                if (mc.IsTruncated)
+                {
+                    isTruncated = true;
+                }
+                sb.AppendLine($"- KulturEslesmesi: Kultur={SanitizeDataValue(mc.CultureDisplayNameTr, 48)} ({SanitizeDataValue(mc.CultureId, 48)}) | EslesenTerim={SanitizeDataValue(mc.MatchedTerm, 48)} | AktifSavasciBirlikTuru={mc.TotalActiveCombatTroopCount} | DahilEdilen={mc.IncludedTroopCount} | Not={SanitizeDataValue(mc.NoticeTr, 180)}");
+            }
         }
 
         for (var i = 0; i < troopCount; i++)
