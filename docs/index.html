@@ -111,8 +111,8 @@
           </div>
 
           <ul class="trust-strip" aria-label="Temel prensipler">
-            <li><strong>%100 Yerel</strong><span>Yalnızca 127.0.0.1</span></li>
-            <li><strong>Sıfır API Ücreti</strong><span>Ollama + Whisper + Piper</span></li>
+            <li><strong>Yerel Telemetri &amp; Ses</strong><span>GameBridge · Whisper · Piper</span></li>
+            <li><strong>Gemini Helium</strong><span>IAdvisorProvider · Doğrudan API</span></li>
             <li><strong>Salt Okunur v0.x</strong><span>Kayıt dosyasına müdahale yok</span></li>
           </ul>
         </div>
@@ -133,16 +133,16 @@
                   <span class="kbd">F8</span>
                   <div>
                     <strong>Bas-Konuş Sesli Danışman</strong>
-                    <span class="muted">Whisper.cpp → Ollama qwen3.5:9b → Piper TTS</span>
+                    <span class="muted">Whisper.cpp → Gemini Helium → Piper TTS</span>
                   </div>
-                  <span class="status-badge status-badge--ok">Yerel Hazır</span>
+                  <span class="status-badge status-badge--ok">Bağlam Hazır</span>
                 </div>
                 <div class="voice-bubble voice-bubble--user">
                   <span class="voice-bubble__label">Türkçe Soru (Whisper STT)</span>
                   <p>“Bir kaleyi kuşatmadan önce erzak ve kuşatma aletleri açısından neye dikkat etmeliyim?”</p>
                 </div>
                 <div class="voice-bubble voice-bubble--ai">
-                  <span class="voice-bubble__label">Danışman Yanıtı (Qwen3.5:9B · think=false)</span>
+                  <span class="voice-bubble__label">Danışman Yanıtı (Gemini Helium · thinkingLevel=LOW)</span>
                   <p>“Kuşatma öncesi yeterli erzak ve yaralı desteği hazırla; savunma mancınıklarını bastırmak için koçbaşı ve kuşatma kulelerini sırayla kur.”</p>
                 </div>
               </div>
@@ -198,12 +198,12 @@
 
         <div class="pillars-grid">
           <article class="pillar-card">
-            <h3>Yerel Çalışma ve Gizlilik</h3>
-            <p>Mikrofon kayıtları geçici WAV olarak yerel işlenir ve silinir; oyun görüntüleri yalnızca bellek içinde işlenir. Telemetri veya üçüncü taraf bulut sunucusu bulunmaz.</p>
+            <h3>Yerel Telemetri &amp; Ses, Şeffaf API Sınırı</h3>
+            <p>Mikrofon kayıtları (Whisper.cpp), seslendirme (Piper), GameBridge ve Web paneli (<code>127.0.0.1:5187</code>) tamamen yerelde çalışır. Soru metni ve etkin bağlam yalnızca doğrudan Google Gemini Developer API'ye gönderilir (ücretsiz katman gizlilik bildirimiyle).</p>
           </article>
           <article class="pillar-card">
-            <h3>Ücretli API Bağımlılığı Yok</h3>
-            <p>Konuşma tanıma (Whisper.cpp), dil modeli (Ollama / Qwen3.5:9B) ve seslendirme (Piper) tamamen kullanıcının kendi bilgisayarında ücretsiz çalışır.</p>
+            <h3>Temiz Sağlayıcı Sınırı (<code>IAdvisorProvider</code>)</h3>
+            <p>Aktif sunum danışmanı Google Gemini Helium (<code>gemini-helium</code>) olarak çalışır; ileride yerel bir LLM sağlayıcısı aynı arayüz arkasından eklenebilir.</p>
           </article>
           <article class="pillar-card">
             <h3>Bannerlord Entegrasyonu</h3>
@@ -270,8 +270,8 @@
               </div>
               <span class="status-badge status-badge--ok">Tamamlandı</span>
             </div>
-            <h3>Local AI (Ollama · Qwen3.5:9B)</h3>
-            <p>Yalnızca <code>http://127.0.0.1:11434</code> üzerinden <code>think: false</code>, kısa yanıt sınırı, iptal/zaman aşımı ve isteğe bağlı Bannerlord pencere görseliyle yanıt üretir.</p>
+            <h3>AI Advisor (Gemini Helium)</h3>
+            <p><code>IAdvisorProvider</code> arkasında doğrudan Google Gemini Developer API (<code>gemini-helium</code>, <code>GEMINI_API_KEY</code>, <code>thinkingLevel: LOW</code>), canlı kampanya bağlamı ve isteğe bağlı Bannerlord JPEG görseliyle yanıt üretir.</p>
           </article>
 
           <article class="feature-card">
@@ -366,9 +366,9 @@
                 <div class="arch-node">
                   <span class="arch-num">3</span>
                   <div class="arch-node__body">
-                    <strong>Ollama</strong>
-                    <span class="arch-meta">Local LLM · <code>qwen3.5:9b</code></span>
-                    <p><code>127.0.0.1:11434/api/chat</code> üzerinden kısa Türkçe tavsiye yanıtı üretir.</p>
+                    <strong>Gemini Helium</strong>
+                    <span class="arch-meta">IAdvisorProvider · <code>gemini-helium</code></span>
+                    <p>Doğrudan Google Gemini Developer API üzerinden bağlamlı Türkçe tavsiye yanıtı üretir (<code>x-goog-api-key</code>).</p>
                   </div>
                 </div>
 
@@ -618,14 +618,14 @@
             <p><code>ggml-small.bin</code> ile CPU üzerinde çevrimdışı Türkçe konuşma tanıma.</p>
           </article>
           <article class="tech-card">
-            <span class="tech-badge">LLM</span>
-            <h3>Ollama</h3>
-            <p>Yerel HTTP API (<code>127.0.0.1:11434</code>) ile model yaşam döngüsü ve GPU bellek yönetimi.</p>
+            <span class="tech-badge">API</span>
+            <h3>IAdvisorProvider</h3>
+            <p>Değiştirilebilir danışman arayüzü; mevcut sunum sağlayıcısı doğrudan Google Gemini Developer API'ye bağlanır.</p>
           </article>
           <article class="tech-card">
             <span class="tech-badge">AI</span>
-            <h3>Qwen3.5</h3>
-            <p><code>qwen3.5:9b</code> (<code>think: false</code>) ile kısa Türkçe metin ve isteğe bağlı ekran görseli analizi.</p>
+            <h3>Gemini Helium</h3>
+            <p><code>gemini-helium</code> (<code>thinkingLevel: LOW</code>, <code>maxOutputTokens: 2048</code>) ile bağlamlı Türkçe tavsiye ve isteğe bağlı ekran görseli analizi.</p>
           </article>
           <article class="tech-card">
             <span class="tech-badge">TTS</span>
@@ -660,7 +660,7 @@
             </div>
             <ul class="roadmap-list">
               <li>Yerel sesli asistan altyapısı (WPF, global F8 bas-konuş, odak kaybı ve pencere kimliği koruması).</li>
-              <li>Whisper.cpp, Ollama (<code>qwen3.5:9b</code>) ve Piper TTS entegrasyonları ile masaüstü testleri.</li>
+              <li>Whisper.cpp, Gemini Helium (<code>IAdvisorProvider</code>) ve Markdown temizlemeli Piper TTS entegrasyonları ile çevrimdışı testler.</li>
               <li>Bannerlord GameBridge başlangıç tanı modülü (<code>v0.2.0</code>, <code>rgl_log</code> kampanya özeti; oyun içi canlı test bekliyor).</li>
               <li>Paylaşılan snapshot sözleşmeleri (<code>CalradiaAI.Contracts</code>, şema v1 ve katı doğrulama).</li>
               <li>ASP.NET Core 10 yerel dashboard MVP (<code>127.0.0.1:5187</code>, 16 KiB limit, 10 sn güncellik takibi).</li>
@@ -678,7 +678,7 @@
               <li>GameBridge başlangıç modülünün gerçek Bannerlord <code>v1.4.8.119303</code> kurulumunda canlı doğrulanması.</li>
               <li>GameBridge üzerinden gerçek oyun verisinin yerel dashboard'a güvenli HTTP ile aktarılması.</li>
               <li>AI Advisor'ın doğrulanmış canlı oyun verisiyle bağlamlandırılması.</li>
-              <li>Dashboard üzerinden yerel Ollama asistanıyla doğrudan etkileşim.</li>
+              <li>Bannerlord içinde yerel Gauntlet arayüzüyle (Faz 8) doğrudan danışman etkileşimi.</li>
               <li>İleri oyun bağlamı (yerleşimler, diplomasi, erzak/moral) ve daha zengin asistan deneyimi.</li>
             </ul>
           </article>
@@ -734,7 +734,7 @@ cd calradia-ai</code></pre>
           <a class="doc-link-card" href="https://github.com/hzflora/calradia-ai#readme" target="_blank" rel="noopener noreferrer">
             <div>
               <strong>Ana README — Sesli Asistan &amp; Kurulum</strong>
-              <span>Ollama, Whisper.cpp, Piper modelleri ve F8 kullanım rehberi</span>
+              <span>Gemini Helium (`GEMINI_API_KEY`), Whisper.cpp, Piper modelleri ve F8 kullanım rehberi</span>
             </div>
             <span class="doc-link-card__arrow" aria-hidden="true">↗</span>
           </a>

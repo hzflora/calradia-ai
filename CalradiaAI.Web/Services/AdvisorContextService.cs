@@ -13,7 +13,7 @@ public interface IAdvisorContextService
 /// Read-only Web-side aggregator producing an atomic, single-snapshot <see cref="AdvisorContextEnvelope"/>
 /// from the existing <see cref="SnapshotStore"/>, <see cref="ILiveArmyAnalysisService"/>,
 /// <see cref="IGameDataMetadataProvider"/>, and <see cref="IStaticGameDataRetriever"/>.
-/// Never caches snapshots separately and never calls Ollama.
+/// Never caches snapshots separately and never calls any LLM provider directly.
 /// </summary>
 public sealed class AdvisorContextService : IAdvisorContextService
 {
