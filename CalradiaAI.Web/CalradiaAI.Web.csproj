@@ -7,9 +7,11 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="CalradiaAI.Web.Tests" />
+    <InternalsVisibleTo Include="CalradiaAI.GameBridge.Tests" />
     <ProjectReference Include="..\CalradiaAI.Advisor\CalradiaAI.Advisor.csproj" />
     <ProjectReference Include="..\CalradiaAI.Contracts\CalradiaAI.Contracts.csproj" />
     <ProjectReference Include="..\CalradiaAI.GameData\CalradiaAI.GameData.csproj" />
     <ProjectReference Include="..\CalradiaAI.Intelligence\CalradiaAI.Intelligence.csproj" />
+    <ProjectReference Include="..\CalradiaAI.Speech\CalradiaAI.Speech.csproj" />
   </ItemGroup>
 </Project>

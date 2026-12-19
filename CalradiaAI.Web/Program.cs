@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using CalradiaAI.Advisor.Models;
 using CalradiaAI.Advisor.Providers;
 using CalradiaAI.Contracts;
+using CalradiaAI.Speech;
 using CalradiaAI.Web.Hubs;
 using CalradiaAI.Web.Models;
 using CalradiaAI.Web.Services;
@@ -27,7 +28,8 @@ public static class WebDashboardApp
         string? contentRootOverride = null,
         IGameDataMetadataProvider? metadataProviderOverride = null,
         IGameDataRepositoryProvider? repositoryProviderOverride = null,
-        IAdvisorProvider? advisorProviderOverride = null)
+        IAdvisorProvider? advisorProviderOverride = null,
+        IVoiceSessionService? voiceSessionServiceOverride = null)
     {
         var webOptions = new WebApplicationOptions
         {
@@ -92,6 +94,22 @@ public static class WebDashboardApp
             builder.Services.AddSingleton<IAdvisorProvider>(_ => new GeminiHeliumAdvisor(new GeminiAdvisorOptions()));
         }
         builder.Services.AddSingleton<IInGameAdvisorService, InGameAdvisorService>();
+        if (voiceSessionServiceOverride is not null)
+        {
+            builder.Services.AddSingleton(voiceSessionServiceOverride);
+        }
+        else
+        {
+            var speechSettings = SpeechAssetLocator.LoadForCompanion(
+                contentRootOverride ?? builder.Environment.ContentRootPath);
+            builder.Services.AddSingleton(speechSettings);
+            builder.Services.AddSingleton<SpeechServices>();
+            builder.Services.AddSingleton<ISpeechTranscriber>(sp => sp.GetRequiredService<SpeechServices>());
+            builder.Services.AddSingleton<ISpeechSynthesizer>(sp => sp.GetRequiredService<SpeechServices>());
+            builder.Services.AddSingleton<IAudioPlayer>(sp => sp.GetRequiredService<SpeechServices>());
+            builder.Services.AddSingleton<IAudioCaptureFactory, NAudioCaptureFactory>();
+            builder.Services.AddSingleton<IVoiceSessionService, VoiceSessionService>();
+        }
         builder.Services.AddHostedService<StalenessMonitorService>();
         builder.Services.AddSignalR().AddJsonProtocol(protocol =>
         {
@@ -101,6 +119,17 @@ public static class WebDashboardApp
         });
 
         var app = builder.Build();
+
+        app.Lifetime.ApplicationStopping.Register(() =>
+        {
+            try
+            {
+                app.Services.GetService<IVoiceSessionService>()?.Dispose();
+            }
+            catch
+            {
+            }
+        });
 
         // Enforce loopback-only access and block DNS rebinding or cross-origin requests.
         app.Use(async (context, next) =>
@@ -425,6 +454,225 @@ public static class WebDashboardApp
             httpContext.Response.Headers.CacheControl = "no-store";
             inGameAdvisorService.ClearHistory();
             return Results.Ok(new { cleared = true });
+        });
+
+        const int maxVoiceControlBodyBytes = 4096;
+
+        app.MapGet("/api/voice/status", (
+            HttpContext httpContext,
+            IVoiceSessionService voiceSessionService) =>
+        {
+            httpContext.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(voiceSessionService.GetStatus());
+        });
+
+        app.MapPost("/api/voice/start", async (
+            HttpContext httpContext,
+            IVoiceSessionService voiceSessionService,
+            CancellationToken cancellationToken) =>
+        {
+            httpContext.Response.Headers.CacheControl = "no-store";
+
+            var bodySizeFeature = httpContext.Features.Get<IHttpMaxRequestBodySizeFeature>();
+            if (bodySizeFeature is { IsReadOnly: false })
+            {
+                bodySizeFeature.MaxRequestBodySize = maxVoiceControlBodyBytes;
+            }
+
+            if (httpContext.Request.ContentLength is > maxVoiceControlBodyBytes)
+            {
+                httpContext.Response.Headers.Connection = "close";
+                return Results.Json(
+                    new { accepted = false, errorMessageTr = $"İstek gövdesi {maxVoiceControlBodyBytes} baytı aşamaz." },
+                    statusCode: StatusCodes.Status413PayloadTooLarge);
+            }
+
+            byte[] payload;
+            try
+            {
+                var (bytes, tooLarge) = await ReadBoundedBodyAsync(
+                    httpContext.Request.Body,
+                    maxVoiceControlBodyBytes,
+                    cancellationToken);
+
+                if (tooLarge)
+                {
+                    httpContext.Response.Headers.Connection = "close";
+                    return Results.Json(
+                        new { accepted = false, errorMessageTr = $"İstek gövdesi {maxVoiceControlBodyBytes} baytı aşamaz." },
+                        statusCode: StatusCodes.Status413PayloadTooLarge);
+                }
+
+                payload = bytes;
+            }
+            catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
+            {
+                httpContext.Response.Headers.Connection = "close";
+                return Results.Json(
+                    new { accepted = false, errorMessageTr = $"İstek gövdesi {maxVoiceControlBodyBytes} baytı aşamaz." },
+                    statusCode: StatusCodes.Status413PayloadTooLarge);
+            }
+
+            var useCampaignContext = true;
+            var speakAnswer = true;
+            int? maxDurationSeconds = null;
+
+            if (payload.Length > 0)
+            {
+                string jsonText;
+                try
+                {
+                    var strictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+                    jsonText = strictUtf8.GetString(payload);
+                }
+                catch (DecoderFallbackException)
+                {
+                    return Results.BadRequest(new { accepted = false, errorMessageTr = "İstek geçerli UTF-8 biçiminde olmalıdır." });
+                }
+
+                try
+                {
+                    using var doc = JsonDocument.Parse(jsonText);
+                    if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                    {
+                        return Results.BadRequest(new { accepted = false, errorMessageTr = "İstek gövdesi JSON nesnesi olmalıdır." });
+                    }
+
+                    if (doc.RootElement.TryGetProperty("useCampaignContext", out var ctxProp))
+                    {
+                        if (ctxProp.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                        {
+                            return Results.BadRequest(new { accepted = false, errorMessageTr = "useCampaignContext alanı mantıksal (true/false) olmalıdır." });
+                        }
+                        useCampaignContext = ctxProp.GetBoolean();
+                    }
+
+                    if (doc.RootElement.TryGetProperty("speakAnswer", out var speakProp))
+                    {
+                        if (speakProp.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                        {
+                            return Results.BadRequest(new { accepted = false, errorMessageTr = "speakAnswer alanı mantıksal (true/false) olmalıdır." });
+                        }
+                        speakAnswer = speakProp.GetBoolean();
+                    }
+
+                    if (doc.RootElement.TryGetProperty("maxDurationSeconds", out var maxProp) &&
+                        maxProp.ValueKind != JsonValueKind.Null)
+                    {
+                        if (maxProp.ValueKind != JsonValueKind.Number || !maxProp.TryGetInt32(out var parsedMax))
+                        {
+                            return Results.BadRequest(new { accepted = false, errorMessageTr = "maxDurationSeconds alanı tam sayı olmalıdır." });
+                        }
+                        maxDurationSeconds = parsedMax;
+                    }
+                }
+                catch (JsonException)
+                {
+                    return Results.BadRequest(new { accepted = false, errorMessageTr = "JSON isteği okunamadı." });
+                }
+            }
+
+            var response = voiceSessionService.StartRecording(
+                new VoiceStartRequest(useCampaignContext, speakAnswer, maxDurationSeconds));
+            return Results.Ok(response);
+        });
+
+        app.MapPost("/api/voice/stop", async (
+            HttpContext httpContext,
+            IVoiceSessionService voiceSessionService,
+            CancellationToken cancellationToken) =>
+        {
+            httpContext.Response.Headers.CacheControl = "no-store";
+
+            var bodySizeFeature = httpContext.Features.Get<IHttpMaxRequestBodySizeFeature>();
+            if (bodySizeFeature is { IsReadOnly: false })
+            {
+                bodySizeFeature.MaxRequestBodySize = maxVoiceControlBodyBytes;
+            }
+
+            if (httpContext.Request.ContentLength is > maxVoiceControlBodyBytes)
+            {
+                httpContext.Response.Headers.Connection = "close";
+                return Results.Json(
+                    new { accepted = false, errorMessageTr = $"İstek gövdesi {maxVoiceControlBodyBytes} baytı aşamaz." },
+                    statusCode: StatusCodes.Status413PayloadTooLarge);
+            }
+
+            byte[] payload;
+            try
+            {
+                var (bytes, tooLarge) = await ReadBoundedBodyAsync(
+                    httpContext.Request.Body,
+                    maxVoiceControlBodyBytes,
+                    cancellationToken);
+
+                if (tooLarge)
+                {
+                    httpContext.Response.Headers.Connection = "close";
+                    return Results.Json(
+                        new { accepted = false, errorMessageTr = $"İstek gövdesi {maxVoiceControlBodyBytes} baytı aşamaz." },
+                        statusCode: StatusCodes.Status413PayloadTooLarge);
+                }
+
+                payload = bytes;
+            }
+            catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
+            {
+                httpContext.Response.Headers.Connection = "close";
+                return Results.Json(
+                    new { accepted = false, errorMessageTr = $"İstek gövdesi {maxVoiceControlBodyBytes} baytı aşamaz." },
+                    statusCode: StatusCodes.Status413PayloadTooLarge);
+            }
+
+            string? sessionId = null;
+            if (payload.Length > 0)
+            {
+                string jsonText;
+                try
+                {
+                    var strictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+                    jsonText = strictUtf8.GetString(payload);
+                }
+                catch (DecoderFallbackException)
+                {
+                    return Results.BadRequest(new { accepted = false, errorMessageTr = "İstek geçerli UTF-8 biçiminde olmalıdır." });
+                }
+
+                try
+                {
+                    using var doc = JsonDocument.Parse(jsonText);
+                    if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                    {
+                        return Results.BadRequest(new { accepted = false, errorMessageTr = "İstek gövdesi JSON nesnesi olmalıdır." });
+                    }
+
+                    if (doc.RootElement.TryGetProperty("sessionId", out var sessionProp) &&
+                        sessionProp.ValueKind != JsonValueKind.Null)
+                    {
+                        if (sessionProp.ValueKind != JsonValueKind.String)
+                        {
+                            return Results.BadRequest(new { accepted = false, errorMessageTr = "sessionId alanı metin olmalıdır." });
+                        }
+                        sessionId = sessionProp.GetString();
+                    }
+                }
+                catch (JsonException)
+                {
+                    return Results.BadRequest(new { accepted = false, errorMessageTr = "JSON isteği okunamadı." });
+                }
+            }
+
+            var response = await voiceSessionService.StopRecordingAsync(sessionId);
+            return Results.Ok(response);
+        });
+
+        app.MapPost("/api/voice/cancel", async (
+            HttpContext httpContext,
+            IVoiceSessionService voiceSessionService) =>
+        {
+            httpContext.Response.Headers.CacheControl = "no-store";
+            var response = await voiceSessionService.CancelAsync();
+            return Results.Ok(response);
         });
 
         app.MapPost("/api/snapshots", async (
