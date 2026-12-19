@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace CalradiaAI.Services;
+namespace CalradiaAI.Speech;
 
 public sealed record MicrophoneDeviceInfo(int Index, string Name, int Channels);
 
@@ -18,6 +18,11 @@ public static class MicrophoneCatalog
 {
     public static IReadOnlyList<MicrophoneDeviceInfo> EnumerateCaptureDevices()
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            return Array.Empty<MicrophoneDeviceInfo>();
+        }
+
         var count = (int)waveInGetNumDevs();
         if (count <= 0)
         {

@@ -5,7 +5,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
-namespace CalradiaAI.Services;
+namespace CalradiaAI.Speech;
 
 public sealed record WhisperBackendReport(
     IReadOnlyList<string> CpuBackends,
@@ -58,29 +58,50 @@ public sealed record WhisperArgumentBuildResult(
     string? VadFallbackNote,
     bool CpuOnlyMode);
 
-public sealed partial class SpeechServices(LocalSettings config)
+public interface ISpeechTranscriber
+{
+    bool IsWhisperAvailable { get; }
+    string? LastVadFallbackNote { get; }
+    Task<string> TranscribeAsync(string wavPath, CancellationToken cancellationToken = default);
+}
+
+public interface ISpeechSynthesizer
+{
+    bool IsPiperAvailable { get; }
+    Task SynthesizeAsync(string text, string wavePath, CancellationToken cancellationToken = default);
+}
+
+public interface IAudioPlayer
+{
+    Task PlayAsync(string wavePath, CancellationToken cancellationToken = default);
+}
+
+public sealed partial class SpeechServices(SpeechSettings config)
+    : ISpeechTranscriber, ISpeechSynthesizer, IAudioPlayer
 {
     public const int MaxWhisperPromptLength = 400;
 
-    public bool IsWhisperAvailable =>
-        File.Exists(LocalSettings.FullPath(config.WhisperExe)) &&
-        File.Exists(LocalSettings.FullPath(config.WhisperModel));
+    public SpeechSettings Settings => config;
+
+    public bool IsWhisperExeAvailable => File.Exists(config.ResolvePath(config.WhisperExe));
+    public bool IsWhisperModelAvailable => File.Exists(config.ResolvePath(config.WhisperModel));
+    public bool IsWhisperAvailable => IsWhisperExeAvailable && IsWhisperModelAvailable;
 
     public bool IsPiperAvailable =>
-        File.Exists(LocalSettings.FullPath(config.PiperExe)) &&
-        File.Exists(LocalSettings.FullPath(config.PiperVoice)) &&
-        File.Exists(LocalSettings.FullPath(config.PiperVoice) + ".json");
+        File.Exists(config.ResolvePath(config.PiperExe)) &&
+        File.Exists(config.ResolvePath(config.PiperVoice)) &&
+        File.Exists(config.ResolvePath(config.PiperVoice) + ".json");
 
     public string? LastVadFallbackNote { get; private set; }
 
     public async Task<string> TranscribeAsync(string wavPath, CancellationToken cancellationToken = default)
     {
         if (!IsWhisperAvailable)
-            throw new FileNotFoundException("Whisper veya Türkçe model dosyası eksik. README'deki kurulumu kontrol et.");
+            throw new FileNotFoundException("Whisper modeli bulunamadı.");
 
         using var output = new TemporaryFile("stt", ".txt");
         var prefix = Path.ChangeExtension(output.Path, null);
-        var executable = LocalSettings.FullPath(config.WhisperExe);
+        var executable = config.ResolvePath(config.WhisperExe);
         var built = BuildWhisperArguments(config, wavPath, prefix);
         LastVadFallbackNote = built.VadFallbackNote;
 
@@ -95,7 +116,7 @@ public sealed partial class SpeechServices(LocalSettings config)
     }
 
     public static WhisperArgumentBuildResult BuildWhisperArguments(
-        LocalSettings settings,
+        SpeechSettings settings,
         string wavPath,
         string outputPrefix,
         string? modelPathOverride = null,
@@ -110,8 +131,8 @@ public sealed partial class SpeechServices(LocalSettings config)
         ArgumentNullException.ThrowIfNull(settings);
 
         var modelPath = string.IsNullOrWhiteSpace(modelPathOverride)
-            ? LocalSettings.FullPath(settings.WhisperModel)
-            : LocalSettings.FullPath(modelPathOverride);
+            ? settings.ResolvePath(settings.WhisperModel)
+            : settings.ResolvePath(modelPathOverride);
 
         var language = string.IsNullOrWhiteSpace(settings.WhisperLanguage) ? "tr" : settings.WhisperLanguage.Trim();
         var threads = Math.Clamp(settings.WhisperThreads <= 0 ? 6 : settings.WhisperThreads, 1, 32);
@@ -173,7 +194,7 @@ public sealed partial class SpeechServices(LocalSettings config)
         if (wantVad)
         {
             var vadModelSetting = settings.WhisperVadModel?.Trim();
-            var vadModelPath = string.IsNullOrWhiteSpace(vadModelSetting) ? null : LocalSettings.FullPath(vadModelSetting);
+            var vadModelPath = string.IsNullOrWhiteSpace(vadModelSetting) ? null : settings.ResolvePath(vadModelSetting);
             if (!string.IsNullOrWhiteSpace(vadModelPath) && File.Exists(vadModelPath))
             {
                 var vadThreshold = Math.Clamp(settings.WhisperVadThreshold, 0.05, 0.95);
@@ -207,9 +228,9 @@ public sealed partial class SpeechServices(LocalSettings config)
             CpuOnlyMode: !useGpu);
     }
 
-    public static WhisperBackendReport DetectWhisperBackends(string whisperExePath)
+    public static WhisperBackendReport DetectWhisperBackends(string whisperExePath, string? baseDirectory = null)
     {
-        var dir = Path.GetDirectoryName(LocalSettings.FullPath(whisperExePath));
+        var dir = Path.GetDirectoryName(SpeechSettings.ResolvePath(whisperExePath, baseDirectory));
         if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
         {
             return new WhisperBackendReport(Array.Empty<string>(), Array.Empty<string>());
@@ -243,9 +264,10 @@ public sealed partial class SpeechServices(LocalSettings config)
     public static WhisperModelIntegrityResult ValidateModelIntegrity(
         string filePath,
         string? expectedSha256 = null,
-        long? expectedSizeBytes = null)
+        long? expectedSizeBytes = null,
+        string? baseDirectory = null)
     {
-        var resolved = LocalSettings.FullPath(filePath);
+        var resolved = SpeechSettings.ResolvePath(filePath, baseDirectory);
         if (!File.Exists(resolved))
         {
             return new WhisperModelIntegrityResult(false, null, null, null, null);
@@ -261,7 +283,7 @@ public sealed partial class SpeechServices(LocalSettings config)
         return new WhisperModelIntegrityResult(true, info.Length, sha, sizeOk, shaOk);
     }
 
-    internal static string CleanTranscript(string text)
+    public static string CleanTranscript(string text)
     {
         var words = SoundMarkers().Replace(text, "").Trim();
         return words.Any(char.IsLetterOrDigit) ? words : "";
@@ -273,19 +295,22 @@ public sealed partial class SpeechServices(LocalSettings config)
     public async Task SynthesizeAsync(string text, string wavePath, CancellationToken cancellationToken = default)
     {
         if (!IsPiperAvailable)
-            throw new FileNotFoundException("Piper, Türkçe ses modeli veya model ayarı eksik. README'deki kurulumu kontrol et.");
+            throw new FileNotFoundException("Piper kullanılamıyor.");
 
         var spokenText = SpeechTextFormatter.FormatForSpeech(text);
         if (string.IsNullOrWhiteSpace(spokenText))
             throw new InvalidOperationException("Seslendirilecek geçerli metin bulunamadı.");
 
-        var executable = LocalSettings.FullPath(config.PiperExe);
+        var executable = config.ResolvePath(config.PiperExe);
         var start = new ProcessStartInfo(executable) { WorkingDirectory = Path.GetDirectoryName(executable)! };
-        foreach (var arg in new[] { "--model", LocalSettings.FullPath(config.PiperVoice), "--output_file", wavePath })
+        foreach (var arg in new[] { "--model", config.ResolvePath(config.PiperVoice), "--output_file", wavePath })
             start.ArgumentList.Add(arg);
         await ProcessRunner.RunAsync(start, spokenText, cancellationToken).ConfigureAwait(false);
         if (!File.Exists(wavePath)) throw new InvalidDataException("Piper ses dosyası oluşturmadı.");
     }
+
+    Task IAudioPlayer.PlayAsync(string wavePath, CancellationToken cancellationToken) =>
+        PlayAsync(wavePath, cancellationToken);
 
     public static async Task PlayAsync(string wavePath, CancellationToken cancellationToken = default)
     {

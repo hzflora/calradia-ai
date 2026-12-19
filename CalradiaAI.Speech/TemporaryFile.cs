@@ -1,8 +1,8 @@
 using System.IO;
 
-namespace CalradiaAI.Services;
+namespace CalradiaAI.Speech;
 
-internal sealed class TemporaryFile(string kind, string extension) : IDisposable
+public sealed class TemporaryFile(string kind, string extension) : IDisposable
 {
     public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(),
         $"calradia-{kind}-{Guid.NewGuid():N}{extension}");

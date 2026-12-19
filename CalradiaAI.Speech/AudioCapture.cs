@@ -1,9 +1,31 @@
 using NAudio.Wave;
 using System.IO;
 
-namespace CalradiaAI.Services;
+namespace CalradiaAI.Speech;
 
-internal sealed class AudioCapture : IDisposable
+public interface IAudioCaptureSession : IDisposable
+{
+    Task<Exception?> Stopped { get; }
+    void Start();
+    Task<PcmSpeechDetector> StopAsync();
+}
+
+public interface IAudioCaptureFactory
+{
+    SelectedMicrophoneStatus DescribeSelectedDevice(int configuredIndex);
+    IAudioCaptureSession Create(string outputWavPath, int deviceNumber);
+}
+
+public sealed class NAudioCaptureFactory : IAudioCaptureFactory
+{
+    public SelectedMicrophoneStatus DescribeSelectedDevice(int configuredIndex) =>
+        MicrophoneCatalog.DescribeSelectedDevice(configuredIndex);
+
+    public IAudioCaptureSession Create(string outputWavPath, int deviceNumber) =>
+        new AudioCapture(outputWavPath, deviceNumber);
+}
+
+public sealed class AudioCapture : IAudioCaptureSession
 {
     private const int SampleRate = 16000;
     private readonly WaveInEvent _input;
@@ -15,7 +37,6 @@ internal sealed class AudioCapture : IDisposable
 
     public AudioCapture(string path, int deviceNumber)
     {
-        // Created on a worker so NAudio doesn't post recording callbacks to WPF.
         _input = new WaveInEvent
         {
             DeviceNumber = deviceNumber,

@@ -1,15 +1,14 @@
 using System.Buffers.Binary;
 using System.Globalization;
 
-namespace CalradiaAI.Services;
+namespace CalradiaAI.Speech;
 
-internal sealed class PcmSpeechDetector
+public sealed class PcmSpeechDetector
 {
     public const int DefaultSampleRate = 16000;
     private const int AudibleSampleThreshold = 160;
     private const int ClippedSampleThreshold = 32760;
 
-    // Lightweight signal & capture diagnostics for 16 kHz mono 16-bit PCM.
     private int _audibleSamples;
     private int _clippedSamples;
     private int _peakAbsSample;

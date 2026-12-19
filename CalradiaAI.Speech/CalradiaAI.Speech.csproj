@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="CalradiaAI" />
+    <InternalsVisibleTo Include="CalradiaAI.Tests" />
+    <InternalsVisibleTo Include="CalradiaAI.Web" />
+    <InternalsVisibleTo Include="CalradiaAI.Web.Tests" />
+    <InternalsVisibleTo Include="CalradiaAI.GameBridge.Tests" />
+    <PackageReference Include="NAudio" Version="2.2.1" />
+  </ItemGroup>
+</Project>

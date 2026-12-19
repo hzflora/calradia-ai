@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Text;
 
-namespace CalradiaAI.Services;
+namespace CalradiaAI.Speech;
 
 public static class ProcessRunner
 {

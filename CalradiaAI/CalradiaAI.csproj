@@ -11,7 +11,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="CalradiaAI.Tests" />
     <ProjectReference Include="..\CalradiaAI.Advisor\CalradiaAI.Advisor.csproj" />
-    <PackageReference Include="NAudio" Version="2.2.1" />
+    <ProjectReference Include="..\CalradiaAI.Speech\CalradiaAI.Speech.csproj" />
     <None Update="settings.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="models\**" CopyToOutputDirectory="PreserveNewest" />
     <None Update="tools\**" CopyToOutputDirectory="PreserveNewest" />

@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json;
 using CalradiaAI.Advisor.Providers;
+using CalradiaAI.Speech;
 
 namespace CalradiaAI.Services;
 
@@ -38,6 +39,31 @@ public sealed class LocalSettings
         ThinkingLevel = GeminiThinkingLevel,
         TimeoutSeconds = GeminiTimeoutSeconds,
         MaxOutputTokens = GeminiMaxOutputTokens
+    };
+
+    public SpeechSettings ToSpeechSettings(string? baseDirectory = null) => new()
+    {
+        BaseDirectory = string.IsNullOrWhiteSpace(baseDirectory) ? AppContext.BaseDirectory : baseDirectory,
+        WhisperExe = WhisperExe,
+        WhisperModel = WhisperModel,
+        WhisperLanguage = WhisperLanguage,
+        WhisperThreads = WhisperThreads,
+        WhisperUseGpu = WhisperUseGpu,
+        WhisperBeamSize = WhisperBeamSize,
+        WhisperBestOf = WhisperBestOf,
+        WhisperNoSpeechThreshold = WhisperNoSpeechThreshold,
+        WhisperPrompt = WhisperPrompt,
+        WhisperCarryInitialPrompt = WhisperCarryInitialPrompt,
+        WhisperEnableVad = WhisperEnableVad,
+        WhisperVadModel = WhisperVadModel,
+        WhisperVadThreshold = WhisperVadThreshold,
+        WhisperVadMinSpeechMs = WhisperVadMinSpeechMs,
+        WhisperVadMinSilenceMs = WhisperVadMinSilenceMs,
+        WhisperVadSpeechPadMs = WhisperVadSpeechPadMs,
+        PiperExe = PiperExe,
+        PiperVoice = PiperVoice,
+        MicDeviceNumber = MicDeviceNumber,
+        MaxSpeechSeconds = MaxSpeechSeconds
     };
 
     public static LocalSettings Load()

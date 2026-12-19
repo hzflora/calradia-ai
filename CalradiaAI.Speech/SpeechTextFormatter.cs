@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace CalradiaAI.Services;
+namespace CalradiaAI.Speech;
 
 /// <summary>
 /// Deterministic formatter that converts Markdown-formatted assistant answers into clean,
@@ -17,11 +17,9 @@ public static partial class SpeechTextFormatter
             return string.Empty;
         }
 
-        // Normalize line endings first.
         var normalized = markdown.Replace("\r\n", "\n", StringComparison.Ordinal)
                                  .Replace('\r', '\n');
 
-        // Remove fenced code block delimiters (```lang ... ```) while keeping inner readable text.
         normalized = CodeFenceLineRegex().Replace(normalized, string.Empty);
 
         var rawLines = normalized.Split('\n');
@@ -35,19 +33,16 @@ public static partial class SpeechTextFormatter
                 continue;
             }
 
-            // Skip horizontal rules (---, ***, ___).
             if (HorizontalRuleRegex().IsMatch(line))
             {
                 continue;
             }
 
-            // Skip Markdown table separator rows (|---|---|).
             if (TableSeparatorRowRegex().IsMatch(line))
             {
                 continue;
             }
 
-            // Strip leading blockquote markers (>).
             line = BlockquotePrefixRegex().Replace(line, string.Empty).Trim();
             if (line.Length == 0)
             {
@@ -56,7 +51,6 @@ public static partial class SpeechTextFormatter
 
             var isHeadingOrList = false;
 
-            // Convert Markdown table data rows (| a | b |) into comma-separated spoken clauses.
             if (line.Contains('|', StringComparison.Ordinal))
             {
                 var tableRow = TryFormatTableRow(line);
@@ -67,27 +61,23 @@ public static partial class SpeechTextFormatter
                 }
             }
 
-            // Strip ATX headings (#, ##, ### ...).
             if (HeadingPrefixRegex().IsMatch(line))
             {
                 line = HeadingPrefixRegex().Replace(line, string.Empty).Trim();
                 line = TrailingHeadingHashesRegex().Replace(line, string.Empty).Trim();
                 isHeadingOrList = true;
             }
-            // Strip unordered list bullets (-, *, +).
             else if (UnorderedListPrefixRegex().IsMatch(line))
             {
                 line = UnorderedListPrefixRegex().Replace(line, string.Empty).Trim();
                 isHeadingOrList = true;
             }
-            // Strip ordered list markers (1., 2), etc.) so Piper doesn't read awkward list punctuation.
             else if (OrderedListPrefixRegex().IsMatch(line))
             {
                 line = OrderedListPrefixRegex().Replace(line, string.Empty).Trim();
                 isHeadingOrList = true;
             }
 
-            // Clean inline Markdown syntax while preserving inner text and snake_case identifiers.
             line = CleanInlineMarkdown(line);
             line = CollapseWhitespace(line);
 
@@ -96,7 +86,6 @@ public static partial class SpeechTextFormatter
                 continue;
             }
 
-            // Ensure headings, table rows, and list items end with a natural spoken pause.
             if (isHeadingOrList && !EndsWithSentencePunctuation(line))
             {
                 line += ".";
@@ -131,18 +120,10 @@ public static partial class SpeechTextFormatter
 
     private static string CleanInlineMarkdown(string text)
     {
-        // Images: ![alt](url) -> alt
         text = ImageRegex().Replace(text, "$1");
-
-        // Links: [label](url) -> label
         text = LinkRegex().Replace(text, "$1");
-
-        // Inline code: `content` -> content (also handles double-backticks ``content``)
         text = DoubleBacktickCodeRegex().Replace(text, "$1");
         text = SingleBacktickCodeRegex().Replace(text, "$1");
-
-        // Bold + italic / Bold / Italic / Strikethrough.
-        // Underscore emphasis requires non-word boundaries so snake_case IDs like mountain_bandits_raider remain intact.
         text = BoldItalicAsteriskRegex().Replace(text, "$1");
         text = BoldAsteriskRegex().Replace(text, "$1");
         text = BoldUnderscoreRegex().Replace(text, "$1$2$3");
@@ -150,17 +131,12 @@ public static partial class SpeechTextFormatter
         text = ItalicUnderscoreRegex().Replace(text, "$1$2$3");
         text = StrikethroughRegex().Replace(text, "$1");
 
-        // Remove any leftover stray unclosed bold/backtick markers without touching math/punctuation unnecessarily.
         text = text.Replace("**", string.Empty, StringComparison.Ordinal)
                    .Replace("~~", string.Empty, StringComparison.Ordinal)
                    .Replace("`", string.Empty, StringComparison.Ordinal);
 
-        // Remove standalone stray asterisk markers around words (e.g., unmatched *word or word*).
         text = StrayAsteriskRegex().Replace(text, " ");
-
-        // Unescape Markdown backslash escapes (\*, \_, \[, \], \#).
         text = EscapedMarkdownCharRegex().Replace(text, "$1");
-
         return text;
     }
 

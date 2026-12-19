@@ -3,7 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 
-namespace CalradiaAI.Services;
+namespace CalradiaAI.Speech;
 
 public sealed record SpeechAccuracyMetrics(
     string NormalizedReference,
@@ -40,11 +40,6 @@ public static class SpeechMetrics
 {
     private static readonly CultureInfo TurkishCulture = CultureInfo.GetCultureInfo("tr-TR");
 
-    /// <summary>
-    /// Normalizes Turkish text for fair WER/CER scoring: lowercases using tr-TR,
-    /// strips punctuation while preserving Turkish letters (çğıöşü) and digits,
-    /// and collapses whitespace.
-    /// </summary>
     public static string NormalizeTurkishForScoring(string? text)
     {
         if (string.IsNullOrWhiteSpace(text))
@@ -128,11 +123,6 @@ public static class SpeechMetrics
     }
 }
 
-/// <summary>
-/// Offline local speech benchmark harness that compares whisper.cpp models, prompts,
-/// decoding settings, and optional VAD/GPU modes against the exact same WAV file
-/// without modifying the original WAV or calling any external service.
-/// </summary>
 public static class SpeechBenchmarkRunner
 {
     public static IReadOnlyList<SpeechBenchmarkConfig> BuildDefaultComparisonSuite(
@@ -169,7 +159,7 @@ public static class SpeechBenchmarkRunner
     }
 
     public static async Task<IReadOnlyList<SpeechBenchmarkEntryResult>> RunAsync(
-        LocalSettings baseSettings,
+        SpeechSettings baseSettings,
         string wavPath,
         IReadOnlyList<SpeechBenchmarkConfig> configs,
         string? referenceTranscript = null,
@@ -180,20 +170,20 @@ public static class SpeechBenchmarkRunner
             throw new FileNotFoundException($"WAV dosyası bulunamadı: {wavPath}", wavPath);
         }
 
-        var exePath = LocalSettings.FullPath(baseSettings.WhisperExe);
+        var exePath = baseSettings.ResolvePath(baseSettings.WhisperExe);
         if (!File.Exists(exePath))
         {
             throw new FileNotFoundException($"whisper-cli.exe bulunamadı: {exePath}", exePath);
         }
 
-        var backends = SpeechServices.DetectWhisperBackends(exePath);
+        var backends = SpeechServices.DetectWhisperBackends(exePath, baseSettings.BaseDirectory);
         var shaCache = new Dictionary<string, (long Size, string Sha256)>(StringComparer.OrdinalIgnoreCase);
         var results = new List<SpeechBenchmarkEntryResult>(configs.Count);
 
         foreach (var cfg in configs)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var modelPath = LocalSettings.FullPath(cfg.ModelPath);
+            var modelPath = baseSettings.ResolvePath(cfg.ModelPath);
             var modelName = Path.GetFileName(modelPath);
 
             if (!File.Exists(modelPath))

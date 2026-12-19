@@ -9,6 +9,7 @@ using CalradiaAI.Advisor.Prompting;
 using CalradiaAI.Advisor.Providers;
 using CalradiaAI.Advisor.Serialization;
 using CalradiaAI.Services;
+using CalradiaAI.Speech;
 
 if (args.Contains("--child"))
 {
@@ -81,7 +82,7 @@ if (args.Contains("--local"))
     defaults.WhisperModel = Path.Combine(project, defaults.WhisperModel);
     defaults.PiperExe = Path.Combine(project, defaults.PiperExe);
     defaults.PiperVoice = Path.Combine(project, defaults.PiperVoice);
-    var speech = new SpeechServices(defaults);
+    var speech = new SpeechServices(defaults.ToSpeechSettings());
     await Measure("Piper", async () =>
     {
         await speech.SynthesizeAsync("Merhaba. Bugün hava çok güzel.", wav.Path);
@@ -734,7 +735,7 @@ static Task CheckWhisperConfigBackendsIntegrityAndMetrics()
     Require(!defaults.ReviewTranscriptionBeforeSend, "Varsayılan ReviewTranscriptionBeforeSend false olmalıdır.");
 
     // 1. Default CLI arguments: CPU-only (-ng), Turkish (-l tr), no prompt, no VAD
-    var builtDefault = SpeechServices.BuildWhisperArguments(defaults, "sample.wav", "out_prefix");
+    var builtDefault = SpeechServices.BuildWhisperArguments(defaults.ToSpeechSettings(), "sample.wav", "out_prefix");
     Require(builtDefault.CpuOnlyMode && builtDefault.Arguments.Contains("-ng"), "CPU-only -ng bayrağı eksik.");
     Require(HasPair(builtDefault.Arguments, "-l", "tr"), "Türkçe -l tr eksik.");
     Require(HasPair(builtDefault.Arguments, "-t", "6"), "Varsayılan 6 iş parçacığı eksik.");
@@ -752,7 +753,7 @@ static Task CheckWhisperConfigBackendsIntegrityAndMetrics()
         WhisperEnableVad = true,
         WhisperVadModel = "models/nonexistent_silero_vad.bin"
     };
-    var builtMissingVad = SpeechServices.BuildWhisperArguments(custom, "sample.wav", "out_prefix");
+    var builtMissingVad = SpeechServices.BuildWhisperArguments(custom.ToSpeechSettings(), "sample.wav", "out_prefix");
     Require(builtMissingVad.Arguments.Any(a => a.EndsWith("ggml-large-v3-turbo-q5_0.bin", StringComparison.OrdinalIgnoreCase)),
         "Aday model yolu argümana yansımadı.");
     Require(HasPair(builtMissingVad.Arguments, "--prompt", WhisperModelCatalog.ShortTurkishDomainPrompt), "Domain prompt eklenmedi.");
@@ -765,7 +766,7 @@ static Task CheckWhisperConfigBackendsIntegrityAndMetrics()
     using var fakeVad = new TemporaryFile("vad", ".bin");
     File.WriteAllBytes(fakeVad.Path, [1, 2, 3, 4]);
     custom.WhisperVadModel = fakeVad.Path;
-    var builtWithVad = SpeechServices.BuildWhisperArguments(custom, "sample.wav", "out_prefix");
+    var builtWithVad = SpeechServices.BuildWhisperArguments(custom.ToSpeechSettings(), "sample.wav", "out_prefix");
     Require(builtWithVad.VadApplied && builtWithVad.Arguments.Contains("--vad") &&
             HasPair(builtWithVad.Arguments, "-vm", fakeVad.Path) &&
             HasPair(builtWithVad.Arguments, "-vt", "0.50") &&
@@ -954,7 +955,7 @@ static async Task RunSpeechBenchmarkCliAsync(string[] cliArgs)
     }
 
     var suite = SpeechBenchmarkRunner.BuildDefaultComparisonSuite(projectDir, vadModel, includeGpu);
-    var results = await SpeechBenchmarkRunner.RunAsync(settings, wavPath, suite, reference);
+    var results = await SpeechBenchmarkRunner.RunAsync(settings.ToSpeechSettings(), wavPath, suite, reference);
 
     foreach (var r in results)
     {
