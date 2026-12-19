@@ -58,10 +58,48 @@ public sealed record WhisperArgumentBuildResult(
     string? VadFallbackNote,
     bool CpuOnlyMode);
 
+public enum WhisperAvailabilityCode
+{
+    Ready,
+    ExecutableMissing,
+    ModelMissing,
+    InvalidConfiguration
+}
+
+public enum PiperAvailabilityCode
+{
+    Ready,
+    ExecutableMissing,
+    ModelMissing,
+    ModelConfigMissing,
+    InvalidConfiguration
+}
+
+public sealed record SpeechAvailabilitySnapshot(
+    string ResolvedSpeechRoot,
+    WhisperAvailabilityCode WhisperCode,
+    string WhisperStatusTr,
+    string WhisperExePath,
+    bool WhisperExeExists,
+    string WhisperModelPath,
+    bool WhisperModelExists,
+    PiperAvailabilityCode PiperCode,
+    string PiperStatusTr,
+    string PiperExePath,
+    bool PiperExeExists,
+    string PiperVoicePath,
+    bool PiperVoiceExists,
+    bool PiperVoiceConfigExists)
+{
+    public bool IsWhisperReady => WhisperCode == WhisperAvailabilityCode.Ready;
+    public bool IsPiperReady => PiperCode == PiperAvailabilityCode.Ready;
+}
+
 public interface ISpeechTranscriber
 {
     bool IsWhisperAvailable { get; }
     string? LastVadFallbackNote { get; }
+    SpeechAvailabilitySnapshot GetAvailabilitySnapshot();
     Task<string> TranscribeAsync(string wavPath, CancellationToken cancellationToken = default);
 }
 
@@ -83,25 +121,112 @@ public sealed partial class SpeechServices(SpeechSettings config)
 
     public SpeechSettings Settings => config;
 
-    public bool IsWhisperExeAvailable => File.Exists(config.ResolvePath(config.WhisperExe));
-    public bool IsWhisperModelAvailable => File.Exists(config.ResolvePath(config.WhisperModel));
+    public bool IsWhisperExeAvailable => FileExistsSafe(config.ResolvePath(config.WhisperExe));
+    public bool IsWhisperModelAvailable => FileExistsSafe(config.ResolvePath(config.WhisperModel));
     public bool IsWhisperAvailable => IsWhisperExeAvailable && IsWhisperModelAvailable;
 
     public bool IsPiperAvailable =>
-        File.Exists(config.ResolvePath(config.PiperExe)) &&
-        File.Exists(config.ResolvePath(config.PiperVoice)) &&
-        File.Exists(config.ResolvePath(config.PiperVoice) + ".json");
+        FileExistsSafe(config.ResolvePath(config.PiperExe)) &&
+        FileExistsSafe(config.ResolvePath(config.PiperVoice)) &&
+        FileExistsSafe(config.ResolvePath(config.PiperVoice) + ".json");
 
     public string? LastVadFallbackNote { get; private set; }
 
+    public SpeechAvailabilitySnapshot GetAvailabilitySnapshot()
+    {
+        var whisperExeRaw = config.WhisperExe;
+        var whisperModelRaw = config.WhisperModel;
+        var piperExeRaw = config.PiperExe;
+        var piperVoiceRaw = config.PiperVoice;
+
+        var whisperExePath = config.ResolvePath(whisperExeRaw);
+        var whisperModelPath = config.ResolvePath(whisperModelRaw);
+        var piperExePath = config.ResolvePath(piperExeRaw);
+        var piperVoicePath = config.ResolvePath(piperVoiceRaw);
+
+        var whisperExeExists = FileExistsSafe(whisperExePath);
+        var whisperModelExists = FileExistsSafe(whisperModelPath);
+        var piperExeExists = FileExistsSafe(piperExePath);
+        var piperVoiceExists = FileExistsSafe(piperVoicePath);
+        var piperConfigExists = !string.IsNullOrWhiteSpace(piperVoicePath) && FileExistsSafe(piperVoicePath + ".json");
+
+        WhisperAvailabilityCode whisperCode;
+        string whisperStatusTr;
+        if (string.IsNullOrWhiteSpace(whisperExeRaw) || string.IsNullOrWhiteSpace(whisperModelRaw))
+        {
+            whisperCode = WhisperAvailabilityCode.InvalidConfiguration;
+            whisperStatusTr = "Whisper yapılandırması geçersiz";
+        }
+        else if (!whisperExeExists)
+        {
+            whisperCode = WhisperAvailabilityCode.ExecutableMissing;
+            whisperStatusTr = "Whisper uygulaması bulunamadı";
+        }
+        else if (!whisperModelExists)
+        {
+            whisperCode = WhisperAvailabilityCode.ModelMissing;
+            whisperStatusTr = "Whisper modeli bulunamadı";
+        }
+        else
+        {
+            whisperCode = WhisperAvailabilityCode.Ready;
+            whisperStatusTr = "Whisper çalışmaya hazır";
+        }
+
+        PiperAvailabilityCode piperCode;
+        string piperStatusTr;
+        if (string.IsNullOrWhiteSpace(piperExeRaw) || string.IsNullOrWhiteSpace(piperVoiceRaw))
+        {
+            piperCode = PiperAvailabilityCode.InvalidConfiguration;
+            piperStatusTr = "Piper kullanılamıyor";
+        }
+        else if (!piperExeExists)
+        {
+            piperCode = PiperAvailabilityCode.ExecutableMissing;
+            piperStatusTr = "Piper kullanılamıyor";
+        }
+        else if (!piperVoiceExists)
+        {
+            piperCode = PiperAvailabilityCode.ModelMissing;
+            piperStatusTr = "Piper kullanılamıyor";
+        }
+        else if (!piperConfigExists)
+        {
+            piperCode = PiperAvailabilityCode.ModelConfigMissing;
+            piperStatusTr = "Piper kullanılamıyor";
+        }
+        else
+        {
+            piperCode = PiperAvailabilityCode.Ready;
+            piperStatusTr = "Piper hazır";
+        }
+
+        return new SpeechAvailabilitySnapshot(
+            ResolvedSpeechRoot: config.BaseDirectory,
+            WhisperCode: whisperCode,
+            WhisperStatusTr: whisperStatusTr,
+            WhisperExePath: whisperExePath,
+            WhisperExeExists: whisperExeExists,
+            WhisperModelPath: whisperModelPath,
+            WhisperModelExists: whisperModelExists,
+            PiperCode: piperCode,
+            PiperStatusTr: piperStatusTr,
+            PiperExePath: piperExePath,
+            PiperExeExists: piperExeExists,
+            PiperVoicePath: piperVoicePath,
+            PiperVoiceExists: piperVoiceExists,
+            PiperVoiceConfigExists: piperConfigExists);
+    }
+
     public async Task<string> TranscribeAsync(string wavPath, CancellationToken cancellationToken = default)
     {
-        if (!IsWhisperAvailable)
-            throw new FileNotFoundException("Whisper modeli bulunamadı.");
+        var availability = GetAvailabilitySnapshot();
+        if (!availability.IsWhisperReady)
+            throw new FileNotFoundException(availability.WhisperStatusTr);
 
         using var output = new TemporaryFile("stt", ".txt");
         var prefix = Path.ChangeExtension(output.Path, null);
-        var executable = config.ResolvePath(config.WhisperExe);
+        var executable = availability.WhisperExePath;
         var built = BuildWhisperArguments(config, wavPath, prefix);
         LastVadFallbackNote = built.VadFallbackNote;
 
@@ -109,10 +234,34 @@ public sealed partial class SpeechServices(SpeechSettings config)
         foreach (var arg in built.Arguments)
             start.ArgumentList.Add(arg);
 
-        await ProcessRunner.RunAsync(start, cancellationToken: cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await ProcessRunner.RunAsync(start, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+        {
+            throw new InvalidOperationException("Whisper başlatılamadı", ex);
+        }
+
         if (!File.Exists(output.Path))
             throw new InvalidDataException("Whisper metin dosyası oluşturmadı.");
         return CleanTranscript(await File.ReadAllTextAsync(output.Path, cancellationToken).ConfigureAwait(false));
+    }
+
+    private static bool FileExistsSafe(string path)
+    {
+        try
+        {
+            return !string.IsNullOrWhiteSpace(path) && File.Exists(path);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public static WhisperArgumentBuildResult BuildWhisperArguments(

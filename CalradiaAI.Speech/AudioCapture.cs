@@ -12,12 +12,16 @@ public interface IAudioCaptureSession : IDisposable
 
 public interface IAudioCaptureFactory
 {
+    IReadOnlyList<MicrophoneDeviceInfo> EnumerateDevices();
     SelectedMicrophoneStatus DescribeSelectedDevice(int configuredIndex);
     IAudioCaptureSession Create(string outputWavPath, int deviceNumber);
 }
 
 public sealed class NAudioCaptureFactory : IAudioCaptureFactory
 {
+    public IReadOnlyList<MicrophoneDeviceInfo> EnumerateDevices() =>
+        MicrophoneCatalog.EnumerateCaptureDevices();
+
     public SelectedMicrophoneStatus DescribeSelectedDevice(int configuredIndex) =>
         MicrophoneCatalog.DescribeSelectedDevice(configuredIndex);
 

@@ -94,15 +94,18 @@ public static class WebDashboardApp
             builder.Services.AddSingleton<IAdvisorProvider>(_ => new GeminiHeliumAdvisor(new GeminiAdvisorOptions()));
         }
         builder.Services.AddSingleton<IInGameAdvisorService, InGameAdvisorService>();
+        SpeechAssetResolutionReport? speechResolutionReport = null;
         if (voiceSessionServiceOverride is not null)
         {
             builder.Services.AddSingleton(voiceSessionServiceOverride);
         }
         else
         {
-            var speechSettings = SpeechAssetLocator.LoadForCompanion(
-                contentRootOverride ?? builder.Environment.ContentRootPath);
+            var (speechSettings, resolutionReport) = SpeechAssetLocator.LoadForCompanionWithReport(
+                contentRoot: contentRootOverride ?? builder.Environment.ContentRootPath);
+            speechResolutionReport = resolutionReport;
             builder.Services.AddSingleton(speechSettings);
+            builder.Services.AddSingleton(resolutionReport);
             builder.Services.AddSingleton<SpeechServices>();
             builder.Services.AddSingleton<ISpeechTranscriber>(sp => sp.GetRequiredService<SpeechServices>());
             builder.Services.AddSingleton<ISpeechSynthesizer>(sp => sp.GetRequiredService<SpeechServices>());
@@ -119,6 +122,23 @@ public static class WebDashboardApp
         });
 
         var app = builder.Build();
+
+        if (speechResolutionReport is not null)
+        {
+            var startupLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("CalradiaAI.Speech");
+            var initialVoice = app.Services.GetRequiredService<IVoiceSessionService>().GetStatus();
+            startupLogger.LogInformation(
+                "Speech asset root resolved: Root={Root} | Reason={Reason} | Whisper={WhisperCode} (Exe={ExeOk}, Model={ModelOk}) | Piper={PiperOk} | Mic={MicOk} ({MicIndex}:{MicName})",
+                speechResolutionReport.ResolvedRoot,
+                speechResolutionReport.SelectionReason,
+                initialVoice.WhisperStatusCode,
+                initialVoice.WhisperExeExists,
+                initialVoice.WhisperModelExists,
+                initialVoice.PiperAvailable,
+                initialVoice.MicrophoneAvailable,
+                initialVoice.SelectedMicIndex,
+                initialVoice.MicrophoneName ?? "-");
+        }
 
         app.Lifetime.ApplicationStopping.Register(() =>
         {
@@ -673,6 +693,170 @@ public static class WebDashboardApp
             httpContext.Response.Headers.CacheControl = "no-store";
             var response = await voiceSessionService.CancelAsync();
             return Results.Ok(response);
+        });
+
+        app.MapPost("/api/voice/config", async (
+            HttpContext httpContext,
+            IVoiceSessionService voiceSessionService,
+            CancellationToken cancellationToken) =>
+        {
+            httpContext.Response.Headers.CacheControl = "no-store";
+
+            var bodySizeFeature = httpContext.Features.Get<IHttpMaxRequestBodySizeFeature>();
+            if (bodySizeFeature is { IsReadOnly: false })
+            {
+                bodySizeFeature.MaxRequestBodySize = maxVoiceControlBodyBytes;
+            }
+
+            if (httpContext.Request.ContentLength is > maxVoiceControlBodyBytes)
+            {
+                httpContext.Response.Headers.Connection = "close";
+                return Results.Json(
+                    new { applied = false, messageTr = $"İstek gövdesi {maxVoiceControlBodyBytes} baytı aşamaz." },
+                    statusCode: StatusCodes.Status413PayloadTooLarge);
+            }
+
+            byte[] payload;
+            try
+            {
+                var (bytes, tooLarge) = await ReadBoundedBodyAsync(
+                    httpContext.Request.Body,
+                    maxVoiceControlBodyBytes,
+                    cancellationToken);
+
+                if (tooLarge)
+                {
+                    httpContext.Response.Headers.Connection = "close";
+                    return Results.Json(
+                        new { applied = false, messageTr = $"İstek gövdesi {maxVoiceControlBodyBytes} baytı aşamaz." },
+                        statusCode: StatusCodes.Status413PayloadTooLarge);
+                }
+
+                payload = bytes;
+            }
+            catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
+            {
+                httpContext.Response.Headers.Connection = "close";
+                return Results.Json(
+                    new { applied = false, messageTr = $"İstek gövdesi {maxVoiceControlBodyBytes} baytı aşamaz." },
+                    statusCode: StatusCodes.Status413PayloadTooLarge);
+            }
+
+            if (payload.Length == 0)
+            {
+                return Results.BadRequest(new { applied = false, messageTr = "Yapılandırma gövdesi boş olamaz." });
+            }
+
+            string jsonText;
+            try
+            {
+                var strictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+                jsonText = strictUtf8.GetString(payload);
+            }
+            catch (DecoderFallbackException)
+            {
+                return Results.BadRequest(new { applied = false, messageTr = "İstek geçerli UTF-8 biçiminde olmalıdır." });
+            }
+
+            int? micIndex = null;
+            string? micName = null;
+            string? whisperExe = null;
+            string? whisperModel = null;
+            string? piperExe = null;
+            string? piperVoice = null;
+            int? maxSpeechSeconds = null;
+            var resetDefaults = false;
+
+            try
+            {
+                using var doc = JsonDocument.Parse(jsonText);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    return Results.BadRequest(new { applied = false, messageTr = "İstek gövdesi JSON nesnesi olmalıdır." });
+                }
+
+                var root = doc.RootElement;
+                if (root.TryGetProperty("micDeviceNumber", out var micProp) && micProp.ValueKind != JsonValueKind.Null)
+                {
+                    if (micProp.ValueKind != JsonValueKind.Number || !micProp.TryGetInt32(out var parsedMic))
+                        return Results.BadRequest(new { applied = false, messageTr = "micDeviceNumber tam sayı olmalıdır." });
+                    micIndex = parsedMic;
+                }
+
+                if (root.TryGetProperty("preferredMicDeviceName", out var micNameProp))
+                {
+                    if (micNameProp.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+                        return Results.BadRequest(new { applied = false, messageTr = "preferredMicDeviceName metin olmalıdır." });
+                    micName = micNameProp.ValueKind == JsonValueKind.Null ? "" : micNameProp.GetString();
+                }
+
+                if (root.TryGetProperty("whisperExe", out var weProp) && weProp.ValueKind != JsonValueKind.Null)
+                {
+                    if (weProp.ValueKind != JsonValueKind.String)
+                        return Results.BadRequest(new { applied = false, messageTr = "whisperExe metin olmalıdır." });
+                    whisperExe = weProp.GetString();
+                }
+
+                if (root.TryGetProperty("whisperModel", out var wmProp) && wmProp.ValueKind != JsonValueKind.Null)
+                {
+                    if (wmProp.ValueKind != JsonValueKind.String)
+                        return Results.BadRequest(new { applied = false, messageTr = "whisperModel metin olmalıdır." });
+                    whisperModel = wmProp.GetString();
+                }
+
+                if (root.TryGetProperty("piperExe", out var peProp) && peProp.ValueKind != JsonValueKind.Null)
+                {
+                    if (peProp.ValueKind != JsonValueKind.String)
+                        return Results.BadRequest(new { applied = false, messageTr = "piperExe metin olmalıdır." });
+                    piperExe = peProp.GetString();
+                }
+
+                if (root.TryGetProperty("piperVoice", out var pvProp) && pvProp.ValueKind != JsonValueKind.Null)
+                {
+                    if (pvProp.ValueKind != JsonValueKind.String)
+                        return Results.BadRequest(new { applied = false, messageTr = "piperVoice metin olmalıdır." });
+                    piperVoice = pvProp.GetString();
+                }
+
+                if (root.TryGetProperty("maxSpeechSeconds", out var msProp) && msProp.ValueKind != JsonValueKind.Null)
+                {
+                    if (msProp.ValueKind != JsonValueKind.Number || !msProp.TryGetInt32(out var parsedMs))
+                        return Results.BadRequest(new { applied = false, messageTr = "maxSpeechSeconds tam sayı olmalıdır." });
+                    maxSpeechSeconds = parsedMs;
+                }
+
+                if (root.TryGetProperty("resetPathsToDefaults", out var rstProp))
+                {
+                    if (rstProp.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                        return Results.BadRequest(new { applied = false, messageTr = "resetPathsToDefaults mantıksal olmalıdır." });
+                    resetDefaults = rstProp.GetBoolean();
+                }
+            }
+            catch (JsonException)
+            {
+                return Results.BadRequest(new { applied = false, messageTr = "JSON isteği okunamadı." });
+            }
+
+            var result = voiceSessionService.ApplyRuntimeConfig(new VoiceRuntimeConfigRequest(
+                MicDeviceNumber: micIndex,
+                PreferredMicDeviceName: micName,
+                WhisperExe: whisperExe,
+                WhisperModel: whisperModel,
+                PiperExe: piperExe,
+                PiperVoice: piperVoice,
+                MaxSpeechSeconds: maxSpeechSeconds,
+                ResetPathsToDefaults: resetDefaults));
+            return Results.Ok(result);
+        });
+
+        app.MapPost("/api/voice/test-mic", async (
+            HttpContext httpContext,
+            IVoiceSessionService voiceSessionService,
+            CancellationToken cancellationToken) =>
+        {
+            httpContext.Response.Headers.CacheControl = "no-store";
+            var result = await voiceSessionService.TestMicrophoneAsync(cancellationToken);
+            return Results.Ok(result);
         });
 
         app.MapPost("/api/snapshots", async (
