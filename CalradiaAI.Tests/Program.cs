@@ -1,7 +1,6 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Imaging;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -23,9 +22,9 @@ if (args.Contains("--speech-benchmark"))
     return;
 }
 
-if (args.Contains("--advisor-local"))
+if (args.Contains("--gemini-live"))
 {
-    await RunLiveAdvisorOllamaScenariosAsync();
+    await RunOptInGeminiLiveSmokeTestAsync();
     return;
 }
 
@@ -42,13 +41,6 @@ if (args.Contains("--foreground"))
         using var jpeg = new MemoryStream(result.Jpeg);
         using var image = Image.FromStream(jpeg);
         Require(image.Width == result.Width && image.Height == result.Height, "JPEG boyutları uyuşmadı.");
-        if (args.Contains("--local"))
-        {
-            var advisor = new OllamaAdvisor(new LocalSettings());
-            var answer = await Measure("Ollama oyun görüntüsü", () => advisor.AskAsync(
-                "Bu görüntüde açıkça görünen bir öğeyi Türkçe, tek kısa cümleyle betimle.", result.Jpeg));
-            Console.WriteLine($"JPEG ekli isteğin yanıtı: {answer}");
-        }
     }
     catch (Exception ex)
     {
@@ -62,15 +54,16 @@ var tests = new (string Name, Func<Task> Run)[]
 {
     ("Sessizlik, PCM ve Whisper metni", CheckSpeech),
     ("Oyun penceresini başlatıcıdan ayırma", CheckWindowIdentity),
-    ("Görüntü baytları ve yalnızca yerel Ollama isteği", CheckImageRequest),
-    ("HTTP gövdesi iptali, zaman aşımı ve yeni istek", CheckCancellation),
+    ("Gemini Helium yerel yapılandırma, API anahtarı gizliliği ve başlangıç sıfır-istek doğrulaması", CheckGeminiLocalConfigAndStartupZeroCalls),
+    ("Gemini Helium GenerateContent şeması, ekran görüntüsü, düşünce filtreleme ve MAX_TOKENS tespiti", CheckGeminiPayloadThoughtsAndTruncation),
+    ("Gemini Helium bağlamlı sistem istemi, oturum geçmişi yalıtımı ve 4-tur sınırlandırması", CheckGeminiSessionIsolationAndHistoryBounds),
+    ("Gemini Helium HTTP 400/401/403/404/429/5xx, güvenlik bloğu, bozuk JSON ve sıfır yeniden deneme", CheckGeminiErrorsSafetyAndNoRetries),
+    ("Gemini Helium HTTP gövdesi iptali, zaman aşımı ve sonrasında temiz kurtarma", CheckGeminiCancellationAndTimeout),
     ("Yerel yardımcı işlem iptalde kapanır", CheckProcessCancellation),
     ("Faz 7 AdvisorContextClient loopback, proxy/redirect, hata, zaman aşımı, iptal ve bozuk JSON testleri", CheckAdvisorContextClient),
-    ("Faz 7 OllamaAdvisor bağlamlı sistem istemi, oturum geçmişi yalıtımı, ekran görüntüsü ve ses yolu sınırı", CheckContextualOllamaAdvisor),
-    ("Faz 7 çıktı belirteç sınırı (varsayılan 320, yapılandırılabilirlik) ve done_reason kesilme tespiti", CheckOutputTokenConfigAndTruncationDetection),
     ("Piper TTS Markdown temizleme biçimlendiricisi (SpeechTextFormatter)", CheckSpeechTextFormatter),
     ("Whisper CLI argüman üretimi, CPU varsayılanı, VAD geri dönüşü, SHA256 doğrulama ve WER/CER", CheckWhisperConfigBackendsIntegrityAndMetrics),
-    ("Ses yakalama tanıları, mikrofon kimliği ve F8 transkripsiyon inceleme akışı", CheckAudioDiagnosticsMicAndReviewWorkflow)
+    ("Ses yakalama tanıları, mikrofon kimliği ve F8 bağlam korumalı inceleme akışı", CheckAudioDiagnosticsMicAndReviewWorkflow)
 };
 foreach (var test in tests)
 {
@@ -80,18 +73,6 @@ foreach (var test in tests)
 
 if (args.Contains("--local"))
 {
-    using var bitmap = new Bitmap(384, 384);
-    using (var graphics = Graphics.FromImage(bitmap)) graphics.Clear(Color.Magenta);
-    using var jpeg = new MemoryStream();
-    bitmap.Save(jpeg, ImageFormat.Jpeg);
-    var advisor = new OllamaAdvisor(new LocalSettings());
-    var vision = await Measure("Ollama görüntü", () => advisor.AskAsync(
-        "Görüntünün baskın rengi ne? Yalnızca rengi Türkçe yaz.", jpeg.ToArray()));
-    Console.WriteLine($"Görsel yanıt: {vision}");
-    Require(new[] { "pembe", "mor", "morumsu", "fuşya", "magenta", "eflatun" }
-        .Any(color => vision.Contains(color, StringComparison.OrdinalIgnoreCase)),
-        "Modelin sentetik görseldeki rengi okuduğu doğrulanamadı.");
-
     using var wav = new TemporaryFile("test", ".wav");
     var defaults = new LocalSettings();
     var project = Path.GetFullPath("CalradiaAI");
@@ -140,60 +121,371 @@ static async Task CheckWindowIdentity()
     await Expect<InvalidOperationException>(() => ScreenReader.CaptureJpegAsync(impostor, CancellationToken.None));
 }
 
-static async Task CheckImageRequest()
+static async Task CheckGeminiLocalConfigAndStartupZeroCalls()
 {
-    byte[] frame = [0xff, 0xd8, 0x42, 0xff, 0xd9];
-    var chats = 0;
-    using var http = new HttpClient(new StubHandler(async (request, token) =>
+    // 1. Default settings & no API key property on LocalSettings
+    var defaults = new LocalSettings();
+    Require(defaults.GeminiModel == "gemini-helium", $"Varsayılan GeminiModel 'gemini-helium' olmalı: {defaults.GeminiModel}");
+    Require(defaults.GeminiThinkingLevel == "LOW", $"Varsayılan GeminiThinkingLevel 'LOW' olmalı: {defaults.GeminiThinkingLevel}");
+    Require(defaults.GeminiTimeoutSeconds == 120, $"Varsayılan GeminiTimeoutSeconds 120 olmalı: {defaults.GeminiTimeoutSeconds}");
+    Require(defaults.GeminiMaxOutputTokens == 2048, $"Varsayılan GeminiMaxOutputTokens 2048 olmalı: {defaults.GeminiMaxOutputTokens}");
+    Require(!GeminiHeliumAdvisor.DefaultAllowsAutoRedirect, "Gemini HttpClient otomatik yönlendirmeyi kapatmalıdır.");
+
+    var propNames = typeof(LocalSettings).GetProperties().Select(p => p.Name).ToArray();
+    Require(!propNames.Any(n => n.Contains("ApiKey", StringComparison.OrdinalIgnoreCase)),
+        "LocalSettings hiçbir API anahtarı özelliği barındırmamalıdır.");
+    Require(!propNames.Any(n => n.Contains("Ollama", StringComparison.OrdinalIgnoreCase)),
+        "LocalSettings aktif Ollama ayarı barındırmamalıdır.");
+
+    var serializedDefaults = JsonSerializer.Serialize(defaults);
+    Require(!serializedDefaults.Contains("ApiKey", StringComparison.OrdinalIgnoreCase) &&
+            !serializedDefaults.Contains("AIza", StringComparison.Ordinal),
+        "Serileştirilen LocalSettings gizli anahtar alanı içermemelidir.");
+
+    // 2. Legacy settings.json containing old Ollama* keys must still deserialize cleanly without crashing
+    const string legacySettingsJson = """
+        {
+          "OllamaUrl": "http://127.0.0.1:11434",
+          "OllamaModel": "qwen3.5:9b",
+          "OllamaKeepAlive": "0",
+          "OllamaTimeoutSeconds": 90,
+          "OllamaMaxOutputTokens": 320,
+          "OllamaTemperature": 0.3,
+          "MicDeviceNumber": 0,
+          "WhisperModel": "models/ggml-small.bin"
+        }
+        """;
+    var loadedLegacy = JsonSerializer.Deserialize<LocalSettings>(legacySettingsJson);
+    Require(loadedLegacy is not null &&
+            loadedLegacy.GeminiModel == "gemini-helium" &&
+            loadedLegacy.GeminiThinkingLevel == "LOW" &&
+            loadedLegacy.GeminiTimeoutSeconds == 120 &&
+            loadedLegacy.GeminiMaxOutputTokens == 2048 &&
+            loadedLegacy.MicDeviceNumber == 0,
+        "Eski Ollama alanlarını içeren yerel settings.json sorunsuz okunmalıdır.");
+
+    // 3. Zero remote HTTP calls during CheckAsync (missing key -> fail clearly; present key -> succeed)
+    var httpCalls = 0;
+    using var http = new HttpClient(new StubHandler((_, _) =>
     {
-        Require(request.RequestUri?.Authority == "127.0.0.1:11434", "İstek yerel değil.");
-        if (request.RequestUri?.AbsolutePath == "/api/tags") return Tags();
-        Require(request.Method == HttpMethod.Post && request.RequestUri?.AbsolutePath == "/api/chat", "Sohbet isteği hatalı.");
-        using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
-        var root = body.RootElement;
-        Require(root.GetProperty("model").GetString() == "qwen3.5:9b", "Model yanlış.");
-        Require(!root.GetProperty("think").GetBoolean() && !root.GetProperty("stream").GetBoolean(), "Model ayarları yanlış.");
-        Require(root.GetProperty("keep_alive").GetString() == "0" &&
-            root.GetProperty("options").GetProperty("num_predict").GetInt32() == 320, "Kısa yanıt ayarları yanlış.");
-        var messages = root.GetProperty("messages");
-        if (chats++ == 0)
-        {
-            var bytes = messages[1].GetProperty("images")[0].GetBytesFromBase64();
-            Require(bytes.SequenceEqual(frame), "Görüntü baytları HTTP isteğinde eksik veya farklı.");
-        }
-        else
-        {
-            Require(!messages.EnumerateArray().Any(m => m.TryGetProperty("images", out _)),
-                "Önceki görüntü tekrar gönderildi.");
-        }
-        return Answer();
+        httpCalls++;
+        throw new InvalidOperationException("CheckAsync sırasında HTTP isteği yapılmamalıdır!");
     }));
-    var advisor = new OllamaAdvisor(new LocalSettings(), http);
-    Require(await advisor.AskAsync("Görüntü", frame) == "Hazır.", "Sohbet yanıtı okunamadı.");
-    await advisor.AskAsync("Metin", null);
-    var remote = new OllamaAdvisor(new LocalSettings { OllamaUrl = "https://example.invalid" }, http);
-    await Expect<InvalidDataException>(() => remote.AskAsync("Metin", frame));
-    Require(chats == 2, "Beklenmeyen sohbet isteği.");
+
+    IAdvisorProvider missingKeyAdvisor = new GeminiHeliumAdvisor(new LocalSettings(), http, () => null);
+    var missingEx = await ExpectAndReturn<InvalidOperationException>(() => missingKeyAdvisor.CheckAsync());
+    Require(missingEx.Message.Contains("GEMINI_API_KEY", StringComparison.Ordinal),
+        "Eksik anahtar hatası GEMINI_API_KEY adını belirtmelidir.");
+    await Expect<InvalidOperationException>(() => missingKeyAdvisor.AskAsync("Test", null, null));
+    Require(httpCalls == 0, "Eksik API anahtarında ağ isteği yapılmamalıdır.");
+
+    IAdvisorProvider presentKeyAdvisor = new GeminiHeliumAdvisor(new LocalSettings(), http, () => "TEST_FAKE_SECRET_KEY_VALUE_12345");
+    await presentKeyAdvisor.CheckAsync();
+    Require(httpCalls == 0, "CheckAsync kota harcamamak için ağ isteği atmamalıdır.");
+
+    // 4. Allowed thinking levels and invalid config rejection
+    foreach (var validLevel in new[] { "MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH", "low", "High" })
+    {
+        var okAdvisor = new GeminiHeliumAdvisor(new LocalSettings { GeminiThinkingLevel = validLevel }, http, () => "TEST_KEY");
+        await okAdvisor.CheckAsync();
+    }
+
+    var badLevelAdvisor = new GeminiHeliumAdvisor(new LocalSettings { GeminiThinkingLevel = "TURBO" }, http, () => "TEST_KEY");
+    await Expect<InvalidOperationException>(() => badLevelAdvisor.CheckAsync());
+
+    var badModelAdvisor = new GeminiHeliumAdvisor(new LocalSettings { GeminiModel = "gemini-helium?key=evil" }, http, () => "TEST_KEY");
+    await Expect<InvalidOperationException>(() => badModelAdvisor.CheckAsync());
+    Require(httpCalls == 0, "Geçersiz ayar doğrulaması ağ isteği atmamalıdır.");
 }
 
-static async Task CheckCancellation()
+static async Task CheckGeminiPayloadThoughtsAndTruncation()
+{
+    const string testSecret = "TEST_HEADER_ONLY_SECRET_987654321";
+    byte[] frame = [0xff, 0xd8, 0x42, 0x10, 0xff, 0xd9];
+    var callIndex = 0;
+
+    using var http = new HttpClient(new StubHandler(async (request, token) =>
+    {
+        Require(request.Method == HttpMethod.Post, "HTTP metodu POST olmalıdır.");
+        Require(request.RequestUri?.AbsoluteUri ==
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent",
+            $"Sabit Gemini Helium uç noktası yanlış: {request.RequestUri?.AbsoluteUri}");
+        Require(string.IsNullOrEmpty(request.RequestUri?.Query), "URL sorgu dizisi boş olmalıdır (API anahtarı URL'ye konmamalı).");
+        Require(!request.RequestUri!.AbsoluteUri.Contains(testSecret, StringComparison.Ordinal),
+            "API anahtarı URL'de bulunmamalıdır.");
+
+        Require(request.Headers.TryGetValues("x-goog-api-key", out var keyValues) &&
+                keyValues.Single() == testSecret,
+            "API anahtarı yalnızca x-goog-api-key başlığında gönderilmelidir.");
+
+        using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+        var root = body.RootElement;
+
+        // systemInstruction check
+        var sysText = root.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString();
+        Require(sysText == AdvisorPromptBuilder.GenericSystemPrompt, "systemInstruction AdvisorPromptBuilder çıktısı olmalıdır.");
+
+        // generationConfig check (maxOutputTokens + thinkingConfig.thinkingLevel ONLY; no thinkingBudget/temperature/topK/topP)
+        var gen = root.GetProperty("generationConfig");
+        Require(gen.GetProperty("maxOutputTokens").GetInt32() == 2048, "maxOutputTokens 2048 olmalıdır.");
+        Require(!gen.TryGetProperty("temperature", out _) &&
+                !gen.TryGetProperty("topK", out _) &&
+                !gen.TryGetProperty("topP", out _),
+            "Gereksiz temperature/topK/topP parametreleri gönderilmemelidir.");
+        var thinking = gen.GetProperty("thinkingConfig");
+        Require(thinking.GetProperty("thinkingLevel").GetString() == "LOW", "thinkingLevel LOW olmalıdır.");
+        Require(!thinking.TryGetProperty("thinkingBudget", out _), "thinkingBudget gönderilmemelidir.");
+
+        var contents = root.GetProperty("contents");
+        if (callIndex == 0)
+        {
+            Require(contents.GetArrayLength() == 1, "İlk soruda tek user turu olmalıdır.");
+            var turn0 = contents[0];
+            Require(turn0.GetProperty("role").GetString() == "user", "İlk tur rolü 'user' olmalıdır.");
+            var parts = turn0.GetProperty("parts");
+            Require(parts.GetArrayLength() == 2, "Görüntülü soruda metin + inlineData olmalıdır.");
+            Require(parts[0].GetProperty("text").GetString() == "Ekranda ne var?", "Soru metni yanlış.");
+            var inline = parts[1].GetProperty("inlineData");
+            Require(inline.GetProperty("mimeType").GetString() == "image/jpeg", "MIME türü image/jpeg olmalıdır.");
+            Require(inline.GetProperty("data").GetBytesFromBase64().SequenceEqual(frame), "JPEG baytları uyuşmuyor.");
+        }
+        else if (callIndex == 1)
+        {
+            // Follow-up turn without screenshot: prior user + model + current user = 3 turns, ZERO inlineData!
+            Require(contents.GetArrayLength() == 3, "İkinci soruda 3 tur (user/model/user) olmalıdır.");
+            Require(contents[0].GetProperty("role").GetString() == "user" &&
+                    contents[1].GetProperty("role").GetString() == "model" &&
+                    contents[2].GetProperty("role").GetString() == "user",
+                "Önceki turlar user/model rollerini korumalıdır.");
+            Require(contents[1].GetProperty("parts")[0].GetProperty("text").GetString() == "Birinci parça. İkinci parça.",
+                "Model geçmişine yalnızca kullanıcıya dönük metin kaydedilmelidir (düşünce parçası değil).");
+            foreach (var c in contents.EnumerateArray())
+            {
+                foreach (var p in c.GetProperty("parts").EnumerateArray())
+                {
+                    Require(!p.TryGetProperty("inlineData", out _), "Önceki ekran görüntüsü tekrar gönderilmemelidir.");
+                }
+            }
+        }
+
+        return (callIndex++) switch
+        {
+            // Turn 0: Thought part MUST be ignored; multiple visible text parts joined in order; usageMetadata parsed
+            0 => Json("""
+                {
+                  "candidates": [
+                    {
+                      "content": {
+                        "role": "model",
+                        "parts": [
+                          { "text": "GIZLI_DAHILI_DUSUNCE_123", "thought": true },
+                          { "text": "Birinci parça. " },
+                          { "text": "İkinci parça." }
+                        ]
+                      },
+                      "finishReason": "STOP"
+                    }
+                  ],
+                  "usageMetadata": {
+                    "promptTokenCount": 42,
+                    "candidatesTokenCount": 12,
+                    "thoughtsTokenCount": 19,
+                    "totalTokenCount": 73
+                  }
+                }
+                """),
+            // Turn 1: MAX_TOKENS finishReason MUST append truncation notice
+            _ => Json("""
+                {
+                  "candidates": [
+                    {
+                      "content": {
+                        "role": "model",
+                        "parts": [
+                          { "text": "Yarım kalan öneri" }
+                        ]
+                      },
+                      "finishReason": "MAX_TOKENS"
+                    }
+                  ]
+                }
+                """)
+        };
+    }));
+
+    var advisor = new GeminiHeliumAdvisor(new LocalSettings(), http, () => testSecret);
+
+    var reply1 = await advisor.AskAsync("Ekranda ne var?", frame, context: null);
+    Require(reply1 == "Birinci parça. İkinci parça.", $"Düşünce parçası filtrelenmedi veya metin birleşmedi: {reply1}");
+    Require(!reply1.Contains("GIZLI_DAHILI_DUSUNCE", StringComparison.Ordinal), "Dahili düşünce dışa sızdı!");
+    Require(advisor.LastFinishReason == "STOP" && !advisor.LastResponseWasTruncatedByMaxTokens, "STOP yanlış işaretlendi.");
+    Require(advisor.LastUsageMetadata is { PromptTokenCount: 42, CandidatesTokenCount: 12, ThoughtsTokenCount: 19, TotalTokenCount: 73 },
+        "usageMetadata doğru ayrıştırılmadı.");
+
+    var reply2 = await advisor.AskAsync("Devam et", screenshot: null, context: null);
+    Require(advisor.LastFinishReason == "MAX_TOKENS" && advisor.LastResponseWasTruncatedByMaxTokens,
+        "MAX_TOKENS tespit edilmedi.");
+    Require(reply2.Contains(GeminiHeliumAdvisor.MaxTokensTruncationNoticeTr, StringComparison.Ordinal),
+        "MAX_TOKENS kesilme uyarısı yanıta eklenmedi.");
+    Require(callIndex == 2, "Beklenmeyen istek sayısı.");
+}
+
+static async Task CheckGeminiSessionIsolationAndHistoryBounds()
+{
+    var capturedPayloads = new List<JsonDocument>();
+    byte[] frame = [0xff, 0xd8, 0x11, 0xff, 0xd9];
+
+    using var http = new HttpClient(new StubHandler(async (request, token) =>
+    {
+        var body = await request.Content!.ReadAsStringAsync(token);
+        capturedPayloads.Add(JsonDocument.Parse(body));
+        return GeminiAnswer("Hazır.");
+    }));
+
+    try
+    {
+        var advisor = new GeminiHeliumAdvisor(new LocalSettings(), http, () => "TEST_KEY_SESSION");
+        var sessionA = BuildSampleAdvisorEnvelope("campaign-A");
+        var sessionB = BuildSampleAdvisorEnvelope("campaign-B");
+
+        // Turn 1: Session A with screenshot
+        await advisor.AskAsync("Ordum nasıl?", frame, sessionA);
+        Require(advisor.HistoryTurnCount == 1 && advisor.ActiveSessionPartitionKey == "campaign:gameBridge:campaign-A",
+            "Oturum A geçmişi kaydedilmedi.");
+
+        // Turns 2..6 in same Session A -> history stays bounded at max 4 turns (8 entries)
+        for (var i = 2; i <= 6; i++)
+        {
+            await advisor.AskAsync($"Soru {i}", null, sessionA);
+        }
+        Require(advisor.HistoryTurnCount == 4, $"Sohbet geçmişi 4 turla sınırlı olmalıdır, bulunan: {advisor.HistoryTurnCount}");
+
+        // Turn 7: Switch to Session B -> Session A history MUST be cleared!
+        await advisor.AskAsync("Yeni kayıtta durum ne?", null, sessionB);
+        Require(advisor.HistoryTurnCount == 1 && advisor.ActiveSessionPartitionKey == "campaign:gameBridge:campaign-B",
+            "Oturum değişikliğinde eski kampanya geçmişi temizlenmedi.");
+
+        // Turn 8: Switch to generic (context: null) -> Session B history MUST be cleared!
+        await advisor.AskAsync("Genel soru", null, context: null);
+        Require(advisor.HistoryTurnCount == 1 && advisor.ActiveSessionPartitionKey == "generic",
+            "Genel moda geçişte eski kampanya geçmişi temizlenmedi.");
+
+        // Verify Turn 1 systemInstruction has context + screenshot rule and NO user question
+        var p1Sys = capturedPayloads[0].RootElement
+            .GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString()!;
+        Require(p1Sys.Contains("[VERI_BASLANGIC]", StringComparison.Ordinal) &&
+                p1Sys.Contains("campaign-A", StringComparison.Ordinal) &&
+                p1Sys.Contains("Ekli oyun ekran görüntüsü", StringComparison.Ordinal) &&
+                !p1Sys.Contains("Ordum nasıl?", StringComparison.Ordinal),
+            "systemInstruction bağlam/görüntü/soru yalıtımı kurallarına uymuyor.");
+
+        // Verify Turn 6 (6th turn in Session A) sent exactly 4 prior turns (8 entries) + 1 current = 9 contents
+        var p6Contents = capturedPayloads[5].RootElement.GetProperty("contents");
+        Require(p6Contents.GetArrayLength() == 9, $"6. soruda en fazla 4 önceki tur + 1 yeni soru (9) olmalı, bulunan: {p6Contents.GetArrayLength()}");
+
+        // Verify Turn 7 (Session B) has only 1 content (no leaked Session A history)
+        var p7Root = capturedPayloads[6].RootElement;
+        Require(p7Root.GetProperty("contents").GetArrayLength() == 1, "Oturum B'ye geçince eski geçmiş silinmeli.");
+        var p7Sys = p7Root.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString()!;
+        Require(p7Sys.Contains("campaign-B", StringComparison.Ordinal) && !p7Sys.Contains("campaign-A", StringComparison.Ordinal),
+            "Oturum B isteminde Oturum A sızıntısı olmamalı.");
+
+        // Verify Turn 8 (generic) has only 1 content and exact GenericSystemPrompt
+        var p8Root = capturedPayloads[7].RootElement;
+        Require(p8Root.GetProperty("contents").GetArrayLength() == 1, "Genel moda geçince eski geçmiş silinmeli.");
+        var p8Sys = p8Root.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString()!;
+        Require(p8Sys == AdvisorPromptBuilder.GenericSystemPrompt, "Genel mod GenericSystemPrompt kullanmalıdır.");
+    }
+    finally
+    {
+        foreach (var doc in capturedPayloads) doc.Dispose();
+    }
+}
+
+static async Task CheckGeminiErrorsSafetyAndNoRetries()
+{
+    const string secret = "TOP_SECRET_NEVER_LEAK_KEY_XYZ999";
+
+    // HTTP error matrix: every error must produce clear Turkish guidance, ZERO retries, and NEVER leak API key
+    var httpCases = new (HttpStatusCode Code, string ExpectedFragment)[]
+    {
+        (HttpStatusCode.BadRequest, "400"),
+        (HttpStatusCode.Unauthorized, "401"),
+        (HttpStatusCode.Forbidden, "403"),
+        (HttpStatusCode.NotFound, "404"),
+        (HttpStatusCode.TooManyRequests, "AI Studio"),
+        (HttpStatusCode.InternalServerError, "500"),
+        (HttpStatusCode.ServiceUnavailable, "503")
+    };
+
+    foreach (var (statusCode, expectedFragment) in httpCases)
+    {
+        var attempts = 0;
+        using var http = new HttpClient(new StubHandler((_, _) =>
+        {
+            attempts++;
+            return Task.FromResult(new HttpResponseMessage(statusCode)
+            {
+                Content = new StringContent("""{"error":{"message":"upstream error"}}""", Encoding.UTF8, "application/json")
+            });
+        }));
+
+        var advisor = new GeminiHeliumAdvisor(new LocalSettings(), http, () => secret);
+        var ex = await ExpectAndReturn<InvalidOperationException>(() => advisor.AskAsync("Test", null, null));
+        Require(attempts == 1, $"HTTP {(int)statusCode} için otomatik yeniden deneme yapılmamalıdır (deneme={attempts}).");
+        Require(ex.Message.Contains(expectedFragment, StringComparison.OrdinalIgnoreCase),
+            $"HTTP {(int)statusCode} hata mesajı beklenen ifadeyi içermiyor: {ex.Message}");
+        Require(!ex.Message.Contains(secret, StringComparison.Ordinal),
+            $"HTTP {(int)statusCode} hata mesajında API anahtarı sızdı!");
+    }
+
+    // Response parsing edge cases: malformed JSON, empty candidates, promptFeedback safety block, thought-only response
+    var malformedPayloads = new[]
+    {
+        "{not-valid-json",
+        "{}",
+        """{"candidates":[]}""",
+        """{"promptFeedback":{"blockReason":"SAFETY"}}""",
+        """{"candidates":[{"finishReason":"SAFETY","content":{"parts":[]}}]}""",
+        """{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"Sadece düşünce","thought":true}]}}]}"""
+    };
+
+    foreach (var payload in malformedPayloads)
+    {
+        var attempts = 0;
+        using var http = new HttpClient(new StubHandler((_, _) =>
+        {
+            attempts++;
+            return Task.FromResult(Json(payload));
+        }));
+
+        var advisor = new GeminiHeliumAdvisor(new LocalSettings(), http, () => secret);
+        var ex = await ExpectAndReturn<InvalidDataException>(() => advisor.AskAsync("Test", null, null));
+        Require(attempts == 1, "Bozuk veya engellenmiş yanıtta yeniden deneme yapılmamalıdır.");
+        Require(!ex.Message.Contains(secret, StringComparison.Ordinal), "Ayrıştırma hatasında API anahtarı sızdı!");
+    }
+}
+
+static async Task CheckGeminiCancellationAndTimeout()
 {
     for (int scenario = 0; scenario < 2; scenario++)
     {
         using var cancel = new CancellationTokenSource();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        int chats = 0;
-        using var http = new HttpClient(new StubHandler((request, _) =>
+        int calls = 0;
+        using var http = new HttpClient(new StubHandler((_, _) =>
         {
-            if (request.RequestUri?.AbsolutePath == "/api/tags") return Task.FromResult(Tags());
-            return Task.FromResult(chats++ == 0
+            return Task.FromResult(calls++ == 0
                 ? new HttpResponseMessage(HttpStatusCode.OK)
                     { Content = new StreamContent(new WaitingBody(entered, exited)) }
-                : Answer());
+                : GeminiAnswer("Hazır."));
         }));
-        var advisor = new OllamaAdvisor(new LocalSettings { OllamaTimeoutSeconds = scenario == 0 ? 10 : 1 }, http);
-        var requestTask = advisor.AskAsync("Yavaş istek", null, cancel.Token);
+        var advisor = new GeminiHeliumAdvisor(
+            new LocalSettings { GeminiTimeoutSeconds = scenario == 0 ? 10 : 1 },
+            http,
+            () => "TEST_CANCEL_KEY");
+        var requestTask = advisor.AskAsync("Yavaş istek", null, null, cancel.Token);
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         if (scenario == 0)
         {
@@ -205,7 +497,7 @@ static async Task CheckCancellation()
             await Expect<TimeoutException>(() => requestTask.WaitAsync(TimeSpan.FromSeconds(5)));
         }
         Require(exited.Task.IsCompleted, "Gövde okuma iptal edilmedi.");
-        Require(await advisor.AskAsync("Yeni istek", null) == "Hazır.", "İptalden sonra yeni istek çalışmadı.");
+        Require(await advisor.AskAsync("Yeni istek", null, null) == "Hazır.", "İptalden sonra yeni istek çalışmadı.");
     }
 }
 
@@ -323,83 +615,6 @@ static async Task CheckAdvisorContextClient()
     }
 }
 
-static async Task CheckContextualOllamaAdvisor()
-{
-    var capturedPayloads = new List<JsonDocument>();
-    byte[] frame = [0xff, 0xd8, 0x11, 0xff, 0xd9];
-
-    using var http = new HttpClient(new StubHandler(async (request, token) =>
-    {
-        Require(request.RequestUri?.Authority == "127.0.0.1:11434", "Ollama isteği yerel değil.");
-        if (request.RequestUri?.AbsolutePath == "/api/tags") return Tags();
-        var body = await request.Content!.ReadAsStringAsync(token);
-        capturedPayloads.Add(JsonDocument.Parse(body));
-        return Answer();
-    }));
-
-    try
-    {
-        var advisor = new OllamaAdvisor(new LocalSettings(), http);
-        var sessionA = BuildSampleAdvisorEnvelope("campaign-A");
-        var sessionB = BuildSampleAdvisorEnvelope("campaign-B");
-
-        // Turn 1: Typed question with Session A context + screenshot
-        await advisor.AskAsync("Ordum nasıl?", frame, sessionA);
-        Require(advisor.HistoryTurnCount == 1 && advisor.ActiveSessionPartitionKey == "campaign:gameBridge:campaign-A",
-            "Oturum A geçmişi kaydedilmedi.");
-
-        // Turn 2: Follow-up in SAME Session A keeps history (system + 2 history + 1 user = 4 messages)
-        await advisor.AskAsync("Peki süvariler?", null, sessionA);
-        Require(advisor.HistoryTurnCount == 2, "Aynı oturumda sohbet geçmişi korunmadı.");
-
-        // Turn 3: Switch to NEW campaign Session B -> previous Session A history MUST be cleared! (system + 1 user = 2 messages)
-        await advisor.AskAsync("Yeni kayıtta durum ne?", null, sessionB);
-        Require(advisor.HistoryTurnCount == 1 && advisor.ActiveSessionPartitionKey == "campaign:gameBridge:campaign-B",
-            "Oturum değişikliğinde eski kampanya geçmişi temizlenmedi.");
-
-        // Turn 4: Generic / voice-path / Web-unavailable call (context: null) -> clears Session B history & uses GenericSystemPrompt
-        await advisor.AskAsync("Genel soru", null);
-        Require(advisor.HistoryTurnCount == 1 && advisor.ActiveSessionPartitionKey == "generic",
-            "Genel moda geçişte eski kampanya geçmişi temizlenmedi.");
-
-        Require(capturedPayloads.Count == 4, "4 sohbet isteği bekleniyordu.");
-
-        // Inspect Turn 1 payload
-        var p1 = capturedPayloads[0].RootElement;
-        Require(!p1.GetProperty("think").GetBoolean() && !p1.GetProperty("stream").GetBoolean(), "think/stream ayarları bozuldu.");
-        var p1Msgs = p1.GetProperty("messages");
-        Require(p1Msgs.GetArrayLength() == 2, "İlk istekte 2 mesaj olmalı.");
-        var p1System = p1Msgs[0].GetProperty("content").GetString()!;
-        Require(p1System.Contains("[VERI_BASLANGIC]", StringComparison.Ordinal) &&
-                p1System.Contains("campaign-A", StringComparison.Ordinal) &&
-                p1System.Contains("Ekli oyun ekran görüntüsü", StringComparison.Ordinal) &&
-                !p1System.Contains("Ordum nasıl?", StringComparison.Ordinal),
-            "Sistem istemi bağlam/görüntü/soru yalıtımı kurallarına uymuyor.");
-        Require(p1Msgs[1].GetProperty("images")[0].GetBytesFromBase64().SequenceEqual(frame), "Ekran görüntüsü baytları eksik.");
-
-        // Inspect Turn 2 payload (history preserved in same session, screenshot not re-sent)
-        var p2Msgs = capturedPayloads[1].RootElement.GetProperty("messages");
-        Require(p2Msgs.GetArrayLength() == 4, "Aynı oturum ikinci soruda 4 mesaj olmalı.");
-        Require(!p2Msgs.EnumerateArray().Any(m => m.TryGetProperty("images", out _)), "Önceki görüntü tekrar gönderilmemeli.");
-
-        // Inspect Turn 3 payload (Session B isolated from Session A!)
-        var p3Msgs = capturedPayloads[2].RootElement.GetProperty("messages");
-        Require(p3Msgs.GetArrayLength() == 2, "Oturum B'ye geçince eski geçmiş silinmeli (yalnızca 2 mesaj).");
-        Require(p3Msgs[0].GetProperty("content").GetString()!.Contains("campaign-B", StringComparison.Ordinal),
-            "Oturum B bağlamı eksik.");
-
-        // Inspect Turn 4 payload (generic / voice path uses exact GenericSystemPrompt and cleared Session B history)
-        var p4Msgs = capturedPayloads[3].RootElement.GetProperty("messages");
-        Require(p4Msgs.GetArrayLength() == 2 &&
-                p4Msgs[0].GetProperty("content").GetString() == AdvisorPromptBuilder.GenericSystemPrompt,
-            "Genel/ses yolu GenericSystemPrompt ile ve eski kampanya geçmişi olmadan çalışmalı.");
-    }
-    finally
-    {
-        foreach (var doc in capturedPayloads) doc.Dispose();
-    }
-}
-
 static AdvisorContextEnvelope BuildSampleAdvisorEnvelope(string sessionId)
 {
     var now = new DateTimeOffset(2026, 12, 17, 16, 0, 0, TimeSpan.Zero);
@@ -465,53 +680,6 @@ static AdvisorContextEnvelope BuildSampleAdvisorEnvelope(string sessionId)
         Diagnostics: Array.Empty<AdvisorContextDiagnostic>(),
         IsTruncated: false,
         TruncationNotes: Array.Empty<string>());
-}
-
-static async Task CheckOutputTokenConfigAndTruncationDetection()
-{
-    var defaults = new LocalSettings();
-    Require(defaults.OllamaMaxOutputTokens == 320, $"Varsayılan OllamaMaxOutputTokens 320 olmalı, bulunan: {defaults.OllamaMaxOutputTokens}.");
-
-    var seenNumPredict = new List<int>();
-    var callIndex = 0;
-    using var http = new HttpClient(new StubHandler(async (request, token) =>
-    {
-        if (request.RequestUri?.AbsolutePath == "/api/tags") return Tags();
-        using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
-        var root = body.RootElement;
-        Require(!root.GetProperty("think").GetBoolean() && !root.GetProperty("stream").GetBoolean(), "think/stream ayarları yanlış.");
-        seenNumPredict.Add(root.GetProperty("options").GetProperty("num_predict").GetInt32());
-
-        return (callIndex++) switch
-        {
-            0 => Json("""{"message":{"content":"Kısmi yanıt"},"done_reason":"length"}"""),
-            1 => Json("""{"message":{"content":"Tam yanıt."},"done_reason":"stop"}"""),
-            _ => Json("""{"message":{"content":"Alan yok."}}""")
-        };
-    }));
-
-    // 1. Default 320 + done_reason: "length" -> explicit truncation notice, never silent
-    var defaultAdvisor = new OllamaAdvisor(new LocalSettings(), http);
-    var truncatedReply = await defaultAdvisor.AskAsync("Ordum nasıl?", null);
-    Require(seenNumPredict[0] == 320, $"Varsayılan num_predict 320 iletilmedi: {seenNumPredict[0]}.");
-    Require(defaultAdvisor.LastDoneReason == "length" && defaultAdvisor.LastResponseWasTruncatedByLength,
-        "done_reason='length' tespit edilmedi.");
-    Require(truncatedReply.Contains(OllamaAdvisor.LengthTruncationNoticeTr, StringComparison.Ordinal),
-        "Uzunluk kesilme uyarısı yanıta eklenmedi.");
-
-    // 2. Custom configured limit (400) + done_reason: "stop" -> no truncation notice
-    var customAdvisor = new OllamaAdvisor(new LocalSettings { OllamaMaxOutputTokens = 400 }, http);
-    var completeReply = await customAdvisor.AskAsync("Geralt'ın kültürü ne?", null);
-    Require(seenNumPredict[1] == 400, $"Özel num_predict 400 iletilmedi: {seenNumPredict[1]}.");
-    Require(customAdvisor.LastDoneReason == "stop" && !customAdvisor.LastResponseWasTruncatedByLength,
-        "done_reason='stop' yanlış kesilme olarak işaretlendi.");
-    Require(completeReply == "Tam yanıt.", "Tamamlanan yanıta beklenmeyen metin eklendi.");
-
-    // 3. Missing done_reason -> never invent a completion status
-    var noReasonReply = await customAdvisor.AskAsync("Genel soru", null);
-    Require(customAdvisor.LastDoneReason is null && !customAdvisor.LastResponseWasTruncatedByLength,
-        "API done_reason vermediğinde tamamlanma durumu uydurulmamalı.");
-    Require(noReasonReply == "Alan yok.", "done_reason olmadan gelen yanıt bozuldu.");
 }
 
 static Task CheckSpeechTextFormatter()
@@ -672,23 +840,41 @@ static Task CheckAudioDiagnosticsMicAndReviewWorkflow()
     var negativeMic = MicrophoneCatalog.DescribeSelectedDevice(-1, mockMics);
     Require(!negativeMic.IsValid && negativeMic.DeviceIndex == -1, "Negatif mikrofon dizini yakalanmadı.");
 
-    // 3. Optional F8 transcription review workflow: never dispatches before confirm & always keeps useCampaignContext = false
+    // 3. F8 direct-send and reviewed paths MUST preserve the captured ContextCheck choice (true AND false)
     var review = new VoiceTranscriptionReviewState();
-    var beforeConfirm = review.HandleTranscribedSpeech("Vlandiya öncü", frame: null, reviewEnabled: true);
-    Require(beforeConfirm is null && review.HasPendingReview && review.PendingTranscript == "Vlandiya öncü",
-        "İnceleme modu açıkken onaydan önce gönderim yapılmamalı.");
-    Require(!review.TryConfirm("   ", out _), "Boş metin onaylanmamalı.");
-    Require(review.TryConfirm("Vlandiya Öncüsü hangi birliklere yükseltilebilir?", out var confirmed) &&
-            confirmed is not null &&
-            confirmed.Question == "Vlandiya Öncüsü hangi birliklere yükseltilebilir?" &&
-            !confirmed.UseCampaignContext &&
-            !review.HasPendingReview,
-        "Onaylanan F8 transkripsiyonu düzeltilmiş metni korumalı ve useCampaignContext=false kalmalıdır.");
 
-    // Direct-send mode (reviewEnabled = false) still preserves useCampaignContext = false
-    var direct = review.HandleTranscribedSpeech("Ordum nasıl?", frame: null, reviewEnabled: false);
-    Require(direct is not null && !direct.UseCampaignContext && !review.HasPendingReview,
-        "Doğrudan F8 gönderimi useCampaignContext=false kalmalıdır.");
+    // 3a. Direct-send with ContextCheck = true
+    var directWithContext = review.HandleTranscribedSpeech("Ordum nasıl?", frame: null, useCampaignContext: true, reviewEnabled: false);
+    Require(directWithContext is not null && directWithContext.UseCampaignContext && !review.HasPendingReview,
+        "Doğrudan F8 gönderimi ContextCheck=true seçimini korumalıdır.");
+
+    // 3b. Direct-send with ContextCheck = false
+    var directWithoutContext = review.HandleTranscribedSpeech("Kuşatma tavsiyesi ver", frame: null, useCampaignContext: false, reviewEnabled: false);
+    Require(directWithoutContext is not null && !directWithoutContext.UseCampaignContext && !review.HasPendingReview,
+        "Doğrudan F8 gönderimi ContextCheck=false seçimini korumalıdır.");
+
+    // 3c. Reviewed send with ContextCheck = true: held until confirm, editing preserves useCampaignContext = true
+    var heldWithContext = review.HandleTranscribedSpeech("Vlandiya öncü", frame: null, useCampaignContext: true, reviewEnabled: true);
+    Require(heldWithContext is null && review.HasPendingReview && review.PendingUseCampaignContext &&
+            review.PendingTranscript == "Vlandiya öncü",
+        "İnceleme modu açıkken onaydan önce gönderim yapılmamalı ve bağlam seçimi saklanmalıdır.");
+    Require(!review.TryConfirm("   ", out _), "Boş metin onaylanmamalı.");
+    Require(review.TryConfirm("Vlandiya Öncüsü hangi birliklere yükseltilebilir?", out var confirmedWithContext) &&
+            confirmedWithContext is not null &&
+            confirmedWithContext.Question == "Vlandiya Öncüsü hangi birliklere yükseltilebilir?" &&
+            confirmedWithContext.UseCampaignContext &&
+            !review.HasPendingReview,
+        "Onaylanan F8 transkripsiyonu düzeltilmiş metni ve yakalanan ContextCheck=true seçimini korumalıdır.");
+
+    // 3d. Reviewed send with ContextCheck = false: editing preserves useCampaignContext = false
+    var heldWithoutContext = review.HandleTranscribedSpeech("genel soru", frame: null, useCampaignContext: false, reviewEnabled: true);
+    Require(heldWithoutContext is null && review.HasPendingReview && !review.PendingUseCampaignContext,
+        "İnceleme modunda ContextCheck=false seçimi saklanmalıdır.");
+    Require(review.TryConfirm("Genel kuşatma taktiği nedir?", out var confirmedWithoutContext) &&
+            confirmedWithoutContext is not null &&
+            !confirmedWithoutContext.UseCampaignContext &&
+            !review.HasPendingReview,
+        "Onaylanan F8 transkripsiyonu yakalanan ContextCheck=false seçimini korumalıdır.");
 
     // Explicit sample export preserves original WAV untouched
     using var tempSrc = new TemporaryFile("src_f8", ".wav");
@@ -787,66 +973,47 @@ static async Task RunSpeechBenchmarkCliAsync(string[] cliArgs)
     }
 }
 
-static async Task RunLiveAdvisorOllamaScenariosAsync()
+/// <summary>
+/// Explicit opt-in live smoke test against Google Gemini Helium.
+/// WARNING: Consumes 1 Gemini API request from the account's quota per invocation.
+/// Never executed by default offline test runs.
+/// </summary>
+static async Task RunOptInGeminiLiveSmokeTestAsync()
 {
-    Console.WriteLine("=== Faz 7 Yerel Ollama (qwen3.5:9b) Entegrasyon Senaryoları (A-F) ===");
+    Console.WriteLine("=== İsteğe Bağlı Canlı Gemini Helium Duman Testi (1 API isteği harcar) ===");
     var settings = new LocalSettings();
-    Console.WriteLine($"Model={settings.OllamaModel} | num_predict={settings.OllamaMaxOutputTokens} | temp={settings.OllamaTemperature}");
-    var advisor = new OllamaAdvisor(settings);
+    var advisor = new GeminiHeliumAdvisor(settings);
     await advisor.CheckAsync();
 
-    var webClient = new AdvisorContextClient();
-
-    // Scenarios A-D use live/demo context from CalradiaAI.Web (http://127.0.0.1:5187)
-    var scenarios = new (string Code, string Question)[]
+    Console.WriteLine($"Model={settings.GeminiModel} | ThinkingLevel={settings.GeminiThinkingLevel} | MaxOutputTokens={settings.GeminiMaxOutputTokens} | Timeout={settings.GeminiTimeoutSeconds}s");
+    var answer = await Measure("Gemini", () => advisor.AskAsync(
+        "Bannerlord'da süvarilere karşı piyade dizilişi için tek kısa Türkçe tavsiye ver.",
+        screenshot: null,
+        context: null));
+    Console.WriteLine($"finishReason={advisor.LastFinishReason ?? "none"} | truncated={advisor.LastResponseWasTruncatedByMaxTokens}");
+    if (advisor.LastUsageMetadata is { } u)
     {
-        ("A", "Ordumun mevcut kompozisyonu nasıl?"),
-        ("B", "Geralt'ın kültürü ne?"),
-        ("C", "Ordumda hangi kültürler var?"),
-        ("D", "Vlandiya Öncüsü hangi birliklere yükseltilebilir?")
-    };
-
-    foreach (var (code, question) in scenarios)
-    {
-        advisor.ClearHistory();
-        var fetch = await webClient.TryGetContextAsync(question);
-        Require(fetch.Succeeded && fetch.Envelope is not null,
-            $"Senaryo {code} için CalradiaAI.Web (http://127.0.0.1:5187) bağlamı alınamadı ({fetch.FailureReason}).");
-        var answer = await Measure($"Senaryo {code}", () => advisor.AskAsync(question, null, fetch.Envelope));
-        Console.WriteLine($"[{code}] Soru: {question}");
-        Console.WriteLine($"[{code}] done_reason={advisor.LastDoneReason ?? "none"} | truncated={advisor.LastResponseWasTruncatedByLength}");
-        Console.WriteLine($"[{code}] Yanıt: {answer}");
+        Console.WriteLine($"usage: prompt={u.PromptTokenCount}, candidates={u.CandidatesTokenCount}, thoughts={u.ThoughtsTokenCount}, total={u.TotalTokenCount}");
     }
-
-    // Scenario E: Stale context
-    advisor.ClearHistory();
-    var staleEnv = BuildSampleAdvisorEnvelope("stale-live-check");
-    staleEnv = staleEnv with
-    {
-        Campaign = staleEnv.Campaign with
-        {
-            DataFreshness = AdvisorDataFreshness.Stale,
-            ConnectionStatus = "stale",
-            IsStale = true,
-            SnapshotAgeSeconds = 45.0,
-            StatusMessageTr = "Son bilinen kampanya verisi; veri güncel değil."
-        }
-    };
-    var staleAnswer = await Measure("Senaryo E (Stale)", () => advisor.AskAsync("Şu anda kaç askerim var?", null, staleEnv));
-    Console.WriteLine($"[E] done_reason={advisor.LastDoneReason ?? "none"} | truncated={advisor.LastResponseWasTruncatedByLength}");
-    Console.WriteLine($"[E] Yanıt (Stale): {staleAnswer}");
-
-    // Scenario F: Web unreachable / generic fallback (no old campaign values)
-    advisor.ClearHistory();
-    var genericAnswer = await Measure("Senaryo F (Genel)", () => advisor.AskAsync("Kuşatma öncesi genel olarak nelere dikkat etmeliyim?", null, context: null));
-    Console.WriteLine($"[F] done_reason={advisor.LastDoneReason ?? "none"} | truncated={advisor.LastResponseWasTruncatedByLength}");
-    Console.WriteLine($"[F] Yanıt (Genel): {genericAnswer}");
-    Console.WriteLine("TÜM YEREL OLLAMA SENARYOLARI TAMAMLANDI.");
+    Console.WriteLine($"Yanıt: {answer}");
 }
 
-static HttpResponseMessage Tags() => Json("""{"models":[{"name":"qwen3.5:9b"}]}""");
-static HttpResponseMessage Answer() => Json("""{"message":{"content":"Hazır."}}""");
-static HttpResponseMessage Json(string value) => new(HttpStatusCode.OK) { Content = new StringContent(value) };
+static HttpResponseMessage GeminiAnswer(string text) => Json($$"""
+    {
+      "candidates": [
+        {
+          "content": {
+            "role": "model",
+            "parts": [{ "text": "{{text}}" }]
+          },
+          "finishReason": "STOP"
+        }
+      ]
+    }
+    """);
+
+static HttpResponseMessage Json(string value) =>
+    new(HttpStatusCode.OK) { Content = new StringContent(value, Encoding.UTF8, "application/json") };
 
 static async Task<T> Measure<T>(string stage, Func<Task<T>> action)
 {
@@ -857,8 +1024,13 @@ static async Task<T> Measure<T>(string stage, Func<Task<T>> action)
 
 static async Task Expect<T>(Func<Task> action) where T : Exception
 {
+    _ = await ExpectAndReturn<T>(action);
+}
+
+static async Task<T> ExpectAndReturn<T>(Func<Task> action) where T : Exception
+{
     try { await action(); }
-    catch (T) { return; }
+    catch (T ex) { return ex; }
     throw new InvalidOperationException($"Beklenen hata oluşmadı: {typeof(T).Name}");
 }
 
