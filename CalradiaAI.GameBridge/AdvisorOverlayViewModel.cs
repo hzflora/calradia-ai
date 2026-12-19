@@ -39,10 +39,16 @@ namespace CalradiaAI.GameBridge
         public string SubtitleText => _state.SubtitleText;
 
         [DataSourceProperty]
+        public string PushToTalkHintText => _state.PushToTalkHintText;
+
+        [DataSourceProperty]
         public string QuestionPlaceholder => _state.QuestionPlaceholder;
 
         [DataSourceProperty]
         public string ContextToggleLabel => "Canlı kampanya bağlamını kullan";
+
+        [DataSourceProperty]
+        public string VoiceOutputToggleLabel => "Sesli yanıt (Piper)";
 
         [DataSourceProperty]
         public string SendButtonText => _state.IsBusy ? "Bekleniyor…" : "Gönder";
@@ -87,10 +93,16 @@ namespace CalradiaAI.GameBridge
         public string ProgressStatusText => _state.ProgressStatusText;
 
         [DataSourceProperty]
+        public string VoiceStatusText => _state.VoiceStatusText;
+
+        [DataSourceProperty]
         public string PrivacyDisclosureText => _state.PrivacyDisclosureText;
 
         [DataSourceProperty]
         public bool UseCampaignContext => _state.UseCampaignContext;
+
+        [DataSourceProperty]
+        public bool VoiceOutputEnabled => _state.VoiceOutputEnabled;
 
         [DataSourceProperty]
         public bool IsBusy => _state.IsBusy;
@@ -108,8 +120,10 @@ namespace CalradiaAI.GameBridge
             OnPropertyChangedWithValue(_state.ConnectionStatusText, nameof(ConnectionStatusText));
             OnPropertyChangedWithValue(_state.ContextStatusText, nameof(ContextStatusText));
             OnPropertyChangedWithValue(_state.ProgressStatusText, nameof(ProgressStatusText));
+            OnPropertyChangedWithValue(_state.VoiceStatusText, nameof(VoiceStatusText));
             OnPropertyChangedWithValue(_state.PrivacyDisclosureText, nameof(PrivacyDisclosureText));
             OnPropertyChangedWithValue(_state.UseCampaignContext, nameof(UseCampaignContext));
+            OnPropertyChangedWithValue(_state.VoiceOutputEnabled, nameof(VoiceOutputEnabled));
             OnPropertyChangedWithValue(_state.IsBusy, nameof(IsBusy));
             OnPropertyChangedWithValue(_state.CanSend, nameof(CanSend));
             OnPropertyChangedWithValue(_state.CanCancel, nameof(CanCancel));
@@ -134,6 +148,12 @@ namespace CalradiaAI.GameBridge
         public void ExecuteToggleCampaignContext()
         {
             _state.ToggleCampaignContext();
+            SyncAllProperties();
+        }
+
+        public void ExecuteToggleVoiceOutput()
+        {
+            _state.ToggleVoiceOutput();
             SyncAllProperties();
         }
 

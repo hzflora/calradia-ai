@@ -5,50 +5,72 @@ namespace CalradiaAI.GameBridge
 {
     /// <summary>
     /// Pure, TaleWorlds-free presentation state machine for the native Bannerlord advisor overlay.
-    /// Guarantees predictable Turkish status labels, validation, busy/cancel transitions,
-    /// Markdown formatting, and Gemini free-tier privacy disclosure across UI and automated tests.
+    /// Coordinates both typed questions (Phase 8) and push-to-talk local Whisper + Gemini + Piper voice
+    /// turns (Phase 10) with deterministic Turkish status labels, atomic option capture, validation,
+    /// Markdown formatting, and Gemini free-tier privacy disclosure.
     /// </summary>
     public sealed class AdvisorOverlayStateMachine
     {
         public const int MaxQuestionLength = 1000;
         public const string DefaultWelcomeTextTr =
-            "Seferinle ilgili bir soru yazıp Gönder'e bas.\n" +
+            "Seferinle ilgili bir soru yazıp Gönder'e bas veya bas-konuş tuşunu basılı tut.\n" +
             "Örnekler:\n" +
             "• Ordumun mevcut kompozisyonu nasıl?\n" +
             "• Ordumda hangi kültürler var?\n" +
             "• Dağ Haydutları hangi birliklere yükseltilebilir?";
 
+        private readonly string _pttShortcutLabel;
+        private bool _isTextAskBusy;
+        private bool _isVoiceBusy;
+        private bool _isVoiceRecording;
+        private string _trackedVoiceSessionId;
+        private string _lastRenderedVoiceAnswerSessionId;
+        private long _lastAppliedVoiceSequence;
+
         public string TitleText { get; }
         public string SubtitleText { get; }
+        public string PushToTalkHintText { get; }
         public string QuestionPlaceholder { get; }
         public string QuestionText { get; set; }
         public string ResponseText { get; private set; }
         public string ConnectionStatusText { get; private set; }
         public string ContextStatusText { get; private set; }
         public string ProgressStatusText { get; private set; }
+        public string VoiceStatusText { get; private set; }
         public string PrivacyDisclosureText { get; private set; }
         public bool UseCampaignContext { get; private set; }
-        public bool IsBusy { get; private set; }
+        public bool VoiceOutputEnabled { get; private set; }
         public bool BackendReachable { get; private set; }
 
+        public bool IsBusy => _isTextAskBusy || _isVoiceBusy;
+        public bool IsVoiceBusy => _isVoiceBusy;
+        public bool IsVoiceRecording => _isVoiceRecording;
         public bool CanSend => !IsBusy;
         public bool CanCancel => IsBusy;
 
         public AdvisorOverlayStateMachine(AdvisorOverlayConfig config = null)
         {
             var effectiveConfig = config ?? new AdvisorOverlayConfig();
+            _pttShortcutLabel = effectiveConfig.FormatPushToTalkShortcutLabel();
+
             TitleText = "CALRADIA AI — SEFER DANIŞMANI";
-            SubtitleText = "Gemini Helium · Kısayol: " + effectiveConfig.FormatShortcutLabel() + " · Kapat: ESC";
+            SubtitleText = "Gemini Helium · Panel: " + effectiveConfig.FormatShortcutLabel() +
+                           " · Bas-konuş: " + _pttShortcutLabel + " · Kapat: ESC";
+            PushToTalkHintText = "Bas-konuş: " + _pttShortcutLabel + " basılı tut · Bırakınca sor";
             QuestionPlaceholder = "Sorunu buraya yaz (ör. Ordumun mevcut kompozisyonu nasıl?)";
             QuestionText = string.Empty;
             ResponseText = DefaultWelcomeTextTr;
             ConnectionStatusText = "Bağlantı: Yerel CalradiaAI.Web durumu kontrol ediliyor…";
             ContextStatusText = "Bağlam: Canlı kampanya bağlamı etkin.";
             ProgressStatusText = "Hazır.";
+            VoiceStatusText = "Ses: Hazır";
             PrivacyDisclosureText = CompanionAdvisorClient.DefaultPrivacyNoticeTr;
             UseCampaignContext = true;
-            IsBusy = false;
+            VoiceOutputEnabled = effectiveConfig.VoiceOutputEnabled;
             BackendReachable = false;
+            _trackedVoiceSessionId = string.Empty;
+            _lastRenderedVoiceAnswerSessionId = string.Empty;
+            _lastAppliedVoiceSequence = -1;
         }
 
         public void ToggleCampaignContext()
@@ -62,6 +84,19 @@ namespace CalradiaAI.GameBridge
             ContextStatusText = UseCampaignContext
                 ? "Bağlam: Canlı kampanya bağlamı etkin."
                 : "Bağlam: Kampanya bağlamı kapalı (genel mod).";
+        }
+
+        public void ToggleVoiceOutput()
+        {
+            if (IsBusy)
+            {
+                return;
+            }
+
+            VoiceOutputEnabled = !VoiceOutputEnabled;
+            ProgressStatusText = VoiceOutputEnabled
+                ? "Sesli yanıt (Piper) açıldı."
+                : "Sesli yanıt (Piper) kapatıldı (yalnızca metin).";
         }
 
         public void ApplyStatusResult(CompanionAdvisorStatusResult status)
@@ -80,6 +115,11 @@ namespace CalradiaAI.GameBridge
             {
                 ConnectionStatusText = "Bağlantı: Çevrimdışı — " + status.StatusMessageTr;
                 ContextStatusText = "Bağlam: " + status.ContextStatusLabelTr;
+                if (!_isVoiceBusy)
+                {
+                    VoiceStatusText = "Ses: Web bağlantısı yok";
+                }
+
                 if (!IsBusy)
                 {
                     ProgressStatusText = "CalradiaAI.Web (127.0.0.1:5187) bekleniyor.";
@@ -130,7 +170,7 @@ namespace CalradiaAI.GameBridge
                 return false;
             }
 
-            IsBusy = true;
+            _isTextAskBusy = true;
             normalizedQuestion = trimmed;
             ProgressStatusText = useCampaignContext
                 ? "Canlı kampanya bağlamı alınıyor ve Gemini Helium'a gönderiliyor…"
@@ -140,7 +180,7 @@ namespace CalradiaAI.GameBridge
 
         public void ApplyAskResult(string askedQuestion, CompanionAdvisorAskResult result)
         {
-            IsBusy = false;
+            _isTextAskBusy = false;
 
             if (result == null)
             {
@@ -176,9 +216,192 @@ namespace CalradiaAI.GameBridge
             QuestionText = string.Empty;
         }
 
+        public bool TryBeginVoiceRecording(out bool useCampaignContext, out bool speakAnswer)
+        {
+            useCampaignContext = UseCampaignContext;
+            speakAnswer = VoiceOutputEnabled;
+
+            if (IsBusy)
+            {
+                return false;
+            }
+
+            _isVoiceBusy = true;
+            _isVoiceRecording = true;
+            _trackedVoiceSessionId = string.Empty;
+            VoiceStatusText = "Ses: Dinleniyor";
+            ProgressStatusText = "Dinleniyor…";
+            return true;
+        }
+
+        public void ApplyVoiceStartResult(CompanionVoiceActionResult result)
+        {
+            if (result == null || !result.BackendReachable)
+            {
+                _isVoiceBusy = false;
+                _isVoiceRecording = false;
+                _trackedVoiceSessionId = string.Empty;
+                VoiceStatusText = "Ses: Web bağlantısı yok";
+                ProgressStatusText = "Web bağlantısı yok";
+                return;
+            }
+
+            if (!result.Accepted)
+            {
+                _isVoiceBusy = false;
+                _isVoiceRecording = false;
+                _trackedVoiceSessionId = string.Empty;
+                var label = string.IsNullOrWhiteSpace(result.StatusLabelTr)
+                    ? (string.IsNullOrWhiteSpace(result.ErrorMessageTr) ? "Ses kaydı başlatılamadı" : result.ErrorMessageTr)
+                    : result.StatusLabelTr;
+                VoiceStatusText = "Ses: " + label;
+                ProgressStatusText = string.IsNullOrWhiteSpace(result.ErrorMessageTr) ? label : result.ErrorMessageTr;
+                return;
+            }
+
+            _trackedVoiceSessionId = result.SessionId ?? string.Empty;
+            _isVoiceBusy = true;
+            _isVoiceRecording = string.Equals(result.State, "Recording", StringComparison.OrdinalIgnoreCase);
+            VoiceStatusText = "Ses: " + (string.IsNullOrWhiteSpace(result.StatusLabelTr) ? "Dinleniyor" : result.StatusLabelTr);
+            ProgressStatusText = _isVoiceRecording ? "Dinleniyor…" : result.StatusLabelTr;
+        }
+
+        public void MarkVoiceStopping()
+        {
+            if (!_isVoiceBusy)
+            {
+                return;
+            }
+
+            _isVoiceRecording = false;
+            VoiceStatusText = "Ses: Kayıt durduruluyor";
+            ProgressStatusText = "Kayıt durduruluyor…";
+        }
+
+        public void ApplyVoiceStatusResult(CompanionVoiceStatusResult status)
+        {
+            if (status == null)
+            {
+                return;
+            }
+
+            if (!status.BackendReachable)
+            {
+                _isVoiceBusy = false;
+                _isVoiceRecording = false;
+                VoiceStatusText = "Ses: Web bağlantısı yok";
+                if (!_isTextAskBusy)
+                {
+                    ProgressStatusText = "Web bağlantısı yok";
+                }
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(status.PrivacyNoticeTr))
+            {
+                PrivacyDisclosureText = status.PrivacyNoticeTr;
+            }
+
+            var isTrackedTurn = !string.IsNullOrWhiteSpace(_trackedVoiceSessionId) &&
+                                string.Equals(_trackedVoiceSessionId, status.SessionId, StringComparison.Ordinal);
+
+            if (status.IsBusy)
+            {
+                _isVoiceBusy = true;
+                _isVoiceRecording = status.IsRecording;
+                if (!string.IsNullOrWhiteSpace(status.SessionId))
+                {
+                    _trackedVoiceSessionId = status.SessionId;
+                    isTrackedTurn = true;
+                }
+
+                VoiceStatusText = "Ses: " + status.StatusLabelTr;
+                ProgressStatusText = status.StatusLabelTr + "…";
+
+                if (isTrackedTurn && !string.IsNullOrWhiteSpace(status.Answer))
+                {
+                    RenderVoiceAnswerIfNew(status);
+                }
+
+                _lastAppliedVoiceSequence = status.Sequence;
+                return;
+            }
+
+            var wasVoiceBusy = _isVoiceBusy;
+            _isVoiceBusy = false;
+            _isVoiceRecording = false;
+
+            if (string.Equals(status.State, "Cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                VoiceStatusText = "Ses: İptal edildi";
+                if (wasVoiceBusy || isTrackedTurn)
+                {
+                    ProgressStatusText = "İptal edildi";
+                }
+
+                _trackedVoiceSessionId = string.Empty;
+                _lastAppliedVoiceSequence = status.Sequence;
+                return;
+            }
+
+            if (string.Equals(status.State, "Error", StringComparison.OrdinalIgnoreCase))
+            {
+                var label = string.IsNullOrWhiteSpace(status.StatusLabelTr) ? "Ses hatası" : status.StatusLabelTr;
+                VoiceStatusText = "Ses: " + label;
+                if (wasVoiceBusy || isTrackedTurn)
+                {
+                    var errorText = string.IsNullOrWhiteSpace(status.ErrorMessageTr) ? label : status.ErrorMessageTr;
+                    ProgressStatusText = errorText;
+                    if (!string.IsNullOrWhiteSpace(status.ContextStatusLabelTr))
+                    {
+                        ContextStatusText = "Bağlam: " + status.ContextStatusLabelTr;
+                    }
+                    ResponseText = "Ses Hatası:\n" + InGameMarkdownFormatter.FormatForOverlay(errorText);
+                }
+
+                _trackedVoiceSessionId = string.Empty;
+                _lastAppliedVoiceSequence = status.Sequence;
+                return;
+            }
+
+            // Idle state
+            if ((wasVoiceBusy || isTrackedTurn) && !string.IsNullOrWhiteSpace(status.Answer))
+            {
+                RenderVoiceAnswerIfNew(status);
+                var seconds = status.ElapsedMilliseconds / 1000.0;
+                var summary = "Gemini Helium yanıtı alındı (" +
+                              seconds.ToString("F2", CultureInfo.InvariantCulture) + " sn)";
+                if (!string.IsNullOrWhiteSpace(status.TtsWarningTr))
+                {
+                    summary += " · " + status.TtsWarningTr;
+                    VoiceStatusText = "Ses: " + status.TtsWarningTr;
+                }
+                else
+                {
+                    VoiceStatusText = "Ses: Hazır";
+                }
+
+                ProgressStatusText = summary + ".";
+                _trackedVoiceSessionId = string.Empty;
+                _lastAppliedVoiceSequence = status.Sequence;
+                return;
+            }
+
+            // Passive readiness probe while idle (does not overwrite existing response text).
+            if (status.Sequence != _lastAppliedVoiceSequence || !wasVoiceBusy)
+            {
+                VoiceStatusText = FormatIdleVoiceReadiness(status);
+                _lastAppliedVoiceSequence = status.Sequence;
+            }
+        }
+
         public void MarkCancelled()
         {
-            IsBusy = false;
+            _isTextAskBusy = false;
+            _isVoiceBusy = false;
+            _isVoiceRecording = false;
+            _trackedVoiceSessionId = string.Empty;
+            VoiceStatusText = "Ses: İptal edildi";
             ProgressStatusText = "İstek iptal edildi.";
         }
 
@@ -193,6 +416,54 @@ namespace CalradiaAI.GameBridge
             ProgressStatusText = backendCleared
                 ? "Sohbet geçmişi temizlendi."
                 : "Ekran temizlendi (yerel sunucuya ulaşılamadı).";
+        }
+
+        private void RenderVoiceAnswerIfNew(CompanionVoiceStatusResult status)
+        {
+            if (!string.IsNullOrWhiteSpace(status.ContextStatusLabelTr))
+            {
+                ContextStatusText = "Bağlam: " + status.ContextStatusLabelTr;
+            }
+
+            var sessionKey = string.IsNullOrWhiteSpace(status.SessionId)
+                ? status.Sequence.ToString(CultureInfo.InvariantCulture)
+                : status.SessionId;
+            if (string.Equals(_lastRenderedVoiceAnswerSessionId, sessionKey, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _lastRenderedVoiceAnswerSessionId = sessionKey;
+            var formattedAnswer = InGameMarkdownFormatter.FormatForOverlay(status.Answer);
+            var safeQuestion = InGameMarkdownFormatter.FormatForOverlay(status.Transcript);
+            ResponseText = string.IsNullOrWhiteSpace(safeQuestion)
+                ? "Danışman:\n" + formattedAnswer
+                : "Sesli Soru:\n" + safeQuestion + "\n\nDanışman:\n" + formattedAnswer;
+        }
+
+        private string FormatIdleVoiceReadiness(CompanionVoiceStatusResult status)
+        {
+            if (!status.WhisperAvailable)
+            {
+                return "Ses: Whisper modeli bulunamadı";
+            }
+
+            if (!status.MicrophoneAvailable)
+            {
+                return "Ses: Mikrofon kullanılamıyor";
+            }
+
+            if (!string.IsNullOrWhiteSpace(status.TtsWarningTr))
+            {
+                return "Ses: " + status.TtsWarningTr;
+            }
+
+            if (VoiceOutputEnabled && !status.PiperAvailable)
+            {
+                return "Ses: Hazır (Piper kullanılamıyor)";
+            }
+
+            return "Ses: Hazır (" + _pttShortcutLabel + ")";
         }
     }
 }

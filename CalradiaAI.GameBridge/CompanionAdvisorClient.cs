@@ -83,11 +83,126 @@ namespace CalradiaAI.GameBridge
         }
     }
 
+    public sealed class CompanionVoiceStatusResult
+    {
+        public bool BackendReachable { get; }
+        public string State { get; }
+        public string StatusLabelTr { get; }
+        public string SessionId { get; }
+        public long Sequence { get; }
+        public bool IsBusy { get; }
+        public bool IsRecording { get; }
+        public bool MicrophoneAvailable { get; }
+        public string MicrophoneName { get; }
+        public bool WhisperAvailable { get; }
+        public bool PiperAvailable { get; }
+        public int MaxDurationSeconds { get; }
+        public bool UseCampaignContext { get; }
+        public bool SpeakAnswer { get; }
+        public string Transcript { get; }
+        public string Answer { get; }
+        public string ContextStatusLabelTr { get; }
+        public string ContextStatusKind { get; }
+        public long ElapsedMilliseconds { get; }
+        public string ErrorMessageTr { get; }
+        public string TtsWarningTr { get; }
+        public string PrivacyNoticeTr { get; }
+
+        public CompanionVoiceStatusResult(
+            bool backendReachable,
+            string state,
+            string statusLabelTr,
+            string sessionId,
+            long sequence,
+            bool isBusy,
+            bool isRecording,
+            bool microphoneAvailable,
+            string microphoneName,
+            bool whisperAvailable,
+            bool piperAvailable,
+            int maxDurationSeconds,
+            bool useCampaignContext,
+            bool speakAnswer,
+            string transcript,
+            string answer,
+            string contextStatusLabelTr,
+            string contextStatusKind,
+            long elapsedMilliseconds,
+            string errorMessageTr,
+            string ttsWarningTr,
+            string privacyNoticeTr)
+        {
+            BackendReachable = backendReachable;
+            State = state ?? "Idle";
+            StatusLabelTr = statusLabelTr ?? "Hazır";
+            SessionId = sessionId ?? string.Empty;
+            Sequence = sequence;
+            IsBusy = isBusy;
+            IsRecording = isRecording;
+            MicrophoneAvailable = microphoneAvailable;
+            MicrophoneName = microphoneName ?? string.Empty;
+            WhisperAvailable = whisperAvailable;
+            PiperAvailable = piperAvailable;
+            MaxDurationSeconds = maxDurationSeconds;
+            UseCampaignContext = useCampaignContext;
+            SpeakAnswer = speakAnswer;
+            Transcript = transcript ?? string.Empty;
+            Answer = answer ?? string.Empty;
+            ContextStatusLabelTr = contextStatusLabelTr ?? string.Empty;
+            ContextStatusKind = contextStatusKind ?? "Neutral";
+            ElapsedMilliseconds = elapsedMilliseconds;
+            ErrorMessageTr = errorMessageTr ?? string.Empty;
+            TtsWarningTr = ttsWarningTr ?? string.Empty;
+            PrivacyNoticeTr = privacyNoticeTr ?? CompanionAdvisorClient.DefaultPrivacyNoticeTr;
+        }
+    }
+
+    public sealed class CompanionVoiceActionResult
+    {
+        public bool BackendReachable { get; }
+        public bool Accepted { get; }
+        public bool AlreadyRecording { get; }
+        public string State { get; }
+        public string StatusLabelTr { get; }
+        public string SessionId { get; }
+        public long Sequence { get; }
+        public string ErrorMessageTr { get; }
+
+        public CompanionVoiceActionResult(
+            bool backendReachable,
+            bool accepted,
+            bool alreadyRecording,
+            string state,
+            string statusLabelTr,
+            string sessionId,
+            long sequence,
+            string errorMessageTr)
+        {
+            BackendReachable = backendReachable;
+            Accepted = accepted;
+            AlreadyRecording = alreadyRecording;
+            State = state ?? "Idle";
+            StatusLabelTr = statusLabelTr ?? "Hazır";
+            SessionId = sessionId ?? string.Empty;
+            Sequence = sequence;
+            ErrorMessageTr = errorMessageTr ?? string.Empty;
+        }
+    }
+
     public interface ICompanionAdvisorClient
     {
         Task<CompanionAdvisorStatusResult> GetStatusAsync(CancellationToken cancellationToken);
         Task<CompanionAdvisorAskResult> AskAsync(string question, bool useCampaignContext, CancellationToken cancellationToken);
         Task<bool> ClearHistoryAsync(CancellationToken cancellationToken);
+
+        Task<CompanionVoiceStatusResult> GetVoiceStatusAsync(CancellationToken cancellationToken);
+        Task<CompanionVoiceActionResult> StartVoiceRecordingAsync(
+            bool useCampaignContext,
+            bool speakAnswer,
+            int maxDurationSeconds,
+            CancellationToken cancellationToken);
+        Task<CompanionVoiceActionResult> StopVoiceRecordingAsync(string sessionId, CancellationToken cancellationToken);
+        Task<CompanionVoiceActionResult> CancelVoiceAsync(CancellationToken cancellationToken);
     }
 
     /// <summary>
@@ -316,6 +431,192 @@ namespace CalradiaAI.GameBridge
                     return false;
                 }
             }
+        }
+
+        public async Task<CompanionVoiceStatusResult> GetVoiceStatusAsync(CancellationToken cancellationToken)
+        {
+            using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            {
+                linked.CancelAfter(_statusTimeout);
+                var uri = new Uri(_baseUri, "/api/voice/status");
+                try
+                {
+                    using (var request = new HttpRequestMessage(HttpMethod.Get, uri))
+                    using (var response = await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, linked.Token).ConfigureAwait(false))
+                    {
+                        if (!response.IsSuccessStatusCode)
+                        {
+                            return CreateUnreachableVoiceStatus();
+                        }
+
+                        var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        var fields = SimpleJsonObjectParser.ParseFlatObject(json);
+
+                        return new CompanionVoiceStatusResult(
+                            backendReachable: true,
+                            state: GetString(fields, "state", "Idle"),
+                            statusLabelTr: GetString(fields, "statusLabelTr", "Hazır"),
+                            sessionId: GetString(fields, "sessionId", string.Empty),
+                            sequence: GetLong(fields, "sequence", 0),
+                            isBusy: GetBool(fields, "isBusy", false),
+                            isRecording: GetBool(fields, "isRecording", false),
+                            microphoneAvailable: GetBool(fields, "microphoneAvailable", false),
+                            microphoneName: GetString(fields, "microphoneName", string.Empty),
+                            whisperAvailable: GetBool(fields, "whisperAvailable", false),
+                            piperAvailable: GetBool(fields, "piperAvailable", false),
+                            maxDurationSeconds: (int)GetLong(fields, "maxDurationSeconds", AdvisorOverlayConfig.DefaultMaxRecordingSeconds),
+                            useCampaignContext: GetBool(fields, "useCampaignContext", true),
+                            speakAnswer: GetBool(fields, "speakAnswer", true),
+                            transcript: GetString(fields, "transcript", string.Empty),
+                            answer: GetString(fields, "answer", string.Empty),
+                            contextStatusLabelTr: GetString(fields, "contextStatusLabelTr", string.Empty),
+                            contextStatusKind: GetString(fields, "contextStatusKind", "Neutral"),
+                            elapsedMilliseconds: GetLong(fields, "elapsedMilliseconds", 0),
+                            errorMessageTr: GetString(fields, "errorMessageTr", string.Empty),
+                            ttsWarningTr: GetString(fields, "ttsWarningTr", string.Empty),
+                            privacyNoticeTr: GetString(fields, "privacyNoticeTr", DefaultPrivacyNoticeTr));
+                    }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch
+                {
+                    return CreateUnreachableVoiceStatus();
+                }
+            }
+        }
+
+        public async Task<CompanionVoiceActionResult> StartVoiceRecordingAsync(
+            bool useCampaignContext,
+            bool speakAnswer,
+            int maxDurationSeconds,
+            CancellationToken cancellationToken)
+        {
+            var payload = BuildVoiceStartJson(useCampaignContext, speakAnswer, maxDurationSeconds);
+            return await SendVoiceActionAsync("/api/voice/start", payload, cancellationToken).ConfigureAwait(false);
+        }
+
+        public async Task<CompanionVoiceActionResult> StopVoiceRecordingAsync(
+            string sessionId,
+            CancellationToken cancellationToken)
+        {
+            var payload = BuildVoiceStopJson(sessionId);
+            return await SendVoiceActionAsync("/api/voice/stop", payload, cancellationToken).ConfigureAwait(false);
+        }
+
+        public async Task<CompanionVoiceActionResult> CancelVoiceAsync(CancellationToken cancellationToken)
+        {
+            return await SendVoiceActionAsync("/api/voice/cancel", "{}", cancellationToken).ConfigureAwait(false);
+        }
+
+        private async Task<CompanionVoiceActionResult> SendVoiceActionAsync(
+            string relativePath,
+            string jsonPayload,
+            CancellationToken cancellationToken)
+        {
+            using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            {
+                linked.CancelAfter(_statusTimeout);
+                var uri = new Uri(_baseUri, relativePath);
+                try
+                {
+                    using (var request = new HttpRequestMessage(HttpMethod.Post, uri))
+                    {
+                        request.Content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
+                        using (var response = await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, linked.Token).ConfigureAwait(false))
+                        {
+                            var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            var fields = SimpleJsonObjectParser.ParseFlatObject(json);
+                            var accepted = response.IsSuccessStatusCode && GetBool(fields, "accepted", false);
+                            var state = GetString(fields, "state", accepted ? "Idle" : "Error");
+                            var label = GetString(fields, "statusLabelTr", accepted ? "Hazır" : "Web bağlantısı yok");
+                            var errorTr = GetString(fields, "errorMessageTr", string.Empty);
+
+                            return new CompanionVoiceActionResult(
+                                backendReachable: true,
+                                accepted: accepted,
+                                alreadyRecording: GetBool(fields, "alreadyRecording", false),
+                                state: state,
+                                statusLabelTr: label,
+                                sessionId: GetString(fields, "sessionId", string.Empty),
+                                sequence: GetLong(fields, "sequence", 0),
+                                errorMessageTr: errorTr);
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch
+                {
+                    return new CompanionVoiceActionResult(
+                        backendReachable: false,
+                        accepted: false,
+                        alreadyRecording: false,
+                        state: "Error",
+                        statusLabelTr: "Web bağlantısı yok",
+                        sessionId: string.Empty,
+                        sequence: 0,
+                        errorMessageTr: "Web bağlantısı yok");
+                }
+            }
+        }
+
+        internal static string BuildVoiceStartJson(bool useCampaignContext, bool speakAnswer, int maxDurationSeconds)
+        {
+            var sb = new StringBuilder(96);
+            sb.Append("{\"useCampaignContext\":");
+            sb.Append(useCampaignContext ? "true" : "false");
+            sb.Append(",\"speakAnswer\":");
+            sb.Append(speakAnswer ? "true" : "false");
+            sb.Append(",\"maxDurationSeconds\":");
+            sb.Append(maxDurationSeconds.ToString(CultureInfo.InvariantCulture));
+            sb.Append('}');
+            return sb.ToString();
+        }
+
+        internal static string BuildVoiceStopJson(string sessionId)
+        {
+            if (string.IsNullOrWhiteSpace(sessionId))
+            {
+                return "{}";
+            }
+
+            var sb = new StringBuilder(sessionId.Length + 24);
+            sb.Append("{\"sessionId\":\"");
+            AppendJsonEscaped(sb, sessionId);
+            sb.Append("\"}");
+            return sb.ToString();
+        }
+
+        private static CompanionVoiceStatusResult CreateUnreachableVoiceStatus()
+        {
+            return new CompanionVoiceStatusResult(
+                backendReachable: false,
+                state: "Error",
+                statusLabelTr: "Web bağlantısı yok",
+                sessionId: string.Empty,
+                sequence: 0,
+                isBusy: false,
+                isRecording: false,
+                microphoneAvailable: false,
+                microphoneName: string.Empty,
+                whisperAvailable: false,
+                piperAvailable: false,
+                maxDurationSeconds: AdvisorOverlayConfig.DefaultMaxRecordingSeconds,
+                useCampaignContext: true,
+                speakAnswer: true,
+                transcript: string.Empty,
+                answer: string.Empty,
+                contextStatusLabelTr: string.Empty,
+                contextStatusKind: "Warning",
+                elapsedMilliseconds: 0,
+                errorMessageTr: "Web bağlantısı yok",
+                ttsWarningTr: string.Empty,
+                privacyNoticeTr: DefaultPrivacyNoticeTr);
         }
 
         internal static string BuildAskRequestJson(string question, bool useCampaignContext)

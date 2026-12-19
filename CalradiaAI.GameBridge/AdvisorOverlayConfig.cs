@@ -6,17 +6,37 @@ using System.Text;
 namespace CalradiaAI.GameBridge
 {
     /// <summary>
-    /// Non-secret user configuration for the native Bannerlord in-game advisor overlay.
+    /// Non-secret user configuration for the native Bannerlord in-game advisor overlay
+    /// and push-to-talk voice trigger.
     /// Stored locally under %LOCALAPPDATA%\CalradiaAI\GameBridge\ui-config.json.
-    /// Default toggle key is F10 (explicitly avoiding F8 push-to-talk, F1-F7 Bannerlord battle/save keys,
-    /// and F12 Steam screenshot). Never stores API keys or credentials.
+    /// Default overlay toggle key is F10 and default push-to-talk key is F8 (independent,
+    /// avoiding F1-F7 Bannerlord battle/save keys and F12 Steam screenshot).
+    /// Never stores API keys or credentials.
     /// </summary>
     public sealed class AdvisorOverlayConfig
     {
         public const string DefaultToggleKeyName = "F10";
+        public const string DefaultPushToTalkKeyName = "F8";
+        public const int DefaultMaxRecordingSeconds = 30;
+        public const int MinMaxRecordingSeconds = 3;
+        public const int MaxAllowedRecordingSeconds = 120;
 
-        private static readonly HashSet<string> SupportedKeyNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        private static readonly HashSet<string> SupportedToggleKeyNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
+            "F9",
+            "F10",
+            "F11",
+            "Insert",
+            "Home",
+            "End",
+            "PageUp",
+            "PageDown",
+            "Tilde"
+        };
+
+        private static readonly HashSet<string> SupportedPushToTalkKeyNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "F8",
             "F9",
             "F10",
             "F11",
@@ -30,6 +50,7 @@ namespace CalradiaAI.GameBridge
 
         private static readonly Dictionary<string, string> CanonicalKeyNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
+            { "F8", "F8" },
             { "F9", "F9" },
             { "F10", "F10" },
             { "F11", "F11" },
@@ -47,38 +68,65 @@ namespace CalradiaAI.GameBridge
         public bool RequireControl { get; }
         public bool RequireShift { get; }
 
+        public string PushToTalkKeyName { get; }
+        public bool PushToTalkRequireAlt { get; }
+        public bool PushToTalkRequireControl { get; }
+        public bool PushToTalkRequireShift { get; }
+        public int MaxRecordingSeconds { get; }
+        public bool VoiceOutputEnabled { get; }
+
         public AdvisorOverlayConfig(
             string toggleKeyName = DefaultToggleKeyName,
             bool requireAlt = false,
             bool requireControl = false,
-            bool requireShift = false)
+            bool requireShift = false,
+            string pushToTalkKeyName = DefaultPushToTalkKeyName,
+            bool pushToTalkRequireAlt = false,
+            bool pushToTalkRequireControl = false,
+            bool pushToTalkRequireShift = false,
+            int maxRecordingSeconds = DefaultMaxRecordingSeconds,
+            bool voiceOutputEnabled = true)
         {
-            ToggleKeyName = NormalizeKeyName(toggleKeyName);
+            ToggleKeyName = NormalizeToggleKeyName(toggleKeyName);
             RequireAlt = requireAlt;
             RequireControl = requireControl;
             RequireShift = requireShift;
+
+            var normalizedPtt = NormalizePushToTalkKeyName(pushToTalkKeyName);
+            var sameKeyAndModifiers =
+                string.Equals(normalizedPtt, ToggleKeyName, StringComparison.OrdinalIgnoreCase) &&
+                pushToTalkRequireAlt == RequireAlt &&
+                pushToTalkRequireControl == RequireControl &&
+                pushToTalkRequireShift == RequireShift;
+
+            if (sameKeyAndModifiers)
+            {
+                // Overlay toggle and push-to-talk must remain independent; fall back safely to F8.
+                PushToTalkKeyName = DefaultPushToTalkKeyName;
+                PushToTalkRequireAlt = false;
+                PushToTalkRequireControl = false;
+                PushToTalkRequireShift = false;
+            }
+            else
+            {
+                PushToTalkKeyName = normalizedPtt;
+                PushToTalkRequireAlt = pushToTalkRequireAlt;
+                PushToTalkRequireControl = pushToTalkRequireControl;
+                PushToTalkRequireShift = pushToTalkRequireShift;
+            }
+
+            MaxRecordingSeconds = ClampRecordingSeconds(maxRecordingSeconds);
+            VoiceOutputEnabled = voiceOutputEnabled;
         }
 
         public string FormatShortcutLabel()
         {
-            var parts = new List<string>(4);
-            if (RequireControl)
-            {
-                parts.Add("Ctrl");
-            }
+            return FormatChord(ToggleKeyName, RequireControl, RequireAlt, RequireShift);
+        }
 
-            if (RequireAlt)
-            {
-                parts.Add("Alt");
-            }
-
-            if (RequireShift)
-            {
-                parts.Add("Shift");
-            }
-
-            parts.Add(ToggleKeyName);
-            return string.Join("+", parts);
+        public string FormatPushToTalkShortcutLabel()
+        {
+            return FormatChord(PushToTalkKeyName, PushToTalkRequireControl, PushToTalkRequireAlt, PushToTalkRequireShift);
         }
 
         public static string GetDefaultConfigPath()
@@ -109,7 +157,7 @@ namespace CalradiaAI.GameBridge
             {
                 if (logger != null)
                 {
-                    logger.Warn("In-game UI yapılandırması okunamadı; varsayılan F10 kısayolu kullanılacak: " + ex.Message);
+                    logger.Warn("In-game UI yapılandırması okunamadı; varsayılan F10 / F8 kısayolları kullanılacak: " + ex.Message);
                 }
 
                 return new AdvisorOverlayConfig();
@@ -131,7 +179,36 @@ namespace CalradiaAI.GameBridge
             var requireCtrl = fields.TryGetValue("requireControl", out var c) && c is bool cb && cb;
             var requireShift = fields.TryGetValue("requireShift", out var s) && s is bool sb && sb;
 
-            return new AdvisorOverlayConfig(keyName, requireAlt, requireCtrl, requireShift);
+            var pttKeyName = fields.TryGetValue("pushToTalkKey", out var pk) && pk is string pks
+                ? pks
+                : DefaultPushToTalkKeyName;
+            var pttAlt = fields.TryGetValue("pushToTalkRequireAlt", out var pa) && pa is bool pab && pab;
+            var pttCtrl = fields.TryGetValue("pushToTalkRequireControl", out var pc) && pc is bool pcb && pcb;
+            var pttShift = fields.TryGetValue("pushToTalkRequireShift", out var ps) && ps is bool psb && psb;
+
+            var maxSeconds = DefaultMaxRecordingSeconds;
+            if (fields.TryGetValue("maxRecordingSeconds", out var ms) && ms is long msl)
+            {
+                maxSeconds = (int)Math.Max(int.MinValue, Math.Min(int.MaxValue, msl));
+            }
+
+            var voiceOutput = true;
+            if (fields.TryGetValue("voiceOutputEnabled", out var vo) && vo is bool vob)
+            {
+                voiceOutput = vob;
+            }
+
+            return new AdvisorOverlayConfig(
+                toggleKeyName: keyName,
+                requireAlt: requireAlt,
+                requireControl: requireCtrl,
+                requireShift: requireShift,
+                pushToTalkKeyName: pttKeyName,
+                pushToTalkRequireAlt: pttAlt,
+                pushToTalkRequireControl: pttCtrl,
+                pushToTalkRequireShift: pttShift,
+                maxRecordingSeconds: maxSeconds,
+                voiceOutputEnabled: voiceOutput);
         }
 
         public static bool IsSupportedKeyName(string keyName)
@@ -144,13 +221,51 @@ namespace CalradiaAI.GameBridge
             var trimmed = keyName.Trim();
             if (CanonicalKeyNames.TryGetValue(trimmed, out var canonical))
             {
-                return SupportedKeyNames.Contains(canonical);
+                return SupportedToggleKeyNames.Contains(canonical);
             }
 
             return false;
         }
 
-        private static string NormalizeKeyName(string keyName)
+        public static bool IsSupportedPushToTalkKeyName(string keyName)
+        {
+            if (string.IsNullOrWhiteSpace(keyName))
+            {
+                return false;
+            }
+
+            var trimmed = keyName.Trim();
+            if (CanonicalKeyNames.TryGetValue(trimmed, out var canonical))
+            {
+                return SupportedPushToTalkKeyNames.Contains(canonical);
+            }
+
+            return false;
+        }
+
+        private static string FormatChord(string keyName, bool ctrl, bool alt, bool shift)
+        {
+            var parts = new List<string>(4);
+            if (ctrl)
+            {
+                parts.Add("Ctrl");
+            }
+
+            if (alt)
+            {
+                parts.Add("Alt");
+            }
+
+            if (shift)
+            {
+                parts.Add("Shift");
+            }
+
+            parts.Add(keyName);
+            return string.Join("+", parts);
+        }
+
+        private static string NormalizeToggleKeyName(string keyName)
         {
             if (string.IsNullOrWhiteSpace(keyName))
             {
@@ -158,12 +273,38 @@ namespace CalradiaAI.GameBridge
             }
 
             var trimmed = keyName.Trim();
-            if (CanonicalKeyNames.TryGetValue(trimmed, out var canonical) && SupportedKeyNames.Contains(canonical))
+            if (CanonicalKeyNames.TryGetValue(trimmed, out var canonical) && SupportedToggleKeyNames.Contains(canonical))
             {
                 return canonical;
             }
 
             return DefaultToggleKeyName;
+        }
+
+        private static string NormalizePushToTalkKeyName(string keyName)
+        {
+            if (string.IsNullOrWhiteSpace(keyName))
+            {
+                return DefaultPushToTalkKeyName;
+            }
+
+            var trimmed = keyName.Trim();
+            if (CanonicalKeyNames.TryGetValue(trimmed, out var canonical) && SupportedPushToTalkKeyNames.Contains(canonical))
+            {
+                return canonical;
+            }
+
+            return DefaultPushToTalkKeyName;
+        }
+
+        private static int ClampRecordingSeconds(int seconds)
+        {
+            if (seconds < MinMaxRecordingSeconds)
+            {
+                return DefaultMaxRecordingSeconds;
+            }
+
+            return seconds > MaxAllowedRecordingSeconds ? MaxAllowedRecordingSeconds : seconds;
         }
     }
 }

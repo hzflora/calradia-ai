@@ -5,7 +5,7 @@
       <Children>
 
         <!-- Main Native Bannerlord Framed Panel -->
-        <Widget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="940" SuggestedHeight="760" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <Widget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="940" SuggestedHeight="780" HorizontalAlignment="Center" VerticalAlignment="Center">
           <Children>
 
             <!-- Dark slate interior + Native Frame1Brush outer border -->
@@ -37,8 +37,8 @@
                 <!-- Native Bannerlord Divider -->
                 <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="14" MarginTop="4" MarginBottom="6" Sprite="StdAssets\Popup\divider" DoNotAcceptEvents="true" />
 
-                <!-- 2. Status & Connection Card -->
-                <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="86" MarginBottom="8">
+                <!-- 2. Status, Voice & Connection Card -->
+                <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="108" MarginBottom="8">
                   <Children>
                     <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="BlankWhiteSquare_9" Color="#1A2434EE" DoNotAcceptEvents="true" />
                     <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="WhiteFrame_9" Color="#594A33FF" AlphaFactor="0.7" DoNotAcceptEvents="true" />
@@ -46,19 +46,22 @@
                       <Children>
                         <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="24" Brush="CalradiaAI.Status.Text" Text="@ConnectionStatusText" DoNotAcceptEvents="true" />
                         <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="24" Brush="CalradiaAI.Status.Text" Text="@ContextStatusText" DoNotAcceptEvents="true" />
+                        <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="22" Brush="CalradiaAI.Progress.Text" Text="@VoiceStatusText" DoNotAcceptEvents="true" />
                         <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="22" Brush="CalradiaAI.Progress.Text" Text="@ProgressStatusText" DoNotAcceptEvents="true" />
                       </Children>
                     </ListPanel>
                   </Children>
                 </Widget>
 
-                <!-- 3. Campaign Context Toggle & Utility Controls Row -->
+                <!-- 3. Campaign Context, Voice Output Toggles & Utility Controls Row -->
                 <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="38" MarginBottom="8">
                   <Children>
                     <ListPanel WidthSizePolicy="CoverChildren" HeightSizePolicy="StretchToParent" HorizontalAlignment="Left" VerticalAlignment="Center" StackLayout.LayoutMethod="HorizontalLeftToRight">
                       <Children>
                         <ButtonWidget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="26" SuggestedHeight="26" VerticalAlignment="Center" Brush="SPChatlog.Checkbox.CombatLog" IsSelected="@UseCampaignContext" IsEnabled="@CanSend" Command.Click="ExecuteToggleCampaignContext" />
-                        <TextWidget WidthSizePolicy="CoverChildren" HeightSizePolicy="CoverChildren" VerticalAlignment="Center" MarginLeft="10" Brush="CalradiaAI.Toggle.Text" Text="@ContextToggleLabel" DoNotAcceptEvents="true" />
+                        <TextWidget WidthSizePolicy="CoverChildren" HeightSizePolicy="CoverChildren" VerticalAlignment="Center" MarginLeft="8" Brush="CalradiaAI.Toggle.Text" Text="@ContextToggleLabel" DoNotAcceptEvents="true" />
+                        <ButtonWidget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="26" SuggestedHeight="26" VerticalAlignment="Center" MarginLeft="18" Brush="SPChatlog.Checkbox.CombatLog" IsSelected="@VoiceOutputEnabled" IsEnabled="@CanSend" Command.Click="ExecuteToggleVoiceOutput" />
+                        <TextWidget WidthSizePolicy="CoverChildren" HeightSizePolicy="CoverChildren" VerticalAlignment="Center" MarginLeft="8" Brush="CalradiaAI.Toggle.Text" Text="@VoiceOutputToggleLabel" DoNotAcceptEvents="true" />
                       </Children>
                     </ListPanel>
 
@@ -80,7 +83,7 @@
                 </Widget>
 
                 <!-- 4. Scrollable Response Area -->
-                <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="308" MarginBottom="10">
+                <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="280" MarginBottom="10">
                   <Children>
                     <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="BlankWhiteSquare_9" Color="#0C111AF0" DoNotAcceptEvents="true" />
                     <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="WhiteFrame_9" Color="#7D6440FF" AlphaFactor="0.75" DoNotAcceptEvents="true" />
@@ -117,9 +120,11 @@
                   </Children>
                 </Widget>
 
-                <!-- 6. Action Buttons Row -->
+                <!-- 6. Action Buttons Row + Push-to-Talk Hint -->
                 <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="48" MarginBottom="8">
                   <Children>
+                    <TextWidget WidthSizePolicy="Fixed" HeightSizePolicy="StretchToParent" SuggestedWidth="500" HorizontalAlignment="Left" VerticalAlignment="Center" Brush="CalradiaAI.Header.Subtitle.Text" Text="@PushToTalkHintText" DoNotAcceptEvents="true" />
+
                     <ListPanel WidthSizePolicy="CoverChildren" HeightSizePolicy="StretchToParent" HorizontalAlignment="Right" VerticalAlignment="Center" StackLayout.LayoutMethod="HorizontalLeftToRight">
                       <Children>
                         <ButtonWidget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="140" SuggestedHeight="44" MarginRight="12" Brush="Popup.Cancel.Button" IsVisible="@CanCancel" Command.Click="ExecuteCancel" DoNotPassEventsToChildren="true">
