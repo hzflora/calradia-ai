@@ -9,7 +9,7 @@ Data-neutral shared library providing typed advisor context contracts, JSON seri
 - **Explicitly Excluded:** No references to `CalradiaAI.Contracts`, `CalradiaAI.GameBridge`, `CalradiaAI.GameData`, `CalradiaAI.Intelligence`, `CalradiaAI.Web`, ASP.NET Core, WPF, or TaleWorlds assemblies.
 - **Consumers:**
   - `CalradiaAI.Web` (`net10.0`) builds `AdvisorContextEnvelope` instances from live validated snapshots, `LiveArmyAnalysisService`, and `StaticGameDataRetriever` via `POST /api/advisor/context`.
-  - `CalradiaAI` (`net8.0-windows` WPF) fetches `AdvisorContextEnvelope` from `http://127.0.0.1:5187/api/advisor/context` via `AdvisorContextClient` and builds bounded prompts inside `OllamaAdvisor`.
+  - `CalradiaAI` (`net8.0-windows` WPF) fetches `AdvisorContextEnvelope` from `http://127.0.0.1:5187/api/advisor/context` via `AdvisorContextClient` and builds bounded prompts inside the active `IAdvisorProvider` (`GeminiHeliumAdvisor`).
 
 ## Public Components
 
@@ -26,9 +26,9 @@ Data-neutral shared library providing typed advisor context contracts, JSON seri
 - **Untrusted Data Containment:** All dynamic values (Hero/player/clan/troop/culture names, StringIds, diagnostics) are sanitized to single-line quoted data with delimiter brackets neutralized (`[` → `(`, `]` → `)`) inside `[VERI_BASLANGIC]` / `[VERI_BITIS]`. User questions are **never** embedded into the system prompt.
 - **Freshness & Static-vs-Runtime Separation:** System rules explicitly instruct the model to treat `stale` snapshots as last known, `demo` as synthetic, `partial` as incomplete, prisoners as separate from regular troops, runtime Hero cultures as authoritative with zero static fallback, and static `UpgradeTreeService` requirements (`horse`, `war_horse`) as static XML facts rather than live XP/inventory readiness.
 - **Deterministic Truncation:** When context exceeds `MaxContextCharacters`, high-priority campaign status/freshness headers are preserved, `IsTruncated` is set to `true`, and an explicit Turkish truncation notice is appended inside the data block.
-- **Session Isolation:** `ComputeSessionPartitionKey(context)` returns `campaign:<source>:<sessionId>`, `no-campaign`, or `generic`, allowing `OllamaAdvisor` to clear conversation history automatically whenever the campaign session or context mode changes.
+- **Session Isolation:** `ComputeSessionPartitionKey(context)` returns `campaign:<source>:<sessionId>`, `no-campaign`, or `generic`, allowing `IAdvisorProvider` implementations (`GeminiHeliumAdvisor`) to clear conversation history automatically whenever the campaign session or context mode changes.
 
-## Running Automated Tests (9 tests)
+## Running Automated Tests (13 tests)
 
 ```powershell
 dotnet restore .\CalradiaAI.Advisor.Tests\CalradiaAI.Advisor.Tests.csproj
