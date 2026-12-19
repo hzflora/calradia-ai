@@ -17,6 +17,12 @@ if (args.Contains("--child"))
     return;
 }
 
+if (args.Contains("--speech-benchmark"))
+{
+    await RunSpeechBenchmarkCliAsync(args);
+    return;
+}
+
 if (args.Contains("--advisor-local"))
 {
     await RunLiveAdvisorOllamaScenariosAsync();
@@ -61,7 +67,10 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Yerel yardımcı işlem iptalde kapanır", CheckProcessCancellation),
     ("Faz 7 AdvisorContextClient loopback, proxy/redirect, hata, zaman aşımı, iptal ve bozuk JSON testleri", CheckAdvisorContextClient),
     ("Faz 7 OllamaAdvisor bağlamlı sistem istemi, oturum geçmişi yalıtımı, ekran görüntüsü ve ses yolu sınırı", CheckContextualOllamaAdvisor),
-    ("Faz 7 çıktı belirteç sınırı (varsayılan 320, yapılandırılabilirlik) ve done_reason kesilme tespiti", CheckOutputTokenConfigAndTruncationDetection)
+    ("Faz 7 çıktı belirteç sınırı (varsayılan 320, yapılandırılabilirlik) ve done_reason kesilme tespiti", CheckOutputTokenConfigAndTruncationDetection),
+    ("Piper TTS Markdown temizleme biçimlendiricisi (SpeechTextFormatter)", CheckSpeechTextFormatter),
+    ("Whisper CLI argüman üretimi, CPU varsayılanı, VAD geri dönüşü, SHA256 doğrulama ve WER/CER", CheckWhisperConfigBackendsIntegrityAndMetrics),
+    ("Ses yakalama tanıları, mikrofon kimliği ve F8 transkripsiyon inceleme akışı", CheckAudioDiagnosticsMicAndReviewWorkflow)
 };
 foreach (var test in tests)
 {
@@ -503,6 +512,279 @@ static async Task CheckOutputTokenConfigAndTruncationDetection()
     Require(customAdvisor.LastDoneReason is null && !customAdvisor.LastResponseWasTruncatedByLength,
         "API done_reason vermediğinde tamamlanma durumu uydurulmamalı.");
     Require(noReasonReply == "Alan yok.", "done_reason olmadan gelen yanıt bozuldu.");
+}
+
+static Task CheckSpeechTextFormatter()
+{
+    Require(SpeechTextFormatter.FormatForSpeech("**Vlandiya**") == "Vlandiya", "Bold cleanup failed.");
+    Require(SpeechTextFormatter.FormatForSpeech("*Süvari*") == "Süvari", "Italic asterisk cleanup failed.");
+    Require(SpeechTextFormatter.FormatForSpeech("_Eşkıya_") == "Eşkıya", "Italic underscore cleanup failed.");
+    Require(SpeechTextFormatter.FormatForSpeech("## Ordu Analizi") == "Ordu Analizi.", "Heading cleanup failed.");
+    Require(SpeechTextFormatter.FormatForSpeech("- Piyade") == "Piyade.", "Unordered list cleanup failed.");
+    Require(SpeechTextFormatter.FormatForSpeech("1. Süvari\n2. Piyade") == "Süvari. Piyade.", "Ordered list cleanup failed.");
+    Require(SpeechTextFormatter.FormatForSpeech("`mountain_bandits_raider`") == "mountain_bandits_raider",
+        "Inline code and snake_case preservation failed.");
+    Require(SpeechTextFormatter.FormatForSpeech("[Vlandiya](https://example.com)") == "Vlandiya", "Markdown link cleanup failed.");
+    Require(SpeechTextFormatter.FormatForSpeech("![Simge](https://example.com/a.png)") == "Simge", "Image alt cleanup failed.");
+
+    var tableMd = """
+        | Kültür | Sayı |
+        |---|---:|
+        | **Vlandiya** | 20 |
+        | Dağ Haydutları | 7 |
+        """;
+    var tableSpoken = SpeechTextFormatter.FormatForSpeech(tableMd);
+    Require(tableSpoken == "Kültür, Sayı. Vlandiya, 20. Dağ Haydutları, 7.",
+        $"Table formatting mismatch: {tableSpoken}");
+
+    var fencedMd = "Örnek:\n```text\nmountain_bandits_chief -> vlandian_champion\n```\n---\nTamamlandı!";
+    var fencedSpoken = SpeechTextFormatter.FormatForSpeech(fencedMd);
+    Require(!fencedSpoken.Contains("```", StringComparison.Ordinal) &&
+            !fencedSpoken.Contains("---", StringComparison.Ordinal) &&
+            fencedSpoken.Contains("mountain_bandits_chief", StringComparison.Ordinal) &&
+            fencedSpoken.EndsWith("Tamamlandı!", StringComparison.Ordinal),
+        $"Fenced code / horizontal rule cleanup failed: {fencedSpoken}");
+
+    Require(SpeechTextFormatter.FormatForSpeech("   \n---\n***\n   ") == string.Empty, "Non-speakable Markdown must return empty string.");
+    Require(SpeechTextFormatter.FormatForSpeech(null) == string.Empty, "Null input must return empty string.");
+
+    var turkishSentence = "**Geralt'ın** çalışma zamanı kültürü *Vlandiya*'dır; esirler hariçtir?";
+    var turkishSpoken = SpeechTextFormatter.FormatForSpeech(turkishSentence);
+    Require(turkishSpoken == "Geralt'ın çalışma zamanı kültürü Vlandiya'dır; esirler hariçtir?",
+        $"Turkish punctuation/character preservation failed: {turkishSpoken}");
+    return Task.CompletedTask;
+}
+
+static Task CheckWhisperConfigBackendsIntegrityAndMetrics()
+{
+    var defaults = new LocalSettings();
+    Require(defaults.MicDeviceNumber == 0, "Varsayılan MicDeviceNumber 0 korunmalıdır.");
+    Require(!defaults.WhisperUseGpu, "Varsayılan WhisperUseGpu false (CPU-only) olmalıdır.");
+    Require(defaults.WhisperLanguage == "tr", "Varsayılan WhisperLanguage 'tr' olmalıdır.");
+    Require(!defaults.WhisperCarryInitialPrompt, "Varsayılan WhisperCarryInitialPrompt false olmalıdır.");
+    Require(!defaults.ReviewTranscriptionBeforeSend, "Varsayılan ReviewTranscriptionBeforeSend false olmalıdır.");
+
+    // 1. Default CLI arguments: CPU-only (-ng), Turkish (-l tr), no prompt, no VAD
+    var builtDefault = SpeechServices.BuildWhisperArguments(defaults, "sample.wav", "out_prefix");
+    Require(builtDefault.CpuOnlyMode && builtDefault.Arguments.Contains("-ng"), "CPU-only -ng bayrağı eksik.");
+    Require(HasPair(builtDefault.Arguments, "-l", "tr"), "Türkçe -l tr eksik.");
+    Require(HasPair(builtDefault.Arguments, "-t", "6"), "Varsayılan 6 iş parçacığı eksik.");
+    Require(HasPair(builtDefault.Arguments, "-bs", "5") && HasPair(builtDefault.Arguments, "-bo", "5"), "Varsayılan beam/best-of eksik.");
+    Require(HasPair(builtDefault.Arguments, "-nth", "0.60"), "Varsayılan no-speech-thold eksik.");
+    Require(!builtDefault.Arguments.Contains("--prompt"), "Boş prompt ile --prompt eklenmemeli.");
+    Require(!builtDefault.Arguments.Contains("--vad"), "Varsayılan olarak --vad eklenmemeli.");
+
+    // 2. Prompt + missing VAD model graceful fallback
+    var custom = new LocalSettings
+    {
+        WhisperModel = WhisperModelCatalog.CandidateTurboModelRelativePath,
+        WhisperPrompt = WhisperModelCatalog.ShortTurkishDomainPrompt,
+        WhisperCarryInitialPrompt = true,
+        WhisperEnableVad = true,
+        WhisperVadModel = "models/nonexistent_silero_vad.bin"
+    };
+    var builtMissingVad = SpeechServices.BuildWhisperArguments(custom, "sample.wav", "out_prefix");
+    Require(builtMissingVad.Arguments.Any(a => a.EndsWith("ggml-large-v3-turbo-q5_0.bin", StringComparison.OrdinalIgnoreCase)),
+        "Aday model yolu argümana yansımadı.");
+    Require(HasPair(builtMissingVad.Arguments, "--prompt", WhisperModelCatalog.ShortTurkishDomainPrompt), "Domain prompt eklenmedi.");
+    Require(builtMissingVad.Arguments.Contains("--carry-initial-prompt"), "--carry-initial-prompt eklenmedi.");
+    Require(!builtMissingVad.VadApplied && !builtMissingVad.Arguments.Contains("--vad") &&
+            !string.IsNullOrWhiteSpace(builtMissingVad.VadFallbackNote),
+        "Eksik VAD modelinde güvenli geri dönüş çalışmadı.");
+
+    // 3. Existing VAD model file enables verified VAD flags
+    using var fakeVad = new TemporaryFile("vad", ".bin");
+    File.WriteAllBytes(fakeVad.Path, [1, 2, 3, 4]);
+    custom.WhisperVadModel = fakeVad.Path;
+    var builtWithVad = SpeechServices.BuildWhisperArguments(custom, "sample.wav", "out_prefix");
+    Require(builtWithVad.VadApplied && builtWithVad.Arguments.Contains("--vad") &&
+            HasPair(builtWithVad.Arguments, "-vm", fakeVad.Path) &&
+            HasPair(builtWithVad.Arguments, "-vt", "0.50") &&
+            HasPair(builtWithVad.Arguments, "-vspd", "250") &&
+            HasPair(builtWithVad.Arguments, "-vsd", "100") &&
+            HasPair(builtWithVad.Arguments, "-vp", "30"),
+        "Geçerli VAD modeli ile VAD argümanları doğru üretilmedi.");
+
+    // 4. SHA-256 & model integrity validation
+    var expectedSha = SpeechServices.ComputeFileSha256(fakeVad.Path);
+    var okCheck = SpeechServices.ValidateModelIntegrity(fakeVad.Path, expectedSha, 4);
+    Require(okCheck.Exists && okCheck.IsVerified && okCheck.SizeMatches == true && okCheck.Sha256Matches == true,
+        "Geçerli model bütünlük kontrolü başarısız.");
+    var badCheck = SpeechServices.ValidateModelIntegrity(fakeVad.Path, "0000000000000000", 99);
+    Require(badCheck.Exists && !badCheck.IsVerified && badCheck.SizeMatches == false && badCheck.Sha256Matches == false,
+        "Bozuk model bütünlük kontrolü yakalanmadı.");
+    var missingCheck = SpeechServices.ValidateModelIntegrity(fakeVad.Path + ".missing");
+    Require(!missingCheck.Exists && !missingCheck.IsVerified, "Eksik dosya var gibi raporlandı.");
+
+    // 5. Backend DLL detection (must never assume CUDA when only CPU DLLs exist)
+    var projectWhisperExe = Path.GetFullPath(Path.Combine("CalradiaAI", "tools", "whisper", "whisper-cli.exe"));
+    if (File.Exists(projectWhisperExe))
+    {
+        var backends = SpeechServices.DetectWhisperBackends(projectWhisperExe);
+        Require(backends.CpuBackends.Count > 0 && !backends.HasGpuBackend,
+            "Kurulu whisper.cpp dizininde CPU-only backend tespiti beklenenle uyuşmadı.");
+    }
+
+    // 6. Turkish-preserving WER/CER scoring
+    var exact = SpeechMetrics.ComputeWerAndCer(
+        "Vlandiya Öncüsü hangi birliklere yükseltilebilir?",
+        "vlandiya öncüsü hangi birliklere yükseltilebilir");
+    Require(exact.WordErrorRate == 0.0 && exact.CharacterErrorRate == 0.0, "Eşdeğer Türkçe metinde WER/CER 0 olmalı.");
+
+    var turkishDiff = SpeechMetrics.ComputeWerAndCer("Işık ve İğne", "Isik ve Igne");
+    Require(turkishDiff.WordErrorRate > 0.0 && turkishDiff.CharacterErrorRate > 0.0,
+        "Türkçe harf farkları WER/CER skorunda korunmalıdır.");
+    return Task.CompletedTask;
+}
+
+static Task CheckAudioDiagnosticsMicAndReviewWorkflow()
+{
+    // 1. PCM audio diagnostics (RMS, peak, clipping, duration, no raw transcript in summary)
+    var detector = new PcmSpeechDetector();
+    var pcm = new byte[32000]; // 16000 samples = 1.00 s at 16 kHz
+    for (var i = 0; i < pcm.Length; i += 2)
+    {
+        short sample = (i / 2) < 1600 ? short.MaxValue : (short)1000;
+        BinaryPrimitives.WriteInt16LittleEndian(pcm.AsSpan(i), sample);
+    }
+    detector.Add(pcm);
+    Require(detector.SampleCount == 16000 && Math.Abs(detector.DurationSeconds - 1.0) < 0.001, "Süre/örnek hesabı yanlış.");
+    Require(detector.HasAudibleInput && detector.ClippedSampleCount == 1600 && Math.Abs(detector.ClippingPercentage - 10.0) < 0.01,
+        $"Kırpılma hesabı yanlış: {detector.ClippedSampleCount} ({detector.ClippingPercentage:F2}%)");
+    Require(detector.PeakLevel > 0.99 && detector.RmsLevel > 0.1 && detector.RmsDbfs > -25.0, "RMS/Tepe düzeyi yanlış.");
+    var summary = detector.FormatDiagnosticsSummary(0, "Mikrofon (ATK N9 PRO dongle)", TimeSpan.FromSeconds(1.25));
+    Require(summary.Contains("1.00 sn", StringComparison.Ordinal) &&
+            summary.Contains("ATK N9 PRO dongle", StringComparison.Ordinal) &&
+            summary.Contains("STT 1.25 sn", StringComparison.Ordinal),
+        $"Tanı özeti bekleneni içermiyor: {summary}");
+
+    // 2. Microphone selection preserves index 0 and flags invalid index without silent switching
+    var mockMics = new[]
+    {
+        new MicrophoneDeviceInfo(0, "Mikrofon (ATK N9 PRO dongle)", 2),
+        new MicrophoneDeviceInfo(1, "Mikrofon (High Definition Audio)", 2)
+    };
+    var validMic = MicrophoneCatalog.DescribeSelectedDevice(0, mockMics);
+    Require(validMic.IsValid && validMic.DeviceIndex == 0 && validMic.DisplayLabelTr.Contains("ATK N9 PRO dongle", StringComparison.Ordinal),
+        "Mikrofon 0 seçimi doğrulanamadı.");
+    var invalidMic = MicrophoneCatalog.DescribeSelectedDevice(9, mockMics);
+    Require(!invalidMic.IsValid && invalidMic.DeviceIndex == 9, "Geçersiz mikrofon dizini yakalanmadı.");
+    var negativeMic = MicrophoneCatalog.DescribeSelectedDevice(-1, mockMics);
+    Require(!negativeMic.IsValid && negativeMic.DeviceIndex == -1, "Negatif mikrofon dizini yakalanmadı.");
+
+    // 3. Optional F8 transcription review workflow: never dispatches before confirm & always keeps useCampaignContext = false
+    var review = new VoiceTranscriptionReviewState();
+    var beforeConfirm = review.HandleTranscribedSpeech("Vlandiya öncü", frame: null, reviewEnabled: true);
+    Require(beforeConfirm is null && review.HasPendingReview && review.PendingTranscript == "Vlandiya öncü",
+        "İnceleme modu açıkken onaydan önce gönderim yapılmamalı.");
+    Require(!review.TryConfirm("   ", out _), "Boş metin onaylanmamalı.");
+    Require(review.TryConfirm("Vlandiya Öncüsü hangi birliklere yükseltilebilir?", out var confirmed) &&
+            confirmed is not null &&
+            confirmed.Question == "Vlandiya Öncüsü hangi birliklere yükseltilebilir?" &&
+            !confirmed.UseCampaignContext &&
+            !review.HasPendingReview,
+        "Onaylanan F8 transkripsiyonu düzeltilmiş metni korumalı ve useCampaignContext=false kalmalıdır.");
+
+    // Direct-send mode (reviewEnabled = false) still preserves useCampaignContext = false
+    var direct = review.HandleTranscribedSpeech("Ordum nasıl?", frame: null, reviewEnabled: false);
+    Require(direct is not null && !direct.UseCampaignContext && !review.HasPendingReview,
+        "Doğrudan F8 gönderimi useCampaignContext=false kalmalıdır.");
+
+    // Explicit sample export preserves original WAV untouched
+    using var tempSrc = new TemporaryFile("src_f8", ".wav");
+    var sampleBytes = new byte[] { 0x52, 0x49, 0x46, 0x46, 0x24, 0x00 };
+    File.WriteAllBytes(tempSrc.Path, sampleBytes);
+    var exportDir = Path.Combine(Path.GetTempPath(), $"calradia_sample_test_{Guid.NewGuid():N}");
+    try
+    {
+        var exported = VoiceTranscriptionReviewState.ExportSampleWav(tempSrc.Path, exportDir);
+        Require(File.Exists(exported) && File.ReadAllBytes(exported).SequenceEqual(sampleBytes) &&
+                File.ReadAllBytes(tempSrc.Path).SequenceEqual(sampleBytes),
+            "Örnek WAV dışa aktarımı orijinali bozmadan kopyalamalıdır.");
+    }
+    finally
+    {
+        if (Directory.Exists(exportDir)) Directory.Delete(exportDir, recursive: true);
+    }
+    return Task.CompletedTask;
+}
+
+static bool HasPair(IReadOnlyList<string> args, string flag, string value)
+{
+    for (var i = 0; i + 1 < args.Count; i++)
+    {
+        if (string.Equals(args[i], flag, StringComparison.Ordinal) &&
+            string.Equals(args[i + 1], value, StringComparison.Ordinal))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static async Task RunSpeechBenchmarkCliAsync(string[] cliArgs)
+{
+    string? GetArg(string name)
+    {
+        for (var i = 0; i + 1 < cliArgs.Length; i++)
+        {
+            if (string.Equals(cliArgs[i], name, StringComparison.OrdinalIgnoreCase))
+            {
+                return cliArgs[i + 1];
+            }
+        }
+        return null;
+    }
+
+    var wavPath = GetArg("--wav");
+    if (string.IsNullOrWhiteSpace(wavPath))
+    {
+        Console.Error.WriteLine("Kullanım: --speech-benchmark --wav <dosya.wav> [--reference <referans metin>] [--vad-model <vad.bin>] [--include-gpu]");
+        Environment.ExitCode = 1;
+        return;
+    }
+
+    var reference = GetArg("--reference");
+    var vadModel = GetArg("--vad-model");
+    var includeGpu = cliArgs.Contains("--include-gpu", StringComparer.OrdinalIgnoreCase);
+
+    var projectDir = Path.GetFullPath("CalradiaAI");
+    var settings = new LocalSettings
+    {
+        WhisperExe = Path.Combine(projectDir, "tools", "whisper", "whisper-cli.exe"),
+        WhisperModel = Path.Combine(projectDir, WhisperModelCatalog.BaselineModelRelativePath),
+        WhisperVadModel = vadModel ?? string.Empty
+    };
+
+    var backends = SpeechServices.DetectWhisperBackends(settings.WhisperExe);
+    Console.WriteLine("=== CalradiaAI Yerel Çevrimdışı Konuşma Tanıma Kıyaslaması ===");
+    Console.WriteLine($"WAV: {wavPath}");
+    Console.WriteLine($"Whisper CPU DLL: {(backends.CpuBackends.Count > 0 ? string.Join(", ", backends.CpuBackends) : "yok")}");
+    Console.WriteLine($"Whisper GPU DLL: {(backends.GpuBackends.Count > 0 ? string.Join(", ", backends.GpuBackends) : "yok (yalnızca CPU)")}");
+    if (!string.IsNullOrWhiteSpace(reference))
+    {
+        Console.WriteLine($"Referans: {reference}");
+    }
+
+    var suite = SpeechBenchmarkRunner.BuildDefaultComparisonSuite(projectDir, vadModel, includeGpu);
+    var results = await SpeechBenchmarkRunner.RunAsync(settings, wavPath, suite, reference);
+
+    foreach (var r in results)
+    {
+        Console.WriteLine($"--- {r.Label} ---");
+        Console.WriteLine($"  Model: {r.ModelName} | Size={r.ModelSizeBytes?.ToString() ?? "n/a"} | SHA256={r.ModelSha256 ?? "n/a"}");
+        if (!r.Executed)
+        {
+            Console.WriteLine($"  ATLANDI / HATA: {r.SkipOrErrorReason}");
+            continue;
+        }
+        Console.WriteLine($"  Süre: {r.ElapsedMilliseconds:F1} ms | Argümanlar: {string.Join(" ", r.CommandLineArguments)}");
+        Console.WriteLine($"  Transkripsiyon: {r.Transcript}");
+        if (r.Accuracy is not null)
+        {
+            Console.WriteLine($"  WER: {r.Accuracy.WordErrorRate:P2} ({r.Accuracy.WordEdits}/{r.Accuracy.ReferenceWordCount}) | CER: {r.Accuracy.CharacterErrorRate:P2} ({r.Accuracy.CharacterEdits}/{r.Accuracy.ReferenceCharacterCount})");
+        }
+    }
 }
 
 static async Task RunLiveAdvisorOllamaScenariosAsync()

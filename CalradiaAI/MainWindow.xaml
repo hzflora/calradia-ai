@@ -41,6 +41,9 @@
         <TextBlock x:Name="StatusText" Text="Hazırlanıyor..." TextWrapping="Wrap"/>
         <TextBlock x:Name="ContextStatus" Text="Bağlam: Canlı kampanya bağlamı yazılı sorularda etkin."
                    Foreground="#B5C5DF" Margin="0,3,0,0" TextWrapping="Wrap"/>
+        <TextBlock x:Name="MicStatus" Text="Mikrofon: Kontrol ediliyor..."
+                   Foreground="#B5C5DF" Margin="0,2,0,0" TextWrapping="Wrap"/>
+        <TextBlock x:Name="AudioDiagText" Foreground="#9AAEC7" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap"/>
         <TextBlock x:Name="TimingText" Foreground="#B5C5DF" TextWrapping="Wrap"/>
         <TextBlock x:Name="ImageStatus" Foreground="#B5C5DF" TextWrapping="Wrap"/>
         <Expander Header="F8 tanı günlüğü" Foreground="#B5C5DF">
@@ -56,10 +59,28 @@
                 VerticalAlignment="Center" Foreground="#EFF4FF" Margin="0,0,20,6"/>
       <CheckBox x:Name="MicCheck" IsChecked="True" Content="F8 sesli giriş"
                 VerticalAlignment="Center" Foreground="#EFF4FF" Margin="0,0,20,6"/>
+      <CheckBox x:Name="ReviewCheck" IsChecked="False" Content="Göndermeden önce F8 metnini incele"
+                VerticalAlignment="Center" Foreground="#EFF4FF" Margin="0,0,20,6"/>
+      <CheckBox x:Name="SaveSampleCheck" IsChecked="False" Content="Sonraki F8 kaydını test için kaydet"
+                VerticalAlignment="Center" Foreground="#EFF4FF" Margin="0,0,20,6"/>
       <CheckBox x:Name="VoiceCheck" IsChecked="False" Content="Sesli yanıt ver"
                 VerticalAlignment="Center" Foreground="#EFF4FF" Margin="0,0,0,6"/>
     </WrapPanel>
     <StackPanel Grid.Row="4" Margin="0,0,0,13">
+      <Border x:Name="ReviewPanel" Visibility="Collapsed" Background="#1B2A40" BorderBrush="#D6A954" BorderThickness="1"
+              CornerRadius="6" Padding="10" Margin="0,0,0,10">
+        <StackPanel>
+          <TextBlock Text="F8 transkripsiyonu — göndermeden önce düzenleyip onayla (genel sesli mod):"
+                     Foreground="#F2CC60" FontWeight="SemiBold" Margin="0,0,0,6" TextWrapping="Wrap"/>
+          <DockPanel>
+            <Button x:Name="CancelReviewButton" Content="Vazgeç" DockPanel.Dock="Right" Click="CancelReviewButton_Click"
+                    Background="#4A5B73" Margin="8,0,0,0"/>
+            <Button x:Name="SendReviewButton" Content="Onayla ve gönder" DockPanel.Dock="Right" Click="SendReviewButton_Click"
+                    Margin="10,0,0,0"/>
+            <TextBox x:Name="ReviewInput" MinHeight="42" VerticalContentAlignment="Center"/>
+          </DockPanel>
+        </StackPanel>
+      </Border>
       <TextBlock Text="Sormak istediğin (ses yerine yazabilirsin):" Foreground="#B5C5DF" Margin="0,0,0,6"/>
       <DockPanel>
         <Button x:Name="AskButton" Content="Yazılı sor" DockPanel.Dock="Right" Click="AskTextButton_Click" Margin="10,0,0,0"/>

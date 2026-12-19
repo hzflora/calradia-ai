@@ -15,6 +15,8 @@ public partial class MainWindow : Window
     private readonly SpeechServices _speech;
     private readonly OllamaAdvisor _advisor;
     private readonly AdvisorContextClient _contextClient;
+    private readonly VoiceTranscriptionReviewState _reviewState = new();
+    private SelectedMicrophoneStatus _selectedMic;
     private readonly DispatcherTimer _keyWatch = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(75) };
     private readonly List<string> _timings = [];
     private readonly Queue<string> _hotkeyLog = new();
@@ -34,6 +36,8 @@ public partial class MainWindow : Window
         _speech = new SpeechServices(_settings);
         _advisor = new OllamaAdvisor(_settings);
         _contextClient = new AdvisorContextClient();
+        ReviewCheck.IsChecked = _settings.ReviewTranscriptionBeforeSend;
+        _selectedMic = RefreshMicrophoneStatus();
         _keyWatch.Tick += (_, _) => WatchF8();
         Loaded += MainWindow_Loaded;
         Closing += OnClosing;
@@ -68,6 +72,13 @@ public partial class MainWindow : Window
             Status("Sesli giriş için Whisper ve Türkçe model gerekli. Yazılı soru sorabilirsin.");
             return;
         }
+        _selectedMic = RefreshMicrophoneStatus();
+        if (!_selectedMic.IsValid)
+        {
+            Status(_selectedMic.DisplayLabelTr + " Ayarlardaki MicDeviceNumber değerini kontrol et.");
+            return;
+        }
+        HideReviewPanel();
         if (window.Handle == IntPtr.Zero || window.Handle != ScreenReader.GetForegroundWindow())
         {
             Status("Ön plandaki pencere değişti. Kayıt başlatılmadı.");
@@ -222,6 +233,11 @@ public partial class MainWindow : Window
         }
 
         token.ThrowIfCancellationRequested();
+        var captureSummary = signal?.FormatDiagnosticsSummary(_selectedMic.DeviceIndex, _selectedMic.DeviceName);
+        if (!string.IsNullOrWhiteSpace(captureSummary))
+        {
+            AudioDiagText.Text = captureSummary;
+        }
         if (held < TimeSpan.FromMilliseconds(400))
         {
             Status("Kayıt çok kısa. F8’e basılı tutup konuş.");
@@ -233,9 +249,40 @@ public partial class MainWindow : Window
             return;
         }
 
+        string? savedSamplePath = null;
+        if (SaveSampleCheck.IsChecked == true)
+        {
+            try
+            {
+                savedSamplePath = VoiceTranscriptionReviewState.ExportSampleWav(wav.Path);
+            }
+            catch (Exception ex)
+            {
+                AudioDiagText.Text = (captureSummary ?? "") + $" · Test kaydı kaydedilemedi: {ex.Message}";
+            }
+            finally
+            {
+                SaveSampleCheck.IsChecked = false;
+            }
+        }
+
         Status("Whisper Türkçe konuşmayı çözümlüyor…");
+        var sttWatch = Stopwatch.StartNew();
         var text = await MeasureAsync("Whisper", () => _speech.TranscribeAsync(wav.Path, token));
+        sttWatch.Stop();
         wav.Dispose();
+
+        var fullDiag = signal.FormatDiagnosticsSummary(_selectedMic.DeviceIndex, _selectedMic.DeviceName, sttWatch.Elapsed);
+        if (!string.IsNullOrWhiteSpace(_speech.LastVadFallbackNote))
+        {
+            fullDiag += " · " + _speech.LastVadFallbackNote;
+        }
+        if (!string.IsNullOrWhiteSpace(savedSamplePath))
+        {
+            fullDiag += $" · Test kaydı: {savedSamplePath}";
+        }
+        AudioDiagText.Text = fullDiag;
+
         token.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -251,12 +298,76 @@ public partial class MainWindow : Window
             Status("Görüntülü soru gönderilmedi. Ayrıntı aşağıda. Sadece metin için görüntü seçimini kapat.");
             return;
         }
+
+        var dispatch = _reviewState.HandleTranscribedSpeech(text, frame, reviewEnabled: ReviewCheck.IsChecked == true);
+        if (dispatch is null)
+        {
+            ShowReviewPanel(_reviewState.PendingTranscript ?? text);
+            Status("Transkripsiyon hazır. Göndermeden önce inceleyip 'Onayla ve gönder'e bas.");
+            return;
+        }
+
         // Phase 7 boundary: F8 voice questions intentionally remain context-independent until Phase 9.
-        await AskAndSpeakAsync(text, frame, useCampaignContext: false, token);
+        await AskAndSpeakAsync(dispatch.Question, dispatch.Frame, useCampaignContext: dispatch.UseCampaignContext, token);
+    }
+
+    private void SendReviewButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_reviewState.TryConfirm(ReviewInput.Text, out var dispatch) || dispatch is null)
+        {
+            Status("Göndermek için boş olmayan bir metin yaz veya Vazgeç'e bas.");
+            return;
+        }
+
+        HideReviewPanel();
+        StartOperation(async token =>
+        {
+            QuestionLabel.Text = "Whisper transkripsiyonu (incelendi)";
+            LastQuestion.Text = dispatch.Question;
+            // Phase 7 boundary: Reviewed F8 transcript MUST remain useCampaignContext: false.
+            await AskAndSpeakAsync(dispatch.Question, dispatch.Frame, useCampaignContext: dispatch.UseCampaignContext, token);
+        }, resetResults: false);
+    }
+
+    private void CancelReviewButton_Click(object sender, RoutedEventArgs e)
+    {
+        HideReviewPanel();
+        Status("F8 transkripsiyonu gönderilmeden iptal edildi.");
+    }
+
+    private void ShowReviewPanel(string transcript)
+    {
+        if (_closing) return;
+        ReviewInput.Text = transcript;
+        ReviewPanel.Visibility = Visibility.Visible;
+        ReviewInput.Focus();
+        ReviewInput.CaretIndex = ReviewInput.Text.Length;
+    }
+
+    private void HideReviewPanel()
+    {
+        _reviewState.Cancel();
+        if (_closing) return;
+        ReviewPanel.Visibility = Visibility.Collapsed;
+        ReviewInput.Clear();
+    }
+
+    private SelectedMicrophoneStatus RefreshMicrophoneStatus()
+    {
+        var status = MicrophoneCatalog.DescribeSelectedDevice(_settings.MicDeviceNumber);
+        if (!_closing && MicStatus is not null)
+        {
+            MicStatus.Text = status.DisplayLabelTr;
+            MicStatus.Foreground = status.IsValid
+                ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(181, 197, 223))
+                : new SolidColorBrush(System.Windows.Media.Color.FromRgb(242, 204, 96));
+        }
+        return status;
     }
 
     private void AskTextButton_Click(object sender, RoutedEventArgs e)
     {
+        HideReviewPanel();
         var text = QuestionInput.Text.Trim();
         if (text.Length == 0)
         {
@@ -328,11 +439,17 @@ public partial class MainWindow : Window
         if (frame is not null) ImageStatus.Text = $"Ollama JPEG ekli isteği yanıtladı. {frame.Details}.";
         if (VoiceCheck.IsChecked == true)
         {
+            var spokenText = SpeechTextFormatter.FormatForSpeech(answer);
+            if (string.IsNullOrWhiteSpace(spokenText))
+            {
+                Status("Metin yanıtı hazır. Seslendirilecek metin bulunamadı.");
+                return;
+            }
             using var wav = new TemporaryFile("tts", ".wav");
             try
             {
                 Status("Piper Türkçe ses üretiyor…");
-                await MeasureAsync("Piper", () => _speech.SynthesizeAsync(answer, wav.Path, token));
+                await MeasureAsync("Piper", () => _speech.SynthesizeAsync(spokenText, wav.Path, token));
                 Status("Yanıt varsayılan ses cihazında oynatılıyor…");
                 await MeasureAsync("Oynatma", () => SpeechServices.PlayAsync(wav.Path, token));
             }
@@ -409,7 +526,8 @@ public partial class MainWindow : Window
     private void SetControlsBusy(bool busy)
     {
         AskButton.IsEnabled = CheckButton.IsEnabled = !busy;
-        ContextCheck.IsEnabled = ScreenCheck.IsEnabled = VoiceCheck.IsEnabled = !busy;
+        ContextCheck.IsEnabled = ScreenCheck.IsEnabled = VoiceCheck.IsEnabled = ReviewCheck.IsEnabled = SaveSampleCheck.IsEnabled = !busy;
+        SendReviewButton.IsEnabled = CancelReviewButton.IsEnabled = !busy;
         MicCheck.IsEnabled = !busy && _hook is not null;
         CancelButton.IsEnabled = busy;
     }
@@ -443,6 +561,7 @@ public partial class MainWindow : Window
 
     private async Task CheckDependenciesAsync(CancellationToken token)
     {
+        _selectedMic = RefreshMicrophoneStatus();
         Status("Yerel Ollama kurulumu kontrol ediliyor…");
         await _advisor.CheckAsync(token);
         var missing = new List<string>();
