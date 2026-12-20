@@ -56,7 +56,29 @@ public sealed record WhisperArgumentBuildResult(
     IReadOnlyList<string> Arguments,
     bool VadApplied,
     string? VadFallbackNote,
-    bool CpuOnlyMode);
+    bool CpuOnlyMode,
+    string? EffectivePrompt = null,
+    bool PromptApplied = false,
+    bool UsedDomainVocabulary = false);
+
+public interface ISpeechProcessRunner
+{
+    Task<ProcessRunResult> RunAsync(
+        ProcessStartInfo start,
+        string? stdin = null,
+        CancellationToken cancellationToken = default);
+}
+
+internal sealed class DefaultSpeechProcessRunner : ISpeechProcessRunner
+{
+    public static DefaultSpeechProcessRunner Instance { get; } = new();
+
+    public Task<ProcessRunResult> RunAsync(
+        ProcessStartInfo start,
+        string? stdin = null,
+        CancellationToken cancellationToken = default) =>
+        ProcessRunner.RunAsync(start, stdin, cancellationToken);
+}
 
 public enum WhisperAvailabilityCode
 {
@@ -114,12 +136,27 @@ public interface IAudioPlayer
     Task PlayAsync(string wavePath, CancellationToken cancellationToken = default);
 }
 
-public sealed partial class SpeechServices(SpeechSettings config)
+public sealed partial class SpeechServices
     : ISpeechTranscriber, ISpeechSynthesizer, IAudioPlayer
 {
     public const int MaxWhisperPromptLength = 400;
 
+    private readonly SpeechSettings config;
+    private readonly ISpeechVocabularyProvider _vocabularyProvider;
+    private readonly ISpeechProcessRunner _processRunner;
+
+    public SpeechServices(
+        SpeechSettings config,
+        ISpeechVocabularyProvider? vocabularyProvider = null,
+        ISpeechProcessRunner? processRunner = null)
+    {
+        this.config = config ?? throw new ArgumentNullException(nameof(config));
+        _vocabularyProvider = vocabularyProvider ?? BannerlordTurkishVocabularyProvider.Default;
+        _processRunner = processRunner ?? DefaultSpeechProcessRunner.Instance;
+    }
+
     public SpeechSettings Settings => config;
+    public ISpeechVocabularyProvider VocabularyProvider => _vocabularyProvider;
 
     public bool IsWhisperExeAvailable => FileExistsSafe(config.ResolvePath(config.WhisperExe));
     public bool IsWhisperModelAvailable => FileExistsSafe(config.ResolvePath(config.WhisperModel));
@@ -131,6 +168,8 @@ public sealed partial class SpeechServices(SpeechSettings config)
         FileExistsSafe(config.ResolvePath(config.PiperVoice) + ".json");
 
     public string? LastVadFallbackNote { get; private set; }
+    public string? LastPromptFallbackNote { get; private set; }
+    public string? LastEffectiveWhisperPrompt { get; private set; }
     public int? LastWhisperExitCode { get; private set; }
     public long LastWhisperElapsedMilliseconds { get; private set; }
     public string? LastWhisperStderrSummary { get; private set; }
@@ -233,19 +272,57 @@ public sealed partial class SpeechServices(SpeechSettings config)
         using var output = new TemporaryFile("stt", ".txt");
         var prefix = Path.ChangeExtension(output.Path, null);
         var executable = availability.WhisperExePath;
-        var built = BuildWhisperArguments(config, wavPath, prefix);
+        var built = BuildWhisperArguments(
+            config,
+            wavPath,
+            prefix,
+            vocabularyProvider: _vocabularyProvider);
         LastVadFallbackNote = built.VadFallbackNote;
+        LastPromptFallbackNote = null;
+        LastEffectiveWhisperPrompt = built.EffectivePrompt;
 
-        var start = new ProcessStartInfo(executable) { WorkingDirectory = Path.GetDirectoryName(executable)! };
-        foreach (var arg in built.Arguments)
-            start.ArgumentList.Add(arg);
+        ProcessStartInfo CreateStartInfo(IReadOnlyList<string> args)
+        {
+            var psi = new ProcessStartInfo(executable) { WorkingDirectory = Path.GetDirectoryName(executable)! };
+            foreach (var arg in args)
+                psi.ArgumentList.Add(arg);
+            return psi;
+        }
 
         try
         {
-            var run = await ProcessRunner.RunAsync(start, cancellationToken: cancellationToken).ConfigureAwait(false);
+            var run = await _processRunner.RunAsync(CreateStartInfo(built.Arguments), cancellationToken: cancellationToken).ConfigureAwait(false);
             LastWhisperExitCode = run.ExitCode;
             LastWhisperElapsedMilliseconds = run.ElapsedMilliseconds;
             LastWhisperStderrSummary = run.StderrSummary;
+        }
+        catch (SpeechProcessException ex) when (built.PromptApplied && IsUnsupportedPromptOptionError(ex.StderrSummary))
+        {
+            // Safe fallback when an older whisper.cpp binary does not support --prompt / --carry-initial-prompt.
+            LastPromptFallbackNote = "Whisper yürütülebilir dosyası --prompt seçeneğini desteklemedi; başlangıç sözlüğü olmadan devam edildi.";
+            LastEffectiveWhisperPrompt = null;
+
+            var fallbackBuilt = BuildWhisperArguments(
+                config,
+                wavPath,
+                prefix,
+                promptOverride: string.Empty,
+                disableDefaultVocabularyPrompt: true);
+
+            try
+            {
+                var retryRun = await _processRunner.RunAsync(CreateStartInfo(fallbackBuilt.Arguments), cancellationToken: cancellationToken).ConfigureAwait(false);
+                LastWhisperExitCode = retryRun.ExitCode;
+                LastWhisperElapsedMilliseconds = retryRun.ElapsedMilliseconds;
+                LastWhisperStderrSummary = retryRun.StderrSummary;
+            }
+            catch (SpeechProcessException retryEx)
+            {
+                LastWhisperExitCode = retryEx.ExitCode;
+                LastWhisperElapsedMilliseconds = retryEx.ElapsedMilliseconds;
+                LastWhisperStderrSummary = retryEx.StderrSummary;
+                throw;
+            }
         }
         catch (SpeechProcessException ex)
         {
@@ -268,6 +345,22 @@ public sealed partial class SpeechServices(SpeechSettings config)
         if (!File.Exists(output.Path))
             throw new InvalidDataException("Whisper metin dosyası oluşturmadı.");
         return CleanTranscript(await File.ReadAllTextAsync(output.Path, cancellationToken).ConfigureAwait(false));
+    }
+
+    internal static bool IsUnsupportedPromptOptionError(string? stderr)
+    {
+        if (string.IsNullOrWhiteSpace(stderr))
+        {
+            return false;
+        }
+
+        var lower = stderr.ToLowerInvariant();
+        return (lower.Contains("--prompt", StringComparison.Ordinal) ||
+                lower.Contains("--carry-initial-prompt", StringComparison.Ordinal)) &&
+               (lower.Contains("unknown", StringComparison.Ordinal) ||
+                lower.Contains("unrecognized", StringComparison.Ordinal) ||
+                lower.Contains("invalid", StringComparison.Ordinal) ||
+                lower.Contains("unsupported", StringComparison.Ordinal));
     }
 
     private static bool FileExistsSafe(string path)
@@ -293,7 +386,9 @@ public sealed partial class SpeechServices(SpeechSettings config)
         int? beamSizeOverride = null,
         int? bestOfOverride = null,
         double? noSpeechThresholdOverride = null,
-        bool? carryInitialPromptOverride = null)
+        bool? carryInitialPromptOverride = null,
+        ISpeechVocabularyProvider? vocabularyProvider = null,
+        bool disableDefaultVocabularyPrompt = false)
     {
         ArgumentNullException.ThrowIfNull(settings);
 
@@ -334,7 +429,29 @@ public sealed partial class SpeechServices(SpeechSettings config)
         args.Add("-nth");
         args.Add(noSpeechThold.ToString("0.00", inv));
 
-        var rawPrompt = promptOverride ?? settings.WhisperPrompt;
+        var usedDomainVocabulary = false;
+        string? rawPrompt;
+        if (promptOverride is not null)
+        {
+            rawPrompt = promptOverride;
+        }
+        else if (!string.IsNullOrWhiteSpace(settings.WhisperPrompt))
+        {
+            rawPrompt = settings.WhisperPrompt;
+        }
+        else if (!disableDefaultVocabularyPrompt && settings.WhisperUseDomainVocabulary)
+        {
+            var provider = vocabularyProvider ?? BannerlordTurkishVocabularyProvider.Default;
+            rawPrompt = provider.BuildInitialPrompt(MaxWhisperPromptLength);
+            usedDomainVocabulary = !string.IsNullOrWhiteSpace(rawPrompt);
+        }
+        else
+        {
+            rawPrompt = null;
+        }
+
+        string? effectivePrompt = null;
+        var promptApplied = false;
         if (!string.IsNullOrWhiteSpace(rawPrompt))
         {
             var sanitizedPrompt = rawPrompt.Replace('\r', ' ').Replace('\n', ' ').Trim();
@@ -347,6 +464,8 @@ public sealed partial class SpeechServices(SpeechSettings config)
             {
                 args.Add("--prompt");
                 args.Add(sanitizedPrompt);
+                effectivePrompt = sanitizedPrompt;
+                promptApplied = true;
                 if (carryInitialPromptOverride ?? settings.WhisperCarryInitialPrompt)
                 {
                     args.Add("--carry-initial-prompt");
@@ -392,7 +511,10 @@ public sealed partial class SpeechServices(SpeechSettings config)
             Arguments: Array.AsReadOnly(args.ToArray()),
             VadApplied: vadApplied,
             VadFallbackNote: vadFallbackNote,
-            CpuOnlyMode: !useGpu);
+            CpuOnlyMode: !useGpu,
+            EffectivePrompt: effectivePrompt,
+            PromptApplied: promptApplied,
+            UsedDomainVocabulary: usedDomainVocabulary);
     }
 
     public static WhisperBackendReport DetectWhisperBackends(string whisperExePath, string? baseDirectory = null)
@@ -474,7 +596,7 @@ public sealed partial class SpeechServices(SpeechSettings config)
             start.ArgumentList.Add(arg);
         try
         {
-            var run = await ProcessRunner.RunAsync(start, spokenText, cancellationToken).ConfigureAwait(false);
+            var run = await _processRunner.RunAsync(start, spokenText, cancellationToken).ConfigureAwait(false);
             LastPiperExitCode = run.ExitCode;
             LastPiperElapsedMilliseconds = run.ElapsedMilliseconds;
             LastPiperStderrSummary = run.StderrSummary;

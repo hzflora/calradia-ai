@@ -26,6 +26,7 @@ public sealed class SpeechSettings
     public int WhisperBestOf { get; set; } = 5;
     public double WhisperNoSpeechThreshold { get; set; } = 0.60;
     public string WhisperPrompt { get; set; } = "";
+    public bool WhisperUseDomainVocabulary { get; set; } = true;
     public bool WhisperCarryInitialPrompt { get; set; } = false;
     public bool WhisperEnableVad { get; set; } = false;
     public string WhisperVadModel { get; set; } = "";

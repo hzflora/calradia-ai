@@ -65,6 +65,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Faz 7 AdvisorContextClient loopback, proxy/redirect, hata, zaman aşımı, iptal ve bozuk JSON testleri", CheckAdvisorContextClient),
     ("Piper TTS Markdown temizleme biçimlendiricisi (SpeechTextFormatter)", CheckSpeechTextFormatter),
     ("Whisper CLI argüman üretimi, CPU varsayılanı, VAD geri dönüşü, SHA256 doğrulama ve WER/CER", CheckWhisperConfigBackendsIntegrityAndMetrics),
+    ("Bannerlord Türkçe Whisper sözlük sağlayıcısı, uzunluk sınırı, 1583 birlik koruması, ham transkript ve desteklenmeyen --prompt geri dönüşü", CheckBannerlordWhisperVocabularyAndFallback),
     ("Ses yakalama tanıları, mikrofon kimliği ve F8 bağlam korumalı inceleme akışı", CheckAudioDiagnosticsMicAndReviewWorkflow)
 };
 foreach (var test in tests)
@@ -734,15 +735,22 @@ static Task CheckWhisperConfigBackendsIntegrityAndMetrics()
     Require(!defaults.WhisperCarryInitialPrompt, "Varsayılan WhisperCarryInitialPrompt false olmalıdır.");
     Require(!defaults.ReviewTranscriptionBeforeSend, "Varsayılan ReviewTranscriptionBeforeSend false olmalıdır.");
 
-    // 1. Default CLI arguments: CPU-only (-ng), Turkish (-l tr), no prompt, no VAD
+    // 1. Default CLI arguments: CPU-only (-ng), Turkish (-l tr), bounded domain prompt by default, no VAD;
+    // disabling WhisperUseDomainVocabulary omits --prompt when WhisperPrompt is empty.
     var builtDefault = SpeechServices.BuildWhisperArguments(defaults.ToSpeechSettings(), "sample.wav", "out_prefix");
     Require(builtDefault.CpuOnlyMode && builtDefault.Arguments.Contains("-ng"), "CPU-only -ng bayrağı eksik.");
     Require(HasPair(builtDefault.Arguments, "-l", "tr"), "Türkçe -l tr eksik.");
     Require(HasPair(builtDefault.Arguments, "-t", "6"), "Varsayılan 6 iş parçacığı eksik.");
     Require(HasPair(builtDefault.Arguments, "-bs", "5") && HasPair(builtDefault.Arguments, "-bo", "5"), "Varsayılan beam/best-of eksik.");
     Require(HasPair(builtDefault.Arguments, "-nth", "0.60"), "Varsayılan no-speech-thold eksik.");
-    Require(!builtDefault.Arguments.Contains("--prompt"), "Boş prompt ile --prompt eklenmemeli.");
+    Require(builtDefault.PromptApplied && builtDefault.UsedDomainVocabulary && builtDefault.Arguments.Contains("--prompt"),
+        "Varsayılan Türkçe Bannerlord alan sözlüğü --prompt ile eklenmelidir.");
     Require(!builtDefault.Arguments.Contains("--vad"), "Varsayılan olarak --vad eklenmemeli.");
+
+    var noVocabSettings = defaults.ToSpeechSettings();
+    noVocabSettings.WhisperUseDomainVocabulary = false;
+    var builtNoPrompt = SpeechServices.BuildWhisperArguments(noVocabSettings, "sample.wav", "out_prefix");
+    Require(!builtNoPrompt.Arguments.Contains("--prompt"), "Alan sözlüğü kapalı ve prompt boşken --prompt eklenmemeli.");
 
     // 2. Prompt + missing VAD model graceful fallback
     var custom = new LocalSettings
@@ -1036,9 +1044,101 @@ static async Task<T> ExpectAndReturn<T>(Func<Task> action) where T : Exception
     throw new InvalidOperationException($"Beklenen hata oluşmadı: {typeof(T).Name}");
 }
 
+static async Task CheckBannerlordWhisperVocabularyAndFallback()
+{
+    // 1. Default Turkish Bannerlord domain vocabulary activates automatically when WhisperPrompt is empty.
+    var hugeDynamicTerms = Enumerable.Range(1, 1600).Select(i => $"Birlik_{i}").ToArray();
+    var vocab = new BannerlordTurkishVocabularyProvider(dynamicDomainTerms: hugeDynamicTerms);
+    var prompt = vocab.BuildInitialPrompt(SpeechServices.MaxWhisperPromptLength);
+
+    Require(prompt.Length > 0 && prompt.Length <= SpeechServices.MaxWhisperPromptLength,
+        $"Domain prompt must stay within {SpeechServices.MaxWhisperPromptLength} chars, got {prompt.Length}.");
+    Require(prompt.Contains("Vlandiya", StringComparison.Ordinal) &&
+            prompt.Contains("İmparatorluk", StringComparison.Ordinal) &&
+            prompt.Contains("eşkıya", StringComparison.Ordinal) &&
+            prompt.Contains("öncü", StringComparison.Ordinal) &&
+            prompt.Contains("yükseltme", StringComparison.Ordinal),
+        "Core Turkish Bannerlord terminology or UTF-8 characters missing from prompt.");
+    Require(!prompt.Contains("Birlik_50", StringComparison.Ordinal) && !prompt.Contains("Birlik_1583", StringComparison.Ordinal),
+        "Full 1,583-troop catalog must NEVER leak into Whisper initial prompt.");
+
+    var settings = new SpeechSettings { WhisperPrompt = "", WhisperLanguage = "tr" };
+    var built = SpeechServices.BuildWhisperArguments(settings, "in.wav", "out", vocabularyProvider: vocab);
+    Require(built.PromptApplied && built.UsedDomainVocabulary && built.EffectivePrompt == prompt,
+        "Default empty WhisperPrompt must automatically apply bounded Bannerlord domain vocabulary.");
+    Require(built.Arguments.Contains("-l") && built.Arguments[built.Arguments.ToList().IndexOf("-l") + 1] == "tr",
+        "Turkish language flag (-l tr) must be set explicitly.");
+    Require(built.Arguments.Contains("--prompt") && built.Arguments.Contains(prompt),
+        "Whisper arguments must include --prompt with bounded Turkish Bannerlord vocabulary.");
+
+    // 2. Fake process runner verifying unsupported --prompt safe fallback + raw transcript preservation.
+    var tempDir = Path.Combine(Path.GetTempPath(), "calradia-speech-test-" + Guid.NewGuid().ToString("N")[..8]);
+    Directory.CreateDirectory(tempDir);
+    try
+    {
+        var fakeExe = Path.Combine(tempDir, "whisper-cli.exe");
+        var fakeModel = Path.Combine(tempDir, "ggml-small.bin");
+        var fakeWav = Path.Combine(tempDir, "sample.wav");
+        File.WriteAllText(fakeExe, "fake");
+        File.WriteAllText(fakeModel, "fake");
+        File.WriteAllText(fakeWav, "fake");
+
+        var runner = new FakeWhisperFallbackRunner();
+        var runSettings = new SpeechSettings
+        {
+            BaseDirectory = tempDir,
+            WhisperExe = fakeExe,
+            WhisperModel = fakeModel,
+            WhisperPrompt = ""
+        };
+        var speech = new SpeechServices(runSettings, vocab, runner);
+        var rawTranscript = await speech.TranscribeAsync(fakeWav);
+
+        Require(runner.Invocations.Count == 2, $"Expected 2 invocations (prompt rejected -> safe fallback), got {runner.Invocations.Count}.");
+        Require(runner.Invocations[0].Contains("--prompt"), "First attempt should include --prompt.");
+        Require(!runner.Invocations[1].Contains("--prompt"), "Fallback attempt must omit --prompt.");
+        Require(!string.IsNullOrWhiteSpace(speech.LastPromptFallbackNote), "Fallback note must be recorded.");
+        // Raw transcript MUST NOT be silently autocorrected ("valandiya" and "eşkiya" preserved verbatim!).
+        Require(rawTranscript == "valandiya öncüsü / eşkiya hangi birliklere yükseltilebilir?",
+            $"Raw transcript must be preserved unmodified, got '{rawTranscript}'.");
+    }
+    finally
+    {
+        try { Directory.Delete(tempDir, recursive: true); } catch { }
+    }
+}
+
 static void Require(bool condition, string message)
 {
     if (!condition) throw new InvalidOperationException(message);
+}
+
+sealed class FakeWhisperFallbackRunner : ISpeechProcessRunner
+{
+    public List<IReadOnlyList<string>> Invocations { get; } = new();
+
+    public Task<ProcessRunResult> RunAsync(ProcessStartInfo start, string? stdin = null, CancellationToken cancellationToken = default)
+    {
+        var args = start.ArgumentList.ToArray();
+        Invocations.Add(args);
+
+        if (args.Contains("--prompt"))
+        {
+            throw new SpeechProcessException(
+                "Whisper başarısız",
+                exitCode: 1,
+                elapsedMilliseconds: 15,
+                stderrSummary: "error: unknown argument: --prompt");
+        }
+
+        var ofIndex = Array.IndexOf(args, "-of");
+        if (ofIndex >= 0 && ofIndex + 1 < args.Length)
+        {
+            File.WriteAllText(args[ofIndex + 1] + ".txt", "valandiya öncüsü / eşkiya hangi birliklere yükseltilebilir?", Encoding.UTF8);
+        }
+
+        return Task.FromResult(new ProcessRunResult(0, 22, string.Empty));
+    }
 }
 
 sealed class StubHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
