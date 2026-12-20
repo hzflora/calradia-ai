@@ -29,6 +29,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Faz 6 canlı ordu analizi, paylaşılan singleton GameData repository, 29 kişilik gerçek kayıt fikstürü, Partial/Stale/Unavailable ve güvenlik testleri", () => LiveArmyAnalysisTests.RunAllAsync(webContentRoot)),
     ("Faz 7 POST /api/advisor/context, statik GameData eşleme/yükseltme ağacı, belirsizlik, tekil snapshot atomikliği ve güvenlik testleri", () => AdvisorContextTests.RunAllAsync(webContentRoot)),
     ("Faz 10 takip: çoklu birlik çözümleme, tam GameData yönlendirme, yerleşim/saldırı fizibilitesi (18 senaryo) ve F10 özet testleri", () => Phase10FollowUpIntegrationTests.RunAllAsync()),
+    ("Faz 10 çift model: Gemma 4 26B + Flash-Lite varsayılan bağlantı, /api/advisor/config, /api/advisor/usage, yedek geçişi ve F10 geçmişi", () => DualModelCompanionTests.RunAllAsync(webContentRoot)),
     ("Sunucu yeniden başlatmada SignalR kopma ve yeniden bağlanma", () => CheckSignalRDisconnectAndReconnect(webContentRoot)),
     ("Yerel olmayan Host ve Origin başlıklarının reddedilmesi", () => CheckLoopbackHostAndOriginGuards(webContentRoot))
 };

@@ -20,6 +20,7 @@ namespace CalradiaAI.GameBridge
         private bool _voiceEnabled;
         private bool _voiceOutputEnabled;
         private bool _defaultUseCampaignContext;
+        private int _advisorModeIndex;
         private int _pttKeyIndex;
         private int _maxRecordingSeconds;
         private int _micSelectionIndex;
@@ -50,6 +51,7 @@ namespace CalradiaAI.GameBridge
             _voiceEnabled = _baseConfig.VoiceEnabled;
             _voiceOutputEnabled = _baseConfig.VoiceOutputEnabled;
             _defaultUseCampaignContext = _baseConfig.DefaultUseCampaignContext;
+            _advisorModeIndex = FindAdvisorModeIndex(_baseConfig.AdvisorRoutingMode);
             _maxRecordingSeconds = _baseConfig.MaxRecordingSeconds;
             _pttKeyIndex = FindKeyIndex(_baseConfig.PushToTalkKeyName);
             _whisperExePath = _baseConfig.WhisperExePath;
@@ -75,6 +77,9 @@ namespace CalradiaAI.GameBridge
 
         [DataSourceProperty]
         public bool DefaultUseCampaignContext => _defaultUseCampaignContext;
+
+        [DataSourceProperty]
+        public string AdvisorModeLabel => "Danışman Modu: " + CurrentAdvisorModeLabelTr;
 
         [DataSourceProperty]
         public string PushToTalkKeyLabel => "Bas-Konuş Tuşu: " + CurrentPttKeyName;
@@ -159,6 +164,12 @@ namespace CalradiaAI.GameBridge
             }
         }
 
+        private string CurrentAdvisorMode =>
+            AdvisorOverlayConfig.OrderedAdvisorRoutingModes[_advisorModeIndex % AdvisorOverlayConfig.OrderedAdvisorRoutingModes.Length];
+
+        private string CurrentAdvisorModeLabelTr =>
+            AdvisorOverlayConfig.OrderedAdvisorRoutingLabelsTr[_advisorModeIndex % AdvisorOverlayConfig.OrderedAdvisorRoutingLabelsTr.Length];
+
         private string CurrentPttKeyName =>
             AdvisorOverlayConfig.OrderedPushToTalkKeyChoices[_pttKeyIndex % AdvisorOverlayConfig.OrderedPushToTalkKeyChoices.Length];
 
@@ -237,6 +248,12 @@ namespace CalradiaAI.GameBridge
         public void ExecuteToggleDefaultContext()
         {
             _defaultUseCampaignContext = !_defaultUseCampaignContext;
+            SyncAllProperties();
+        }
+
+        public void ExecuteCycleAdvisorMode()
+        {
+            _advisorModeIndex = (_advisorModeIndex + 1) % AdvisorOverlayConfig.OrderedAdvisorRoutingModes.Length;
             SyncAllProperties();
         }
 
@@ -328,7 +345,8 @@ namespace CalradiaAI.GameBridge
                 whisperExePath: _whisperExePath.Trim(),
                 whisperModelPath: _whisperModelPath.Trim(),
                 piperExePath: _piperExePath.Trim(),
-                piperVoicePath: _piperVoicePath.Trim());
+                piperVoicePath: _piperVoicePath.Trim(),
+                advisorRoutingMode: CurrentAdvisorMode);
 
             _onSave(updated, resetPaths);
         }
@@ -340,6 +358,7 @@ namespace CalradiaAI.GameBridge
             OnPropertyChangedWithValue(VoiceEnabled, nameof(VoiceEnabled));
             OnPropertyChangedWithValue(VoiceOutputEnabled, nameof(VoiceOutputEnabled));
             OnPropertyChangedWithValue(DefaultUseCampaignContext, nameof(DefaultUseCampaignContext));
+            OnPropertyChangedWithValue(AdvisorModeLabel, nameof(AdvisorModeLabel));
             OnPropertyChangedWithValue(PushToTalkKeyLabel, nameof(PushToTalkKeyLabel));
             OnPropertyChangedWithValue(MaxDurationLabel, nameof(MaxDurationLabel));
             OnPropertyChangedWithValue(SelectedMicLabel, nameof(SelectedMicLabel));
@@ -351,6 +370,20 @@ namespace CalradiaAI.GameBridge
             OnPropertyChangedWithValue(WhisperModelPath, nameof(WhisperModelPath));
             OnPropertyChangedWithValue(PiperExePath, nameof(PiperExePath));
             OnPropertyChangedWithValue(PiperVoicePath, nameof(PiperVoicePath));
+        }
+
+        private static int FindAdvisorModeIndex(string mode)
+        {
+            var normalized = AdvisorOverlayConfig.NormalizeAdvisorRoutingMode(mode);
+            for (var i = 0; i < AdvisorOverlayConfig.OrderedAdvisorRoutingModes.Length; i++)
+            {
+                if (string.Equals(AdvisorOverlayConfig.OrderedAdvisorRoutingModes[i], normalized, StringComparison.OrdinalIgnoreCase))
+                {
+                    return i;
+                }
+            }
+
+            return 0;
         }
 
         private static int FindKeyIndex(string keyName)

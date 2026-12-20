@@ -43,8 +43,8 @@ namespace CalradiaAI.GameBridge
         {
             BackendReachable = backendReachable;
             IsReady = isReady;
-            ProviderName = providerName ?? "Gemini Helium";
-            ModelName = modelName ?? "gemini-helium";
+            ProviderName = providerName ?? "Gemma 4 26B + Flash-Lite";
+            ModelName = modelName ?? "gemma-4-26b-a4b-it + gemini-3.5-flash-lite";
             StatusMessageTr = statusMessageTr ?? string.Empty;
             ContextStatusLabelTr = contextStatusLabelTr ?? string.Empty;
             ContextStatusKind = contextStatusKind ?? "Neutral";
@@ -68,6 +68,8 @@ namespace CalradiaAI.GameBridge
         public string PrivacyNoticeTr { get; }
         public string InteractionId { get; }
         public long HistoryVersion { get; }
+        public string ModelLabelTr { get; }
+        public bool UsedFallback { get; }
 
         public CompanionAdvisorAskResult(
             bool succeeded,
@@ -78,7 +80,9 @@ namespace CalradiaAI.GameBridge
             long elapsedMilliseconds,
             string privacyNoticeTr,
             string interactionId = "",
-            long historyVersion = 0)
+            long historyVersion = 0,
+            string modelLabelTr = "",
+            bool usedFallback = false)
         {
             Succeeded = succeeded;
             Answer = answer ?? string.Empty;
@@ -89,6 +93,8 @@ namespace CalradiaAI.GameBridge
             PrivacyNoticeTr = privacyNoticeTr ?? CompanionAdvisorClient.DefaultPrivacyNoticeTr;
             InteractionId = interactionId ?? string.Empty;
             HistoryVersion = historyVersion;
+            ModelLabelTr = modelLabelTr ?? string.Empty;
+            UsedFallback = usedFallback;
         }
     }
 
@@ -106,6 +112,8 @@ namespace CalradiaAI.GameBridge
         public string ContextStatusLabelTr { get; }
         public long ElapsedMilliseconds { get; }
         public string ResolutionSummaryTr { get; }
+        public string ModelLabelTr { get; }
+        public bool UsedFallback { get; }
 
         public CompanionConversationEntry(
             string interactionId,
@@ -119,7 +127,9 @@ namespace CalradiaAI.GameBridge
             string ttsWarningTr,
             string contextStatusLabelTr,
             long elapsedMilliseconds,
-            string resolutionSummaryTr = "")
+            string resolutionSummaryTr = "",
+            string modelLabelTr = "",
+            bool usedFallback = false)
         {
             InteractionId = interactionId ?? string.Empty;
             Source = string.IsNullOrWhiteSpace(source) ? "Yazılı" : source;
@@ -133,6 +143,8 @@ namespace CalradiaAI.GameBridge
             ContextStatusLabelTr = contextStatusLabelTr ?? string.Empty;
             ElapsedMilliseconds = elapsedMilliseconds;
             ResolutionSummaryTr = resolutionSummaryTr ?? string.Empty;
+            ModelLabelTr = modelLabelTr ?? string.Empty;
+            UsedFallback = usedFallback;
         }
     }
 
@@ -365,6 +377,7 @@ namespace CalradiaAI.GameBridge
         Task<CompanionAdvisorAskResult> AskAsync(string question, bool useCampaignContext, CancellationToken cancellationToken);
         Task<CompanionConversationHistoryResult> GetConversationHistoryAsync(CancellationToken cancellationToken);
         Task<bool> ClearHistoryAsync(CancellationToken cancellationToken);
+        Task<bool> ApplyAdvisorConfigAsync(string routingMode, CancellationToken cancellationToken);
 
         Task<CompanionVoiceStatusResult> GetVoiceStatusAsync(CancellationToken cancellationToken);
         Task<CompanionVoiceActionResult> StartVoiceRecordingAsync(
@@ -456,8 +469,8 @@ namespace CalradiaAI.GameBridge
                         return new CompanionAdvisorStatusResult(
                             backendReachable: true,
                             isReady: GetBool(fields, "isReady", false),
-                            providerName: GetString(fields, "providerName", "Gemini Helium"),
-                            modelName: GetString(fields, "modelName", "gemini-helium"),
+                            providerName: GetString(fields, "providerName", "Gemma 4 26B + Flash-Lite"),
+                            modelName: GetString(fields, "modelName", "gemma-4-26b-a4b-it + gemini-3.5-flash-lite"),
                             statusMessageTr: GetString(fields, "statusMessageTr", "Durum alındı."),
                             contextStatusLabelTr: GetString(fields, "contextStatusLabelTr", "Kampanya bağlamı kontrol edildi."),
                             contextStatusKind: GetString(fields, "contextStatusKind", "Neutral"),
@@ -541,7 +554,9 @@ namespace CalradiaAI.GameBridge
                                 elapsedMs,
                                 privacy,
                                 interactionId: GetString(fields, "interactionId", string.Empty),
-                                historyVersion: GetLong(fields, "historyVersion", 0));
+                                historyVersion: GetLong(fields, "historyVersion", 0),
+                                modelLabelTr: GetString(fields, "modelLabelTr", string.Empty),
+                                usedFallback: GetBool(fields, "usedFallback", false));
                         }
                     }
                 }
@@ -621,7 +636,9 @@ namespace CalradiaAI.GameBridge
                                 ttsWarningTr: GetString(f, "ttsWarningTr", string.Empty),
                                 contextStatusLabelTr: GetString(f, "contextStatusLabelTr", string.Empty),
                                 elapsedMilliseconds: GetLong(f, "elapsedMilliseconds", 0),
-                                resolutionSummaryTr: GetString(f, "resolutionSummaryTr", string.Empty));
+                                resolutionSummaryTr: GetString(f, "resolutionSummaryTr", string.Empty),
+                                modelLabelTr: GetString(f, "modelLabelTr", string.Empty),
+                                usedFallback: GetBool(f, "usedFallback", false));
                         }
 
                         return new CompanionConversationHistoryResult(true, version, entries);
@@ -649,6 +666,41 @@ namespace CalradiaAI.GameBridge
                     using (var request = new HttpRequestMessage(HttpMethod.Post, uri))
                     {
                         request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+                        using (var response = await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, linked.Token).ConfigureAwait(false))
+                        {
+                            return response.IsSuccessStatusCode;
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+        }
+
+        public async Task<bool> ApplyAdvisorConfigAsync(string routingMode, CancellationToken cancellationToken)
+        {
+            var normalized = AdvisorOverlayConfig.NormalizeAdvisorRoutingMode(routingMode);
+            var sb = new StringBuilder(64);
+            sb.Append("{\"routingMode\":\"");
+            AppendJsonEscaped(sb, normalized);
+            sb.Append("\"}");
+            var payload = sb.ToString();
+
+            using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            {
+                linked.CancelAfter(_statusTimeout);
+                var uri = new Uri(_baseUri, "/api/advisor/config");
+                try
+                {
+                    using (var request = new HttpRequestMessage(HttpMethod.Post, uri))
+                    {
+                        request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
                         using (var response = await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, linked.Token).ConfigureAwait(false))
                         {
                             return response.IsSuccessStatusCode;

@@ -34,6 +34,7 @@ var tests = new (string Name, Action Run)[]
 .Concat(Phase10StabilizationTests.GetTests())
 .Concat(ConversationHistoryPipelineTests.GetTests())
 .Concat(PlaybackInterruptionAndV6Tests.GetTests())
+.Concat(DualModelGameBridgeTests.GetTests())
 .ToArray();
 
 foreach (var test in tests)

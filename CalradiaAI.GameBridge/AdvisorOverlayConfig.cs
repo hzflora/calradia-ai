@@ -17,10 +17,25 @@ namespace CalradiaAI.GameBridge
         public const int CurrentConfigVersion = 2;
         public const string DefaultToggleKeyName = "F10";
         public const string DefaultPushToTalkKeyName = "F8";
+        public const string DefaultAdvisorRoutingMode = "Auto";
         public const int DefaultMaxRecordingSeconds = 30;
         public const int MinMaxRecordingSeconds = 3;
         public const int MaxAllowedRecordingSeconds = 120;
         public const int MaxPathLength = 512;
+
+        public static readonly string[] OrderedAdvisorRoutingModes = new[]
+        {
+            "Auto",
+            "Gemma26BOnly",
+            "FlashLiteOnly"
+        };
+
+        public static readonly string[] OrderedAdvisorRoutingLabelsTr = new[]
+        {
+            "Otomatik",
+            "Gemma 4 26B",
+            "Flash-Lite"
+        };
 
         public static readonly string[] OrderedPushToTalkKeyChoices = new[]
         {
@@ -92,6 +107,7 @@ namespace CalradiaAI.GameBridge
             "voiceEnabled",
             "voiceOutputEnabled",
             "defaultUseCampaignContext",
+            "advisorRoutingMode",
             "preferredMicDeviceName",
             "preferredMicDeviceIndex",
             "whisperExePath",
@@ -117,6 +133,7 @@ namespace CalradiaAI.GameBridge
         public bool VoiceEnabled { get; }
         public bool VoiceOutputEnabled { get; }
         public bool DefaultUseCampaignContext { get; }
+        public string AdvisorRoutingMode { get; }
 
         public string PreferredMicDeviceName { get; }
         public int PreferredMicDeviceIndex { get; }
@@ -145,7 +162,8 @@ namespace CalradiaAI.GameBridge
             string whisperModelPath = "",
             string piperExePath = "",
             string piperVoicePath = "",
-            IDictionary<string, object> extraFields = null)
+            IDictionary<string, object> extraFields = null,
+            string advisorRoutingMode = DefaultAdvisorRoutingMode)
         {
             ConfigVersion = CurrentConfigVersion;
             ToggleKeyName = NormalizeToggleKeyName(toggleKeyName);
@@ -179,6 +197,7 @@ namespace CalradiaAI.GameBridge
             VoiceEnabled = voiceEnabled;
             VoiceOutputEnabled = voiceOutputEnabled;
             DefaultUseCampaignContext = defaultUseCampaignContext;
+            AdvisorRoutingMode = NormalizeAdvisorRoutingMode(advisorRoutingMode);
             PreferredMicDeviceName = SanitizeShortLabel(preferredMicDeviceName, 128);
             PreferredMicDeviceIndex = ClampMicIndex(preferredMicDeviceIndex);
             WhisperExePath = SanitizePathOverride(whisperExePath);
@@ -216,7 +235,8 @@ namespace CalradiaAI.GameBridge
             string whisperExePath = null,
             string whisperModelPath = null,
             string piperExePath = null,
-            string piperVoicePath = null)
+            string piperVoicePath = null,
+            string advisorRoutingMode = null)
         {
             return new AdvisorOverlayConfig(
                 toggleKeyName: ToggleKeyName,
@@ -237,7 +257,8 @@ namespace CalradiaAI.GameBridge
                 whisperModelPath: whisperModelPath ?? WhisperModelPath,
                 piperExePath: piperExePath ?? PiperExePath,
                 piperVoicePath: piperVoicePath ?? PiperVoicePath,
-                extraFields: _extraFields);
+                extraFields: _extraFields,
+                advisorRoutingMode: advisorRoutingMode ?? AdvisorRoutingMode);
         }
 
         public AdvisorOverlayConfig WithResetSpeechPaths()
@@ -265,6 +286,7 @@ namespace CalradiaAI.GameBridge
                    VoiceEnabled == other.VoiceEnabled &&
                    VoiceOutputEnabled == other.VoiceOutputEnabled &&
                    DefaultUseCampaignContext == other.DefaultUseCampaignContext &&
+                   string.Equals(AdvisorRoutingMode, other.AdvisorRoutingMode, StringComparison.OrdinalIgnoreCase) &&
                    string.Equals(PreferredMicDeviceName, other.PreferredMicDeviceName, StringComparison.OrdinalIgnoreCase) &&
                    PreferredMicDeviceIndex == other.PreferredMicDeviceIndex &&
                    string.Equals(WhisperExePath, other.WhisperExePath, StringComparison.Ordinal) &&
@@ -289,6 +311,50 @@ namespace CalradiaAI.GameBridge
         public string FormatPushToTalkShortcutLabel()
         {
             return FormatChord(PushToTalkKeyName, PushToTalkRequireControl, PushToTalkRequireAlt, PushToTalkRequireShift);
+        }
+
+        public string FormatAdvisorRoutingModeLabelTr()
+        {
+            return FormatAdvisorRoutingModeLabelTr(AdvisorRoutingMode);
+        }
+
+        public static string NormalizeAdvisorRoutingMode(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return DefaultAdvisorRoutingMode;
+            }
+
+            var trimmed = raw.Trim();
+            if (string.Equals(trimmed, "Gemma26BOnly", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(trimmed, "Gemma 4 26B", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Gemma26BOnly";
+            }
+
+            if (string.Equals(trimmed, "FlashLiteOnly", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(trimmed, "Flash-Lite", StringComparison.OrdinalIgnoreCase))
+            {
+                return "FlashLiteOnly";
+            }
+
+            return DefaultAdvisorRoutingMode;
+        }
+
+        public static string FormatAdvisorRoutingModeLabelTr(string mode)
+        {
+            var normalized = NormalizeAdvisorRoutingMode(mode);
+            if (string.Equals(normalized, "Gemma26BOnly", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Gemma 4 26B";
+            }
+
+            if (string.Equals(normalized, "FlashLiteOnly", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Flash-Lite";
+            }
+
+            return "Otomatik";
         }
 
         public static string GetDefaultConfigPath()
@@ -395,6 +461,7 @@ namespace CalradiaAI.GameBridge
             AppendBoolField(sb, "voiceEnabled", VoiceEnabled, true);
             AppendBoolField(sb, "voiceOutputEnabled", VoiceOutputEnabled, true);
             AppendBoolField(sb, "defaultUseCampaignContext", DefaultUseCampaignContext, true);
+            AppendStringField(sb, "advisorRoutingMode", AdvisorRoutingMode, true);
             AppendStringField(sb, "preferredMicDeviceName", PreferredMicDeviceName, true);
             AppendIntField(sb, "preferredMicDeviceIndex", PreferredMicDeviceIndex, true);
             AppendStringField(sb, "whisperExePath", WhisperExePath, true);
@@ -497,6 +564,10 @@ namespace CalradiaAI.GameBridge
                 defaultCtx = dcb;
             }
 
+            var advisorRoutingMode = fields.TryGetValue("advisorRoutingMode", out var arm) && arm is string arms
+                ? arms
+                : DefaultAdvisorRoutingMode;
+
             var micName = fields.TryGetValue("preferredMicDeviceName", out var mn) && mn is string mns
                 ? mns
                 : string.Empty;
@@ -531,7 +602,8 @@ namespace CalradiaAI.GameBridge
                 whisperModelPath: whisperModel,
                 piperExePath: piperExe,
                 piperVoicePath: piperVoice,
-                extraFields: fields);
+                extraFields: fields,
+                advisorRoutingMode: advisorRoutingMode);
         }
 
         public static bool IsValidPathOverride(string path)

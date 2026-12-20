@@ -1,6 +1,7 @@
 using CalradiaAI.Advisor.Models;
 using CalradiaAI.Advisor.Prompting;
 using CalradiaAI.Advisor.Providers;
+using CalradiaAI.Advisor.Routing;
 using CalradiaAI.Services;
 using CalradiaAI.Speech;
 using System.ComponentModel;
@@ -40,7 +41,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _speech = new SpeechServices(_settings.ToSpeechSettings());
-        _advisor = advisorProvider ?? new GeminiHeliumAdvisor(_settings.ToGeminiOptions());
+        _advisor = advisorProvider ?? new AdvisorModelRouter();
         _contextClient = new AdvisorContextClient();
         ReviewCheck.IsChecked = _settings.ReviewTranscriptionBeforeSend;
         _selectedMic = RefreshMicrophoneStatus();
@@ -436,16 +437,29 @@ public partial class MainWindow : Window
         }
 
         Status(frame is not null
-            ? "Soru ve ekran görüntüsü Gemini Helium'a gönderiliyor…"
+            ? $"Soru ve ekran görüntüsü {_advisor.ProviderDisplayName} danışmanına gönderiliyor…"
             : (contextEnvelope is not null
-                ? "Soru ve kampanya bağlamı Gemini Helium'a gönderiliyor…"
-                : "Soru Gemini Helium'a gönderiliyor…"));
+                ? $"Soru ve kampanya bağlamı {_advisor.ProviderDisplayName} danışmanına gönderiliyor…"
+                : $"Soru {_advisor.ProviderDisplayName} danışmanına gönderiliyor…"));
 
-        var answer = await MeasureAsync("Gemini", () => _advisor.AskAsync(question, frame?.Jpeg, contextEnvelope, token));
+        string answer;
+        string? modelLabel = null;
+        if (_advisor is IMultiModelAdvisorProvider multiAdvisor)
+        {
+            var execution = await MeasureAsync("Danışman", () => multiAdvisor.AskDetailedAsync(question, frame?.Jpeg, contextEnvelope, interactionId: null, token));
+            answer = execution.Answer;
+            modelLabel = execution.ModelDisplayLabelTr;
+        }
+        else
+        {
+            answer = await MeasureAsync("Danışman", () => _advisor.AskAsync(question, frame?.Jpeg, contextEnvelope, token));
+        }
         token.ThrowIfCancellationRequested();
-        Status("Gemini Helium yanıtı alındı.");
+        Status(string.IsNullOrWhiteSpace(modelLabel)
+            ? $"{_advisor.ProviderDisplayName} yanıtı alındı."
+            : $"{modelLabel} yanıtı alındı.");
         LastAnswer.Text = answer;
-        if (frame is not null) ImageStatus.Text = $"Gemini Helium JPEG ekli isteği yanıtladı. {frame.Details}.";
+        if (frame is not null) ImageStatus.Text = $"{(modelLabel ?? _advisor.ProviderDisplayName)} JPEG ekli isteği yanıtladı. {frame.Details}.";
         if (VoiceCheck.IsChecked == true)
         {
             var spokenText = SpeechTextFormatter.FormatForSpeech(answer);
@@ -560,6 +574,7 @@ public partial class MainWindow : Window
         _hook = null;
         _operationCts?.Cancel();
         await _operation;
+        (_advisor as IDisposable)?.Dispose();
         await Dispatcher.Yield();
         _canClose = true;
         Close();
@@ -571,15 +586,15 @@ public partial class MainWindow : Window
     private async Task CheckDependenciesAsync(CancellationToken token)
     {
         _selectedMic = RefreshMicrophoneStatus();
-        Status("Gemini Helium ve ses bileşenleri kontrol ediliyor…");
+        Status($"{_advisor.ProviderDisplayName} ve ses bileşenleri kontrol ediliyor…");
         await _advisor.CheckAsync(token);
         var missing = new List<string>();
         if (!_speech.IsWhisperAvailable) missing.Add("Whisper");
         if (!_speech.IsPiperAvailable) missing.Add("Piper");
         if (_hook is null) missing.Add("F8 kısayolu");
         Status(missing.Count == 0
-            ? "Gemini Helium API anahtarı bulundu. Bağlantı ilk soruda doğrulanacak. Ses bileşenleri hazır."
-            : $"Gemini Helium API anahtarı bulundu. Bağlantı ilk soruda doğrulanacak. Yazılı soru sorabilirsin. Eksik: {string.Join(", ", missing)}.");
+            ? $"{_advisor.ProviderDisplayName} API anahtarı bulundu. Bağlantı ilk soruda doğrulanacak. Ses bileşenleri hazır."
+            : $"{_advisor.ProviderDisplayName} API anahtarı bulundu. Bağlantı ilk soruda doğrulanacak. Yazılı soru sorabilirsin. Eksik: {string.Join(", ", missing)}.");
     }
 
     private async Task<T> MeasureAsync<T>(string stage, Func<Task<T>> action)

@@ -19,7 +19,9 @@ public sealed record InGameAdvisorStatusResponse(
     bool IsDemo,
     string ConnectionStatus,
     string PrivacyNoticeTr,
-    long HistoryVersion = 0);
+    long HistoryVersion = 0,
+    string RoutingMode = AdvisorRoutingModes.Auto,
+    string RoutingModeLabelTr = "Otomatik");
 
 public sealed record InGameAdvisorAskResponse(
     bool Succeeded,
@@ -33,7 +35,12 @@ public sealed record InGameAdvisorAskResponse(
     string PrivacyNoticeTr,
     string? InteractionId = null,
     long HistoryVersion = 0,
-    string? ResolutionSummaryTr = null);
+    string? ResolutionSummaryTr = null,
+    string? ModelLabelTr = null,
+    bool UsedFallback = false,
+    string? IntentType = null,
+    string? ThinkingLevel = null,
+    string? RoutingReason = null);
 
 public interface IInGameAdvisorService
 {
@@ -46,6 +53,12 @@ public interface IInGameAdvisorService
         string? interactionId = null,
         bool recordInHistory = true);
 
+    AdvisorRoutingMode GetRoutingMode();
+
+    AdvisorRoutingMode SetRoutingMode(AdvisorRoutingMode mode);
+
+    AdvisorUsageReport? GetUsageReport();
+
     void ClearHistory();
 }
 
@@ -53,8 +66,8 @@ public interface IInGameAdvisorService
 /// Companion backend orchestrator for Bannerlord's native in-game Gauntlet overlay.
 /// Reuses the single <see cref="IAdvisorContextService"/> (and thus the single SnapshotStore
 /// and SharedGameDataRepositoryProvider) and the shared <see cref="IAdvisorProvider"/>
-/// (<see cref="GeminiHeliumAdvisor"/>), recording typed interactions in the unified
-/// <see cref="IConversationHistoryStore"/> with correlated interaction IDs.
+/// (<see cref="CalradiaAI.Advisor.Routing.AdvisorModelRouter"/> in production), recording typed
+/// interactions in the unified <see cref="IConversationHistoryStore"/> with correlated interaction IDs.
 /// </summary>
 public sealed class InGameAdvisorService : IInGameAdvisorService
 {
@@ -81,11 +94,17 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
         var isReady = true;
         string statusMessageTr;
 
+        var multiProvider = _provider as IMultiModelAdvisorProvider;
+        var activeMode = multiProvider?.RoutingMode ?? AdvisorRoutingMode.Auto;
+        var activeModeLabelTr = multiProvider?.RoutingModeLabelTr ?? AdvisorRoutingModes.ToDisplayLabelTr(activeMode);
+
         try
         {
             // Local validation only — never sends a remote Gemini API request or spends quota.
             await _provider.CheckAsync(cancellationToken).ConfigureAwait(false);
-            statusMessageTr = "Gemini Helium API anahtarı bulundu. Bağlantı ilk soruda doğrulanacak.";
+            statusMessageTr = multiProvider is not null
+                ? $"API anahtarı bulundu ({multiProvider.ActiveModelsSummaryTr} · Mod: {activeModeLabelTr}). Bağlantı ilk soruda doğrulanacak."
+                : $"{_provider.ProviderDisplayName} API anahtarı bulundu. Bağlantı ilk soruda doğrulanacak.";
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -115,7 +134,9 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
             IsDemo: envelope.Campaign.IsDemo,
             ConnectionStatus: envelope.Campaign.ConnectionStatus,
             PrivacyNoticeTr: GeminiAdvisorOptions.FreeTierPrivacyDisclosureTr,
-            HistoryVersion: _historyStore?.Version ?? 0);
+            HistoryVersion: _historyStore?.Version ?? 0,
+            RoutingMode: activeMode.ToString(),
+            RoutingModeLabelTr: activeModeLabelTr);
     }
 
     public async Task<InGameAdvisorAskResponse> AskAsync(
@@ -167,18 +188,70 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
         await _requestGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var answer = await _provider.AskAsync(
-                question!,
-                screenshot: null,
-                context: contextEnvelope,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
+            string answer;
+            string resolvedModelName = _provider.ModelName;
+            string? resolvedModelLabelTr = null;
+            bool usedFallback = false;
+            string? intentType = null;
+            string? thinkingLevel = null;
+            string? routingReason = null;
 
-            watch.Stop();
-            _logger.LogInformation(
-                "[Interaction:{InteractionId}] Advisor completed | Succeeded=true | ElapsedMs={ElapsedMs} | ResponseChars={ResponseChars}",
-                effectiveId,
-                watch.ElapsedMilliseconds,
-                answer?.Length ?? 0);
+            if (_provider is IMultiModelAdvisorProvider multiProvider)
+            {
+                var execution = await multiProvider.AskDetailedAsync(
+                    question!,
+                    screenshot: null,
+                    context: contextEnvelope,
+                    interactionId: effectiveId,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+
+                watch.Stop();
+                answer = execution.Answer;
+                resolvedModelName = execution.ModelId;
+                resolvedModelLabelTr = execution.ModelDisplayLabelTr;
+                usedFallback = execution.UsedFallback;
+                intentType = execution.IntentClassification.IntentType.ToString();
+                thinkingLevel = execution.ThinkingLevel;
+                routingReason = execution.RoutingReason;
+
+                _logger.LogInformation(
+                    "[Interaction:{InteractionId}] Advisor completed | Succeeded=true | Model={ModelId} | Label={ModelLabelTr} | Thinking={ThinkingLevel} | Intent={IntentType} | Sources=Static:{ReqStatic}/Live:{ReqLive}/Multi:{ReqMulti} | Complexity={Complexity} | Confidence={Confidence:F2} | Fallback={UsedFallback} | FallbackFrom={FallbackFrom} | PromptTokens={PromptTokens} | OutputTokens={OutputTokens} | ThoughtTokens={ThoughtTokens} | TotalTokens={TotalTokens} | ElapsedMs={ElapsedMs} | ResponseChars={ResponseChars} | Reason={RoutingReason}",
+                    effectiveId,
+                    execution.ModelId,
+                    execution.ModelDisplayLabelTr,
+                    execution.ThinkingLevel,
+                    execution.IntentClassification.IntentType,
+                    execution.IntentClassification.RequiresStaticGameData,
+                    execution.IntentClassification.RequiresLiveCampaignData,
+                    execution.IntentClassification.RequiresMultiSourceReasoning,
+                    execution.IntentClassification.ConversationComplexity,
+                    execution.IntentClassification.ClassificationConfidence,
+                    execution.UsedFallback,
+                    execution.FallbackFromModelId ?? "-",
+                    execution.Usage?.PromptTokenCount?.ToString() ?? "unknown",
+                    execution.Usage?.CandidatesTokenCount?.ToString() ?? "unknown",
+                    execution.Usage?.ThoughtsTokenCount?.ToString() ?? "unknown",
+                    execution.Usage?.TotalTokenCount?.ToString() ?? "unknown",
+                    watch.ElapsedMilliseconds,
+                    answer?.Length ?? 0,
+                    execution.RoutingReason);
+            }
+            else
+            {
+                answer = await _provider.AskAsync(
+                    question!,
+                    screenshot: null,
+                    context: contextEnvelope,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+
+                watch.Stop();
+                _logger.LogInformation(
+                    "[Interaction:{InteractionId}] Advisor completed | Succeeded=true | Model={ModelId} | ElapsedMs={ElapsedMs} | ResponseChars={ResponseChars}",
+                    effectiveId,
+                    resolvedModelName,
+                    watch.ElapsedMilliseconds,
+                    answer?.Length ?? 0);
+            }
 
             if (recordInHistory)
             {
@@ -189,7 +262,9 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
                     assistantResponse: answer,
                     contextStatusLabelTr: contextPresentation.LabelTr,
                     elapsedMilliseconds: watch.ElapsedMilliseconds,
-                    resolutionSummaryTr: resolutionSummaryTr);
+                    resolutionSummaryTr: resolutionSummaryTr,
+                    modelLabelTr: resolvedModelLabelTr,
+                    usedFallback: usedFallback);
             }
 
             return new InGameAdvisorAskResponse(
@@ -197,14 +272,19 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
                 Answer: answer,
                 ErrorMessageTr: null,
                 ProviderName: _provider.ProviderDisplayName,
-                ModelName: _provider.ModelName,
+                ModelName: resolvedModelName,
                 ContextStatusLabelTr: contextPresentation.LabelTr,
                 ContextStatusKind: contextPresentation.Kind.ToString(),
                 ElapsedMilliseconds: watch.ElapsedMilliseconds,
                 PrivacyNoticeTr: GeminiAdvisorOptions.FreeTierPrivacyDisclosureTr,
                 InteractionId: effectiveId,
                 HistoryVersion: _historyStore?.Version ?? 0,
-                ResolutionSummaryTr: resolutionSummaryTr);
+                ResolutionSummaryTr: resolutionSummaryTr,
+                ModelLabelTr: resolvedModelLabelTr,
+                UsedFallback: usedFallback,
+                IntentType: intentType,
+                ThinkingLevel: thinkingLevel,
+                RoutingReason: routingReason);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -296,6 +376,35 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
         {
             _requestGate.Release();
         }
+    }
+
+    public AdvisorRoutingMode GetRoutingMode()
+    {
+        return _provider is IMultiModelAdvisorProvider multi
+            ? multi.RoutingMode
+            : AdvisorRoutingMode.Auto;
+    }
+
+    public AdvisorRoutingMode SetRoutingMode(AdvisorRoutingMode mode)
+    {
+        if (_provider is IMultiModelAdvisorProvider multi)
+        {
+            multi.RoutingMode = mode;
+            _logger.LogInformation(
+                "Advisor routing mode updated | RoutingMode={RoutingMode} | ActiveModels={ActiveModels}",
+                mode,
+                multi.ActiveModelsSummaryTr);
+            return multi.RoutingMode;
+        }
+
+        return AdvisorRoutingMode.Auto;
+    }
+
+    public AdvisorUsageReport? GetUsageReport()
+    {
+        return _provider is IMultiModelAdvisorProvider multi
+            ? multi.GetUsageReport()
+            : null;
     }
 
     public void ClearHistory()

@@ -165,12 +165,30 @@ namespace CalradiaAI.GameBridge
                     () => _getConfig().DefaultUseCampaignContext,
                     val => _applyConfig(_getConfig().WithUpdates(defaultUseCampaignContext: val), false));
 
+                var advisorModeLabels = AdvisorOverlayConfig.OrderedAdvisorRoutingLabelsTr;
+                var initialAdvisorIdx = FindIndexIgnoreCase(advisorModeLabels, _getConfig().FormatAdvisorRoutingModeLabelTr());
+                var advisorModeDropdown = CreateDropdown(dropdownOpenType, advisorModeLabels, initialAdvisorIdx);
+                AddDropdownSetting(group, mcmAssembly, proxyRefOpenType, dropdownOpenType,
+                    "calradia_advisor_mode", "Danışman Modu",
+                    "Otomatik (Gemma 4 26B + Flash-Lite), yalnızca Gemma 4 26B veya yalnızca Flash-Lite seçer.", 3,
+                    initialAdvisorIdx,
+                    () => advisorModeDropdown,
+                    dd =>
+                    {
+                        var selectedLabel = GetDropdownSelectedValue(dd);
+                        if (!string.IsNullOrWhiteSpace(selectedLabel))
+                        {
+                            var canonical = AdvisorOverlayConfig.NormalizeAdvisorRoutingMode(selectedLabel);
+                            _applyConfig(_getConfig().WithUpdates(advisorRoutingMode: canonical), false);
+                        }
+                    });
+
                 var pttKeys = AdvisorOverlayConfig.OrderedPushToTalkKeyChoices;
                 var initialPttIdx = FindIndexIgnoreCase(pttKeys, _getConfig().PushToTalkKeyName);
                 var pttDropdown = CreateDropdown(dropdownOpenType, pttKeys, initialPttIdx);
                 AddDropdownSetting(group, mcmAssembly, proxyRefOpenType, dropdownOpenType,
                     "calradia_ptt_key", "Bas-Konuş Tuşu",
-                    "Konuşmak için basılı tutulacak tuş (varsayılan: F8). Panel tuşu (F10) ile çakışmaz.", 3,
+                    "Konuşmak için basılı tutulacak tuş (varsayılan: F8). Panel tuşu (F10) ile çakışmaz.", 4,
                     initialPttIdx,
                     () => pttDropdown,
                     dd =>
@@ -183,22 +201,22 @@ namespace CalradiaAI.GameBridge
                     });
 
                 AddBoolSetting(group, mcmAssembly, proxyRefOpenType, "calradia_ptt_alt", "Bas-Konuş İçin Alt Tuşu Gerekli",
-                    "Etkinse bas-konuş için Alt + seçili tuş gerekir.", 4,
+                    "Etkinse bas-konuş için Alt + seçili tuş gerekir.", 5,
                     () => _getConfig().PushToTalkRequireAlt,
                     val => _applyConfig(_getConfig().WithUpdates(pushToTalkRequireAlt: val), false));
 
                 AddBoolSetting(group, mcmAssembly, proxyRefOpenType, "calradia_ptt_ctrl", "Bas-Konuş İçin Ctrl Tuşu Gerekli",
-                    "Etkinse bas-konuş için Ctrl + seçili tuş gerekir.", 5,
+                    "Etkinse bas-konuş için Ctrl + seçili tuş gerekir.", 6,
                     () => _getConfig().PushToTalkRequireControl,
                     val => _applyConfig(_getConfig().WithUpdates(pushToTalkRequireControl: val), false));
 
                 AddBoolSetting(group, mcmAssembly, proxyRefOpenType, "calradia_ptt_shift", "Bas-Konuş İçin Shift Tuşu Gerekli",
-                    "Etkinse bas-konuş için Shift + seçili tuş gerekir.", 6,
+                    "Etkinse bas-konuş için Shift + seçili tuş gerekir.", 7,
                     () => _getConfig().PushToTalkRequireShift,
                     val => _applyConfig(_getConfig().WithUpdates(pushToTalkRequireShift: val), false));
 
                 AddIntegerSetting(group, mcmAssembly, proxyRefOpenType, "calradia_max_duration", "Azami Kayıt Süresi (sn)",
-                    "Tuş bırakma olayı kaçırılırsa kaydı güvenle durduran üst süre sınırı.", 7,
+                    "Tuş bırakma olayı kaçırılırsa kaydı güvenle durduran üst süre sınırı.", 8,
                     AdvisorOverlayConfig.MinMaxRecordingSeconds,
                     AdvisorOverlayConfig.MaxAllowedRecordingSeconds,
                     () => _getConfig().MaxRecordingSeconds,

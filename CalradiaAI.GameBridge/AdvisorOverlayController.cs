@@ -110,6 +110,9 @@ namespace CalradiaAI.GameBridge
             {
                 try
                 {
+                    await _client.ApplyAdvisorConfigAsync(snapshot.AdvisorRoutingMode, CancellationToken.None)
+                        .ConfigureAwait(false);
+
                     if (snapshot.HasTechnicalOverrides || snapshot.MaxRecordingSeconds != AdvisorOverlayConfig.DefaultMaxRecordingSeconds)
                     {
                         await _client.ApplyVoiceConfigAsync(snapshot, resetPathsToDefaults: false, CancellationToken.None)
@@ -157,7 +160,8 @@ namespace CalradiaAI.GameBridge
             _state.ApplyConfigUpdate(_config);
             _viewModel?.SyncAllProperties();
 
-            _logger?.Info("Ayarlar güncellendi: PTT=" + _config.FormatPushToTalkShortcutLabel() +
+            _logger?.Info("Ayarlar güncellendi: Mod=" + _config.AdvisorRoutingMode +
+                          " | PTT=" + _config.FormatPushToTalkShortcutLabel() +
                           " | SesEtkin=" + _config.VoiceEnabled +
                           " | Piper=" + _config.VoiceOutputEnabled +
                           " | AzamiSüre=" + _config.MaxRecordingSeconds + "s");
@@ -165,6 +169,8 @@ namespace CalradiaAI.GameBridge
             var cfgSnapshot = _config;
             Task.Run(async () =>
             {
+                await _client.ApplyAdvisorConfigAsync(cfgSnapshot.AdvisorRoutingMode, CancellationToken.None)
+                    .ConfigureAwait(false);
                 var applyRes = await _client.ApplyVoiceConfigAsync(cfgSnapshot, resetPathsToDefaults, CancellationToken.None)
                     .ConfigureAwait(false);
                 var freshStatus = await _client.GetVoiceStatusAsync(CancellationToken.None).ConfigureAwait(false);

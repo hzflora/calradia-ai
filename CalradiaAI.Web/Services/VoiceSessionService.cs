@@ -1019,7 +1019,7 @@ public sealed class VoiceSessionService : IVoiceSessionService
             InGameAdvisorAskResponse advisorResult;
             try
             {
-                // Strictly text-only via shared InGameAdvisorService -> GeminiHeliumAdvisor.
+                // Strictly text-only via shared InGameAdvisorService -> dual-model AdvisorModelRouter.
                 // recordInHistory=false because this voice interaction already owns the single timeline entry for `id`.
                 advisorResult = await _advisorService.AskAsync(
                     transcript,
@@ -1117,7 +1117,9 @@ public sealed class VoiceSessionService : IVoiceSessionService
                 assistantResponse: rawAnswer,
                 contextStatusLabelTr: advisorResult.ContextStatusLabelTr,
                 elapsedMilliseconds: advisorElapsed,
-                resolutionSummaryTr: advisorResult.ResolutionSummaryTr);
+                resolutionSummaryTr: advisorResult.ResolutionSummaryTr,
+                modelLabelTr: advisorResult.ModelLabelTr,
+                usedFallback: advisorResult.UsedFallback);
 
             _logger.LogInformation(
                 "[Interaction:{InteractionId}] Response delivered | ResponseChars={ResponseChars} | HistoryVersion={HistoryVersion}",

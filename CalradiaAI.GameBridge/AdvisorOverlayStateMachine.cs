@@ -22,6 +22,7 @@ namespace CalradiaAI.GameBridge
 
         private string _toggleShortcutLabel;
         private string _pttShortcutLabel;
+        private string _advisorModeSummary;
         private bool _isTextAskBusy;
         private bool _isVoiceBusy;
         private bool _isVoiceRecording;
@@ -63,6 +64,7 @@ namespace CalradiaAI.GameBridge
             var effectiveConfig = config ?? new AdvisorOverlayConfig();
             _toggleShortcutLabel = effectiveConfig.FormatShortcutLabel();
             _pttShortcutLabel = effectiveConfig.FormatPushToTalkShortcutLabel();
+            _advisorModeSummary = FormatAdvisorModeBanner(effectiveConfig.AdvisorRoutingMode);
 
             TitleText = "CALRADIA AI — SEFER DANIŞMANI (" + ModIdentity.VersionTag + ")";
             VoiceEnabled = effectiveConfig.VoiceEnabled;
@@ -133,17 +135,24 @@ namespace CalradiaAI.GameBridge
                 var e = entries[i];
                 var sourceTag = string.IsNullOrWhiteSpace(e.Source) ? "Yazılı" : e.Source;
                 var stageBadge = FormatStageBadge(e);
+                var hasModelBadge = !string.IsNullOrWhiteSpace(e.ModelLabelTr);
+                var isCompleted = string.Equals(e.Stage, "Completed", StringComparison.OrdinalIgnoreCase);
 
                 sb.Append('[');
                 sb.Append(sourceTag);
-                if (!string.IsNullOrWhiteSpace(stageBadge))
+                if (hasModelBadge)
+                {
+                    sb.Append(" · ");
+                    sb.Append(e.ModelLabelTr);
+                }
+
+                if (!string.IsNullOrWhiteSpace(stageBadge) && !(isCompleted && hasModelBadge))
                 {
                     sb.Append(" · ");
                     sb.Append(stageBadge);
                 }
 
-                if (e.ElapsedMilliseconds > 0 &&
-                    string.Equals(e.Stage, "Completed", StringComparison.OrdinalIgnoreCase))
+                if (e.ElapsedMilliseconds > 0 && isCompleted)
                 {
                     var sec = e.ElapsedMilliseconds / 1000.0;
                     sb.Append(" · ");
@@ -209,6 +218,7 @@ namespace CalradiaAI.GameBridge
 
             _toggleShortcutLabel = config.FormatShortcutLabel();
             _pttShortcutLabel = config.FormatPushToTalkShortcutLabel();
+            _advisorModeSummary = FormatAdvisorModeBanner(config.AdvisorRoutingMode);
             VoiceEnabled = config.VoiceEnabled;
             RebuildShortcutLabels();
 
@@ -326,8 +336,8 @@ namespace CalradiaAI.GameBridge
             _isTextAskBusy = true;
             normalizedQuestion = trimmed;
             ProgressStatusText = useCampaignContext
-                ? "Canlı kampanya bağlamı alınıyor ve Gemini Helium'a gönderiliyor…"
-                : "Soru Gemini Helium'a gönderiliyor…";
+                ? "Canlı kampanya bağlamı alınıyor ve danışmana gönderiliyor…"
+                : "Soru danışmana gönderiliyor…";
             return true;
         }
 
@@ -366,7 +376,10 @@ namespace CalradiaAI.GameBridge
             }
 
             var seconds = result.ElapsedMilliseconds / 1000.0;
-            ProgressStatusText = "Gemini Helium yanıtı alındı (" +
+            var modelPrefix = string.IsNullOrWhiteSpace(result.ModelLabelTr)
+                ? "Danışman"
+                : result.ModelLabelTr;
+            ProgressStatusText = modelPrefix + " yanıtı alındı (" +
                                  seconds.ToString("F2", CultureInfo.InvariantCulture) + " sn).";
 
             if (!_hasServerHistory)
@@ -602,11 +615,27 @@ namespace CalradiaAI.GameBridge
 
         private void RebuildShortcutLabels()
         {
-            SubtitleText = "Gemini Helium · Panel: " + _toggleShortcutLabel +
+            SubtitleText = _advisorModeSummary + " · Panel: " + _toggleShortcutLabel +
                            " · Bas-konuş: " + _pttShortcutLabel + " · Kapat: ESC";
             PushToTalkHintText = VoiceEnabled
                 ? "Bas-konuş: " + _pttShortcutLabel + " basılı tut · Bırakınca sor"
                 : "Sesli etkileşim Ayarlar'dan devre dışı bırakıldı";
+        }
+
+        private static string FormatAdvisorModeBanner(string routingMode)
+        {
+            var normalized = AdvisorOverlayConfig.NormalizeAdvisorRoutingMode(routingMode);
+            if (string.Equals(normalized, "Gemma26BOnly", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Gemma 4 26B";
+            }
+
+            if (string.Equals(normalized, "FlashLiteOnly", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Flash-Lite";
+            }
+
+            return "Gemma 4 26B + Flash-Lite";
         }
 
         private void RenderVoiceAnswerIfNew(CompanionVoiceStatusResult status)

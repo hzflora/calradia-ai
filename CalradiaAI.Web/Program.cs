@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using CalradiaAI.Advisor.Models;
 using CalradiaAI.Advisor.Providers;
+using CalradiaAI.Advisor.Routing;
 using CalradiaAI.Contracts;
 using CalradiaAI.Speech;
 using CalradiaAI.Web.Hubs;
@@ -97,7 +98,7 @@ public static class WebDashboardApp
         }
         else
         {
-            builder.Services.AddSingleton<IAdvisorProvider>(_ => new GeminiHeliumAdvisor(new GeminiAdvisorOptions()));
+            builder.Services.AddSingleton<IAdvisorProvider>(_ => new AdvisorModelRouter());
         }
         builder.Services.AddSingleton<IConversationHistoryStore, ConversationHistoryStore>();
         builder.Services.AddSingleton<IInGameAdvisorService, InGameAdvisorService>();
@@ -492,6 +493,82 @@ public static class WebDashboardApp
         {
             httpContext.Response.Headers.CacheControl = "no-store";
             return Results.Ok(historyStore.GetSnapshot());
+        });
+
+        app.MapPost("/api/advisor/config", async (
+            HttpContext httpContext,
+            IInGameAdvisorService inGameAdvisorService,
+            CancellationToken cancellationToken) =>
+        {
+            httpContext.Response.Headers.CacheControl = "no-store";
+            var (payload, tooLarge) = await ReadBoundedBodyAsync(httpContext.Request.Body, 2048, cancellationToken);
+            if (tooLarge)
+            {
+                return Results.Json(
+                    new { accepted = false, errorMessageTr = "Yapılandırma isteği çok büyük." },
+                    statusCode: StatusCodes.Status413PayloadTooLarge);
+            }
+
+            if (payload.Length == 0)
+            {
+                return Results.BadRequest(new { accepted = false, errorMessageTr = "Yapılandırma gövdesi boş olamaz." });
+            }
+
+            string? rawMode;
+            try
+            {
+                using var doc = JsonDocument.Parse(payload);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+                    !doc.RootElement.TryGetProperty("routingMode", out var modeProp) ||
+                    modeProp.ValueKind != JsonValueKind.String)
+                {
+                    return Results.BadRequest(new { accepted = false, errorMessageTr = "Geçerli bir routingMode değeri gereklidir." });
+                }
+
+                rawMode = modeProp.GetString()?.Trim();
+            }
+            catch (JsonException)
+            {
+                return Results.BadRequest(new { accepted = false, errorMessageTr = "JSON yapılandırması okunamadı." });
+            }
+
+            if (string.IsNullOrWhiteSpace(rawMode) ||
+                (!string.Equals(rawMode, AdvisorRoutingModes.Auto, StringComparison.OrdinalIgnoreCase) &&
+                 !string.Equals(rawMode, AdvisorRoutingModes.Gemma26BOnly, StringComparison.OrdinalIgnoreCase) &&
+                 !string.Equals(rawMode, AdvisorRoutingModes.FlashLiteOnly, StringComparison.OrdinalIgnoreCase)))
+            {
+                return Results.BadRequest(new
+                {
+                    accepted = false,
+                    errorMessageTr = "Desteklenmeyen danışman modu. İzin verilen değerler: Auto, Gemma26BOnly, FlashLiteOnly."
+                });
+            }
+
+            var parsed = AdvisorRoutingModes.ParseOrDefault(rawMode, AdvisorRoutingMode.Auto);
+            var applied = inGameAdvisorService.SetRoutingMode(parsed);
+            return Results.Ok(new
+            {
+                accepted = true,
+                routingMode = applied.ToString(),
+                routingModeLabelTr = AdvisorRoutingModes.ToDisplayLabelTr(applied)
+            });
+        });
+
+        app.MapGet("/api/advisor/usage", (
+            HttpContext httpContext,
+            IInGameAdvisorService inGameAdvisorService) =>
+        {
+            httpContext.Response.Headers.CacheControl = "no-store";
+            var report = inGameAdvisorService.GetUsageReport();
+            if (report is null)
+            {
+                return Results.Ok(new AdvisorUsageReport(
+                    GeneratedAtUtc: DateTimeOffset.UtcNow,
+                    IsLocalApplicationEstimate: true,
+                    EstimateNoticeTr: AdvisorUsageTracker.LocalEstimateNoticeTr,
+                    Models: Array.Empty<ModelUsageCounterSnapshot>()));
+            }
+            return Results.Ok(report);
         });
 
         app.MapPost("/api/advisor/clear-history", (

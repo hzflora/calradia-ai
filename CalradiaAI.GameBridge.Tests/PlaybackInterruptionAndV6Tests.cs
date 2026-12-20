@@ -305,11 +305,15 @@ internal static class PlaybackInterruptionAndV6Tests
     private sealed class FakeInGameAdvisor : IInGameAdvisorService
     {
         private readonly string _answer;
+        private CalradiaAI.Advisor.Providers.AdvisorRoutingMode _mode = CalradiaAI.Advisor.Providers.AdvisorRoutingMode.Auto;
         public FakeInGameAdvisor(string answer) => _answer = answer;
         public Task<InGameAdvisorStatusResponse> GetStatusAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(new InGameAdvisorStatusResponse(true, "Fake", "fake", "ok", "ok", "Live", true, false, false, "connected", "notice"));
         public Task<InGameAdvisorAskResponse> AskAsync(string question, bool useCampaignContext, CancellationToken cancellationToken = default, string interactionId = null, bool recordInHistory = true) =>
-            Task.FromResult(new InGameAdvisorAskResponse(true, _answer, null, "Fake", "fake", "ok", "Live", 120, "notice", interactionId, 1, "Tespit edilen birlik: Vlandiya Öncüsü (vlandian_vanguard)"));
+            Task.FromResult(new InGameAdvisorAskResponse(true, _answer, null, "Fake", "fake", "ok", "Live", 120, "notice", interactionId, 1, "Tespit edilen birlik: Vlandiya Öncüsü (vlandian_vanguard)", "Gemma 4 26B", false));
+        public CalradiaAI.Advisor.Providers.AdvisorRoutingMode GetRoutingMode() => _mode;
+        public CalradiaAI.Advisor.Providers.AdvisorRoutingMode SetRoutingMode(CalradiaAI.Advisor.Providers.AdvisorRoutingMode mode) => _mode = mode;
+        public CalradiaAI.Advisor.Providers.AdvisorUsageReport GetUsageReport() => null;
         public void ClearHistory() { }
     }
 

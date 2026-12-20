@@ -35,7 +35,9 @@ public sealed record ConversationEntry(
     long ElapsedMilliseconds,
     DateTimeOffset StartedAtUtc,
     DateTimeOffset UpdatedAtUtc,
-    string? ResolutionSummaryTr = null)
+    string? ResolutionSummaryTr = null,
+    string? ModelLabelTr = null,
+    bool UsedFallback = false)
 {
     public bool IsActive => ConversationStage.IsActive(Stage);
 }
@@ -68,7 +70,9 @@ public interface IConversationHistoryStore
         string? ttsWarningTr = null,
         string? contextStatusLabelTr = null,
         long? elapsedMilliseconds = null,
-        string? resolutionSummaryTr = null);
+        string? resolutionSummaryTr = null,
+        string? modelLabelTr = null,
+        bool? usedFallback = null);
 
     /// <summary>
     /// Clears completed, failed, and cancelled history entries while preserving any active
@@ -174,7 +178,9 @@ public sealed class ConversationHistoryStore : IConversationHistoryStore
         string? ttsWarningTr = null,
         string? contextStatusLabelTr = null,
         long? elapsedMilliseconds = null,
-        string? resolutionSummaryTr = null)
+        string? resolutionSummaryTr = null,
+        string? modelLabelTr = null,
+        bool? usedFallback = null)
     {
         if (string.IsNullOrWhiteSpace(interactionId))
         {
@@ -203,6 +209,8 @@ public sealed class ConversationHistoryStore : IConversationHistoryStore
                 ContextStatusLabelTr = contextStatusLabelTr ?? current.ContextStatusLabelTr,
                 ElapsedMilliseconds = elapsedMilliseconds ?? current.ElapsedMilliseconds,
                 ResolutionSummaryTr = resolutionSummaryTr ?? current.ResolutionSummaryTr,
+                ModelLabelTr = modelLabelTr ?? current.ModelLabelTr,
+                UsedFallback = usedFallback ?? current.UsedFallback,
                 UpdatedAtUtc = now
             };
 
