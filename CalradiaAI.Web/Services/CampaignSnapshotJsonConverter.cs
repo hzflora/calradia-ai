@@ -81,6 +81,117 @@ public sealed class CampaignSnapshotJsonConverter : JsonConverter<CampaignSnapsh
             }
         }
 
+        if (value.SchemaVersion >= SnapshotConstants.SchemaVersionV6)
+        {
+            writer.WritePropertyName("worldContext");
+            if (value.WorldContext is null)
+            {
+                writer.WriteNullValue();
+            }
+            else
+            {
+                WriteWorldContext(writer, value.WorldContext);
+            }
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void WriteWorldContext(Utf8JsonWriter writer, WorldContextSnapshot world)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("captureStatus", WorldContextCaptureStatuses.ToWireString(world.CaptureStatus));
+        WriteNullableString(writer, "playerFactionId", world.PlayerFactionId);
+        WriteNullableString(writer, "playerFactionName", world.PlayerFactionName);
+        WriteNullableFloat(writer, "playerPartyStrength", world.PlayerPartyStrength);
+        WriteNullableInt(writer, "playerHealthyTroopCount", world.PlayerHealthyTroopCount);
+        WriteNullableString(writer, "currentSettlementId", world.CurrentSettlementId);
+        WriteNullableString(writer, "currentSettlementName", world.CurrentSettlementName);
+
+        writer.WritePropertyName("attachedArmy");
+        if (world.AttachedArmy is null)
+        {
+            writer.WriteNullValue();
+        }
+        else
+        {
+            var army = world.AttachedArmy;
+            writer.WriteStartObject();
+            WriteNullableString(writer, "armyName", army.ArmyName);
+            WriteNullableString(writer, "leaderName", army.LeaderName);
+            writer.WriteNumber("partyCount", army.PartyCount);
+            writer.WriteNumber("totalManCount", army.TotalManCount);
+            writer.WriteNumber("totalHealthyMembers", army.TotalHealthyMembers);
+            WriteNullableFloat(writer, "totalStrength", army.TotalStrength);
+            writer.WriteBoolean("isPlayerLeader", army.IsPlayerLeader);
+            writer.WriteEndObject();
+        }
+
+        writer.WritePropertyName("settlements");
+        if (world.Settlements is null)
+        {
+            writer.WriteNullValue();
+        }
+        else
+        {
+            writer.WriteStartArray();
+            for (var i = 0; i < world.Settlements.Count; i++)
+            {
+                var s = world.Settlements[i];
+                if (s is null)
+                {
+                    writer.WriteNullValue();
+                    continue;
+                }
+
+                writer.WriteStartObject();
+                writer.WriteString("settlementId", s.SettlementId);
+                writer.WriteString("name", s.Name);
+                writer.WriteString("settlementType", s.SettlementType);
+                WriteNullableString(writer, "cultureId", s.CultureId);
+                WriteNullableString(writer, "ownerClanName", s.OwnerClanName);
+                WriteNullableString(writer, "ownerFactionId", s.OwnerFactionId);
+                WriteNullableString(writer, "ownerFactionName", s.OwnerFactionName);
+                WriteNullableBool(writer, "isAtWarWithPlayer", s.IsAtWarWithPlayer);
+                writer.WriteBoolean("isPlayerOwned", s.IsPlayerOwned);
+                WriteNullableInt(writer, "garrisonCount", s.GarrisonCount);
+                WriteNullableInt(writer, "garrisonWoundedCount", s.GarrisonWoundedCount);
+                WriteNullableFloat(writer, "garrisonStrength", s.GarrisonStrength);
+                WriteNullableInt(writer, "militiaCount", s.MilitiaCount);
+                WriteNullableFloat(writer, "militiaStrength", s.MilitiaStrength);
+                WriteNullableInt(writer, "stationedLordPartyCount", s.StationedLordPartyCount);
+                WriteNullableInt(writer, "stationedLordTroopCount", s.StationedLordTroopCount);
+                WriteNullableFloat(writer, "stationedLordStrength", s.StationedLordStrength);
+                WriteNullableInt(writer, "wallLevel", s.WallLevel);
+                WriteNullableFloat(writer, "foodStocks", s.FoodStocks);
+                writer.WriteBoolean("isUnderSiege", s.IsUnderSiege);
+                WriteNullableInt(writer, "siegeAttackerCount", s.SiegeAttackerCount);
+                WriteNullableInt(writer, "siegeDefenderCount", s.SiegeDefenderCount);
+                WriteNullableFloat(writer, "siegeAttackerStrength", s.SiegeAttackerStrength);
+                WriteNullableFloat(writer, "siegeDefenderStrength", s.SiegeDefenderStrength);
+                WriteNullableInt(writer, "attackerSiegeEnginesCount", s.AttackerSiegeEnginesCount);
+                WriteNullableInt(writer, "defenderSiegeEnginesCount", s.DefenderSiegeEnginesCount);
+                WriteNullableBool(writer, "isPlayerSiege", s.IsPlayerSiege);
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+        }
+
+        writer.WritePropertyName("diagnosticCodes");
+        if (world.DiagnosticCodes is null)
+        {
+            writer.WriteNullValue();
+        }
+        else
+        {
+            writer.WriteStartArray();
+            for (var i = 0; i < world.DiagnosticCodes.Count; i++)
+            {
+                writer.WriteStringValue(world.DiagnosticCodes[i]);
+            }
+            writer.WriteEndArray();
+        }
+
         writer.WriteEndObject();
     }
 
@@ -214,6 +325,20 @@ public sealed class CampaignSnapshotJsonConverter : JsonConverter<CampaignSnapsh
         {
             writer.WriteString(name, value);
         }
+    }
+
+    private static void WriteNullableBool(Utf8JsonWriter writer, string name, bool? value)
+    {
+        if (value.HasValue) writer.WriteBoolean(name, value.Value);
+        else writer.WriteNull(name);
+    }
+
+    private static void WriteNullableFloat(Utf8JsonWriter writer, string name, float? value)
+    {
+        if (value.HasValue && !float.IsNaN(value.Value) && !float.IsInfinity(value.Value))
+            writer.WriteNumber(name, Math.Round(value.Value, 1));
+        else
+            writer.WriteNull(name);
     }
 
     private static void WriteNullableInt(Utf8JsonWriter writer, string name, int? value)

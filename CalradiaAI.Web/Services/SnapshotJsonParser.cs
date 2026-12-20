@@ -39,6 +39,67 @@ public static partial class SnapshotJsonParser
         "prisonerRoster"
     };
 
+    private static readonly HashSet<string> AllowedV6Properties = new(AllowedV3Properties, StringComparer.Ordinal)
+    {
+        "worldContext"
+    };
+
+    private static readonly HashSet<string> AllowedWorldContextProperties = new(StringComparer.Ordinal)
+    {
+        "captureStatus",
+        "playerFactionId",
+        "playerFactionName",
+        "playerPartyStrength",
+        "playerHealthyTroopCount",
+        "currentSettlementId",
+        "currentSettlementName",
+        "attachedArmy",
+        "settlements",
+        "diagnosticCodes"
+    };
+
+    private static readonly HashSet<string> AllowedAttachedArmyProperties = new(StringComparer.Ordinal)
+    {
+        "armyName",
+        "leaderName",
+        "partyCount",
+        "totalManCount",
+        "totalHealthyMembers",
+        "totalStrength",
+        "isPlayerLeader"
+    };
+
+    private static readonly HashSet<string> AllowedSettlementStatusProperties = new(StringComparer.Ordinal)
+    {
+        "settlementId",
+        "name",
+        "settlementType",
+        "cultureId",
+        "ownerClanName",
+        "ownerFactionId",
+        "ownerFactionName",
+        "isAtWarWithPlayer",
+        "isPlayerOwned",
+        "garrisonCount",
+        "garrisonWoundedCount",
+        "garrisonStrength",
+        "militiaCount",
+        "militiaStrength",
+        "stationedLordPartyCount",
+        "stationedLordTroopCount",
+        "stationedLordStrength",
+        "wallLevel",
+        "foodStocks",
+        "isUnderSiege",
+        "siegeAttackerCount",
+        "siegeDefenderCount",
+        "siegeAttackerStrength",
+        "siegeDefenderStrength",
+        "attackerSiegeEnginesCount",
+        "defenderSiegeEnginesCount",
+        "isPlayerSiege"
+    };
+
     private static readonly HashSet<string> AllowedRosterProperties = new(StringComparer.Ordinal)
     {
         "captureStatus",
@@ -115,11 +176,11 @@ public static partial class SnapshotJsonParser
             return new SnapshotParseResult(null, ["Request body cannot be empty."]);
         }
 
-        if (utf8Json.Length > SnapshotConstants.MaxV5PayloadBytes)
+        if (utf8Json.Length > SnapshotConstants.MaxV6PayloadBytes)
         {
             return new SnapshotParseResult(
                 null,
-                [$"Request body cannot exceed {SnapshotConstants.MaxV5PayloadBytes} bytes."],
+                [$"Request body cannot exceed {SnapshotConstants.MaxV6PayloadBytes} bytes."],
                 PayloadTooLarge: true);
         }
 
@@ -167,7 +228,7 @@ public static partial class SnapshotJsonParser
             else if (!SnapshotConstants.IsSupportedSchemaVersion(schemaVersion))
             {
                 errors.Add(
-                    $"Unsupported schemaVersion: {schemaVersion}. Supported versions: {SnapshotConstants.SchemaVersionV1}, {SnapshotConstants.SchemaVersionV2}, {SnapshotConstants.SchemaVersionV3}, {SnapshotConstants.SchemaVersionV4}, {SnapshotConstants.SchemaVersionV5}.");
+                    $"Unsupported schemaVersion: {schemaVersion}. Supported versions: {SnapshotConstants.SchemaVersionV1}, {SnapshotConstants.SchemaVersionV2}, {SnapshotConstants.SchemaVersionV3}, {SnapshotConstants.SchemaVersionV4}, {SnapshotConstants.SchemaVersionV5}, {SnapshotConstants.SchemaVersionV6}.");
             }
             else
             {
@@ -183,6 +244,7 @@ public static partial class SnapshotJsonParser
 
             var allowedRoot = schemaVersion switch
             {
+                SnapshotConstants.SchemaVersionV6 => AllowedV6Properties,
                 SnapshotConstants.SchemaVersionV5 => AllowedV3Properties,
                 SnapshotConstants.SchemaVersionV4 => AllowedV3Properties,
                 SnapshotConstants.SchemaVersionV3 => AllowedV3Properties,
@@ -211,6 +273,7 @@ public static partial class SnapshotJsonParser
 
             PartyRosterSnapshot? roster = null;
             PrisonerRosterSnapshot? prisonerRoster = null;
+            WorldContextSnapshot? worldContext = null;
             if (schemaVersion >= SnapshotConstants.SchemaVersionV2 &&
                 SnapshotConstants.IsSupportedSchemaVersion(schemaVersion))
             {
@@ -221,6 +284,12 @@ public static partial class SnapshotJsonParser
                 SnapshotConstants.IsSupportedSchemaVersion(schemaVersion))
             {
                 prisonerRoster = ParsePrisonerRoster(properties, schemaVersion, errors);
+            }
+
+            if (schemaVersion >= SnapshotConstants.SchemaVersionV6 &&
+                SnapshotConstants.IsSupportedSchemaVersion(schemaVersion))
+            {
+                worldContext = ParseWorldContext(properties, schemaVersion, errors);
             }
 
             if (errors.Count > 0)
@@ -241,7 +310,8 @@ public static partial class SnapshotJsonParser
                 Gold = gold,
                 TroopCount = troopCount,
                 Roster = roster,
-                PrisonerRoster = prisonerRoster
+                PrisonerRoster = prisonerRoster,
+                WorldContext = worldContext
             };
 
             return new SnapshotParseResult(snapshot, Array.Empty<string>());
@@ -744,6 +814,322 @@ public static partial class SnapshotJsonParser
         }
 
         value = element.GetString();
+    }
+
+    private static WorldContextSnapshot? ParseWorldContext(
+        Dictionary<string, JsonElement> rootProperties,
+        int schemaVersion,
+        List<string> errors)
+    {
+        if (!rootProperties.TryGetValue("worldContext", out var worldElement))
+        {
+            errors.Add($"worldContext property is required for schemaVersion {schemaVersion}.");
+            return null;
+        }
+
+        if (worldElement.ValueKind != JsonValueKind.Object)
+        {
+            errors.Add("worldContext property must be a JSON object.");
+            return null;
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var props = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (var property in worldElement.EnumerateObject())
+        {
+            if (!seen.Add(property.Name))
+            {
+                errors.Add($"Duplicate JSON property in worldContext: '{property.Name}'.");
+                continue;
+            }
+
+            if (!AllowedWorldContextProperties.Contains(property.Name))
+            {
+                errors.Add($"Unknown JSON property in worldContext: '{property.Name}'.");
+                continue;
+            }
+
+            props[property.Name] = property.Value;
+        }
+
+        TryReadRequiredString(props, "captureStatus", errors, out var captureStatusRaw, "worldContext.captureStatus");
+        var captureStatus = WorldContextCaptureStatus.Unavailable;
+        if (!string.IsNullOrEmpty(captureStatusRaw) &&
+            !WorldContextCaptureStatuses.TryParseWireString(captureStatusRaw, out captureStatus))
+        {
+            errors.Add($"worldContext.captureStatus has an invalid value: '{captureStatusRaw}'.");
+        }
+
+        TryReadOptionalString(props, "playerFactionId", errors, out var playerFactionId, "worldContext.playerFactionId");
+        TryReadOptionalString(props, "playerFactionName", errors, out var playerFactionName, "worldContext.playerFactionName");
+        TryReadOptionalFloat(props, "playerPartyStrength", errors, out var playerPartyStrength, "worldContext.playerPartyStrength");
+        TryReadOptionalInt(props, "playerHealthyTroopCount", errors, out var playerHealthyTroopCount);
+        TryReadOptionalString(props, "currentSettlementId", errors, out var currentSettlementId, "worldContext.currentSettlementId");
+        TryReadOptionalString(props, "currentSettlementName", errors, out var currentSettlementName, "worldContext.currentSettlementName");
+
+        AttachedArmySnapshot? attachedArmy = null;
+        if (props.TryGetValue("attachedArmy", out var armyEl) && armyEl.ValueKind != JsonValueKind.Null)
+        {
+            attachedArmy = ParseAttachedArmy(armyEl, errors);
+        }
+
+        var settlements = ParseSettlements(props, errors);
+        var diagnosticCodes = ParseStringArrayProperty(props, "diagnosticCodes", "worldContext.diagnosticCodes", SnapshotConstants.MaxWorldContextDiagnosticCodes, errors);
+
+        return new WorldContextSnapshot
+        {
+            CaptureStatus = captureStatus,
+            PlayerFactionId = playerFactionId,
+            PlayerFactionName = playerFactionName,
+            PlayerPartyStrength = playerPartyStrength,
+            PlayerHealthyTroopCount = playerHealthyTroopCount,
+            CurrentSettlementId = currentSettlementId,
+            CurrentSettlementName = currentSettlementName,
+            AttachedArmy = attachedArmy,
+            Settlements = settlements,
+            DiagnosticCodes = diagnosticCodes
+        };
+    }
+
+    private static AttachedArmySnapshot? ParseAttachedArmy(JsonElement armyEl, List<string> errors)
+    {
+        if (armyEl.ValueKind != JsonValueKind.Object)
+        {
+            errors.Add("worldContext.attachedArmy must be a JSON object or null.");
+            return null;
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var props = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (var p in armyEl.EnumerateObject())
+        {
+            if (!seen.Add(p.Name))
+            {
+                errors.Add($"Duplicate JSON property in worldContext.attachedArmy: '{p.Name}'.");
+                continue;
+            }
+            if (!AllowedAttachedArmyProperties.Contains(p.Name))
+            {
+                errors.Add($"Unknown JSON property in worldContext.attachedArmy: '{p.Name}'.");
+                continue;
+            }
+            props[p.Name] = p.Value;
+        }
+
+        TryReadOptionalString(props, "armyName", errors, out var armyName, "worldContext.attachedArmy.armyName");
+        TryReadOptionalString(props, "leaderName", errors, out var leaderName, "worldContext.attachedArmy.leaderName");
+        TryReadRequiredInt(props, "partyCount", errors, out var partyCount, "worldContext.attachedArmy.partyCount");
+        TryReadRequiredInt(props, "totalManCount", errors, out var totalManCount, "worldContext.attachedArmy.totalManCount");
+        TryReadRequiredInt(props, "totalHealthyMembers", errors, out var totalHealthyMembers, "worldContext.attachedArmy.totalHealthyMembers");
+        TryReadOptionalFloat(props, "totalStrength", errors, out var totalStrength, "worldContext.attachedArmy.totalStrength");
+        TryReadRequiredBool(props, "isPlayerLeader", errors, out var isPlayerLeader, "worldContext.attachedArmy.isPlayerLeader");
+
+        return new AttachedArmySnapshot
+        {
+            ArmyName = armyName,
+            LeaderName = leaderName,
+            PartyCount = partyCount,
+            TotalManCount = totalManCount,
+            TotalHealthyMembers = totalHealthyMembers,
+            TotalStrength = totalStrength,
+            IsPlayerLeader = isPlayerLeader
+        };
+    }
+
+    private static IReadOnlyList<SettlementStatusSnapshot> ParseSettlements(
+        Dictionary<string, JsonElement> worldProps,
+        List<string> errors)
+    {
+        if (!worldProps.TryGetValue("settlements", out var arrEl))
+        {
+            errors.Add("worldContext.settlements is required.");
+            return Array.Empty<SettlementStatusSnapshot>();
+        }
+
+        if (arrEl.ValueKind != JsonValueKind.Array)
+        {
+            errors.Add("worldContext.settlements must be a JSON array.");
+            return Array.Empty<SettlementStatusSnapshot>();
+        }
+
+        var list = new List<SettlementStatusSnapshot>();
+        var idx = 0;
+        foreach (var item in arrEl.EnumerateArray())
+        {
+            var path = $"worldContext.settlements[{idx}]";
+            idx++;
+            if (list.Count >= SnapshotConstants.MaxSettlementEntries)
+            {
+                errors.Add($"worldContext.settlements cannot contain more than {SnapshotConstants.MaxSettlementEntries} entries.");
+                break;
+            }
+
+            if (item.ValueKind != JsonValueKind.Object)
+            {
+                errors.Add($"{path} must be a JSON object.");
+                continue;
+            }
+
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var props = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+            foreach (var p in item.EnumerateObject())
+            {
+                if (!seen.Add(p.Name))
+                {
+                    errors.Add($"Duplicate JSON property in {path}: '{p.Name}'.");
+                    continue;
+                }
+                if (!AllowedSettlementStatusProperties.Contains(p.Name))
+                {
+                    errors.Add($"Unknown JSON property in {path}: '{p.Name}'.");
+                    continue;
+                }
+                props[p.Name] = p.Value;
+            }
+
+            TryReadRequiredString(props, "settlementId", errors, out var settlementId, $"{path}.settlementId");
+            TryReadRequiredString(props, "name", errors, out var name, $"{path}.name");
+            TryReadRequiredString(props, "settlementType", errors, out var settlementType, $"{path}.settlementType");
+            TryReadOptionalString(props, "cultureId", errors, out var cultureId, $"{path}.cultureId");
+            TryReadOptionalString(props, "ownerClanName", errors, out var ownerClanName, $"{path}.ownerClanName");
+            TryReadOptionalString(props, "ownerFactionId", errors, out var ownerFactionId, $"{path}.ownerFactionId");
+            TryReadOptionalString(props, "ownerFactionName", errors, out var ownerFactionName, $"{path}.ownerFactionName");
+            TryReadOptionalBool(props, "isAtWarWithPlayer", errors, out var isAtWar, $"{path}.isAtWarWithPlayer");
+            TryReadRequiredBool(props, "isPlayerOwned", errors, out var isPlayerOwned, $"{path}.isPlayerOwned");
+            TryReadOptionalInt(props, "garrisonCount", errors, out var garrisonCount);
+            TryReadOptionalInt(props, "garrisonWoundedCount", errors, out var garrisonWoundedCount);
+            TryReadOptionalFloat(props, "garrisonStrength", errors, out var garrisonStrength, $"{path}.garrisonStrength");
+            TryReadOptionalInt(props, "militiaCount", errors, out var militiaCount);
+            TryReadOptionalFloat(props, "militiaStrength", errors, out var militiaStrength, $"{path}.militiaStrength");
+            TryReadOptionalInt(props, "stationedLordPartyCount", errors, out var lordParties);
+            TryReadOptionalInt(props, "stationedLordTroopCount", errors, out var lordTroops);
+            TryReadOptionalFloat(props, "stationedLordStrength", errors, out var lordStrength, $"{path}.stationedLordStrength");
+            TryReadOptionalInt(props, "wallLevel", errors, out var wallLevel);
+            TryReadOptionalFloat(props, "foodStocks", errors, out var foodStocks, $"{path}.foodStocks");
+            TryReadRequiredBool(props, "isUnderSiege", errors, out var isUnderSiege, $"{path}.isUnderSiege");
+            TryReadOptionalInt(props, "siegeAttackerCount", errors, out var siegeAttackerCount);
+            TryReadOptionalInt(props, "siegeDefenderCount", errors, out var siegeDefenderCount);
+            TryReadOptionalFloat(props, "siegeAttackerStrength", errors, out var siegeAttackerStrength, $"{path}.siegeAttackerStrength");
+            TryReadOptionalFloat(props, "siegeDefenderStrength", errors, out var siegeDefenderStrength, $"{path}.siegeDefenderStrength");
+            TryReadOptionalInt(props, "attackerSiegeEnginesCount", errors, out var attackerEngines);
+            TryReadOptionalInt(props, "defenderSiegeEnginesCount", errors, out var defenderEngines);
+            TryReadOptionalBool(props, "isPlayerSiege", errors, out var isPlayerSiege, $"{path}.isPlayerSiege");
+
+            list.Add(new SettlementStatusSnapshot
+            {
+                SettlementId = settlementId,
+                Name = name,
+                SettlementType = settlementType,
+                CultureId = cultureId,
+                OwnerClanName = ownerClanName,
+                OwnerFactionId = ownerFactionId,
+                OwnerFactionName = ownerFactionName,
+                IsAtWarWithPlayer = isAtWar,
+                IsPlayerOwned = isPlayerOwned,
+                GarrisonCount = garrisonCount,
+                GarrisonWoundedCount = garrisonWoundedCount,
+                GarrisonStrength = garrisonStrength,
+                MilitiaCount = militiaCount,
+                MilitiaStrength = militiaStrength,
+                StationedLordPartyCount = lordParties,
+                StationedLordTroopCount = lordTroops,
+                StationedLordStrength = lordStrength,
+                WallLevel = wallLevel,
+                FoodStocks = foodStocks,
+                IsUnderSiege = isUnderSiege,
+                SiegeAttackerCount = siegeAttackerCount,
+                SiegeDefenderCount = siegeDefenderCount,
+                SiegeAttackerStrength = siegeAttackerStrength,
+                SiegeDefenderStrength = siegeDefenderStrength,
+                AttackerSiegeEnginesCount = attackerEngines,
+                DefenderSiegeEnginesCount = defenderEngines,
+                IsPlayerSiege = isPlayerSiege
+            });
+        }
+
+        return Array.AsReadOnly(list.ToArray());
+    }
+
+    private static IReadOnlyList<string> ParseStringArrayProperty(
+        Dictionary<string, JsonElement> props,
+        string name,
+        string displayName,
+        int maxCount,
+        List<string> errors)
+    {
+        if (!props.TryGetValue(name, out var arrEl))
+        {
+            errors.Add($"{displayName} is required.");
+            return Array.Empty<string>();
+        }
+
+        if (arrEl.ValueKind != JsonValueKind.Array)
+        {
+            errors.Add($"{displayName} must be a JSON array.");
+            return Array.Empty<string>();
+        }
+
+        var list = new List<string>();
+        foreach (var el in arrEl.EnumerateArray())
+        {
+            if (list.Count >= maxCount)
+            {
+                errors.Add($"{displayName} cannot contain more than {maxCount} entries.");
+                break;
+            }
+
+            if (el.ValueKind != JsonValueKind.String)
+            {
+                errors.Add($"{displayName} elements must be strings.");
+                continue;
+            }
+
+            list.Add(el.GetString() ?? string.Empty);
+        }
+
+        return Array.AsReadOnly(list.ToArray());
+    }
+
+    private static void TryReadOptionalBool(
+        Dictionary<string, JsonElement> properties,
+        string name,
+        List<string> errors,
+        out bool? value,
+        string? displayName = null)
+    {
+        var label = displayName ?? name;
+        value = null;
+        if (!properties.TryGetValue(name, out var element) || element.ValueKind == JsonValueKind.Null)
+        {
+            return;
+        }
+
+        if (element.ValueKind == JsonValueKind.True) { value = true; return; }
+        if (element.ValueKind == JsonValueKind.False) { value = false; return; }
+        errors.Add($"{label} must be a boolean or null.");
+    }
+
+    private static void TryReadOptionalFloat(
+        Dictionary<string, JsonElement> properties,
+        string name,
+        List<string> errors,
+        out float? value,
+        string? displayName = null)
+    {
+        var label = displayName ?? name;
+        value = null;
+        if (!properties.TryGetValue(name, out var element) || element.ValueKind == JsonValueKind.Null)
+        {
+            return;
+        }
+
+        if (element.ValueKind != JsonValueKind.Number || !element.TryGetSingle(out var parsed) || float.IsNaN(parsed) || float.IsInfinity(parsed))
+        {
+            errors.Add($"{label} must be a finite number or null.");
+            return;
+        }
+
+        value = parsed;
     }
 
     private static void TryReadOptionalInt(

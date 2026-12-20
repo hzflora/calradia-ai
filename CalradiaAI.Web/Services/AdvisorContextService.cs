@@ -24,6 +24,7 @@ public sealed class AdvisorContextService : IAdvisorContextService
     private readonly ILiveArmyAnalysisService _armyAnalysisService;
     private readonly IGameDataMetadataProvider _metadataProvider;
     private readonly IStaticGameDataRetriever _staticRetriever;
+    private readonly ISettlementIntelligenceService _settlementService;
     private readonly TimeProvider _timeProvider;
 
     public AdvisorContextService(
@@ -31,13 +32,15 @@ public sealed class AdvisorContextService : IAdvisorContextService
         ILiveArmyAnalysisService armyAnalysisService,
         IGameDataMetadataProvider metadataProvider,
         IStaticGameDataRetriever staticRetriever,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        ISettlementIntelligenceService? settlementService = null)
     {
         _snapshotStore = snapshotStore ?? throw new ArgumentNullException(nameof(snapshotStore));
         _armyAnalysisService = armyAnalysisService ?? throw new ArgumentNullException(nameof(armyAnalysisService));
         _metadataProvider = metadataProvider ?? throw new ArgumentNullException(nameof(metadataProvider));
         _staticRetriever = staticRetriever ?? throw new ArgumentNullException(nameof(staticRetriever));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+        _settlementService = settlementService ?? new SettlementIntelligenceService();
     }
 
     public AdvisorContextEnvelope BuildContext(string question)
@@ -53,6 +56,7 @@ public sealed class AdvisorContextService : IAdvisorContextService
         var heroContext = BuildHeroContext(snapshot);
         var prisonerContext = BuildPrisonerContext(snapshot);
         var gameDataContext = _staticRetriever.RetrieveForQuestion(question, snapshot?.Roster);
+        var settlementContext = _settlementService.AnalyzeForQuestion(question, state, now);
 
         var diagnostics = new List<AdvisorContextDiagnostic>();
         var truncationNotes = new List<string>();
@@ -115,7 +119,8 @@ public sealed class AdvisorContextService : IAdvisorContextService
             GameData: gameDataContext,
             Diagnostics: Array.AsReadOnly(diagnostics.ToArray()),
             IsTruncated: isTruncated,
-            TruncationNotes: Array.AsReadOnly(truncationNotes.ToArray()));
+            TruncationNotes: Array.AsReadOnly(truncationNotes.ToArray()),
+            Settlement: settlementContext);
     }
 
     private AdvisorCampaignContext BuildCampaignContext(

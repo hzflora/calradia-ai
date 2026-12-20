@@ -39,7 +39,8 @@ public sealed record AdvisorContextEnvelope(
     AdvisorGameDataContext GameData,
     IReadOnlyList<AdvisorContextDiagnostic> Diagnostics,
     bool IsTruncated,
-    IReadOnlyList<string> TruncationNotes);
+    IReadOnlyList<string> TruncationNotes,
+    AdvisorSettlementContext? Settlement = null);
 
 public sealed record AdvisorCampaignContext(
     bool HasActiveCampaign,
@@ -161,7 +162,19 @@ public sealed record AdvisorGameDataContext(
     IReadOnlyList<AdvisorUpgradeTreeSummary> UpgradeTrees,
     string StaticBoundaryNoticeTr,
     bool IsTruncated,
-    IReadOnlyList<AdvisorMatchedCultureGroup>? MatchedCultures = null);
+    IReadOnlyList<AdvisorMatchedCultureGroup>? MatchedCultures = null,
+    IReadOnlyList<AdvisorEntityResolutionTrace>? EntityResolutions = null,
+    string? NormalizedInterpretation = null);
+
+public sealed record AdvisorEntityResolutionTrace(
+    string RawExpression,
+    string MatchKind,
+    string EntityType,
+    double Confidence,
+    string? ResolvedStringId,
+    string? ResolvedDisplayNameTr,
+    IReadOnlyList<string> CandidateSummariesTr,
+    string? ClarificationMessageTr);
 
 public sealed record AdvisorMatchedCultureGroup(
     string CultureId,
@@ -237,3 +250,54 @@ public sealed record AdvisorContextDiagnostic(
     string Severity,
     string Code,
     string DescriptionTr);
+
+public sealed record AdvisorSettlementContext(
+    bool HasSettlementIntent,
+    string ResolutionStatus,
+    string? RawTargetExpression,
+    string? CanonicalSettlementId,
+    string? CanonicalSettlementName,
+    string? SettlementType,
+    bool ResolvedFromCurrentLocation,
+    bool IsWorldContextAvailable,
+    DateTimeOffset? SnapshotCapturedAtUtc,
+    double? SnapshotAgeSeconds,
+    bool IsSnapshotStale,
+    string? OwnerClanName,
+    string? OwnerFactionName,
+    bool? IsAtWarWithPlayer,
+    bool? IsPlayerOwned,
+    int? GarrisonCount,
+    int? GarrisonWoundedCount,
+    float? GarrisonStrength,
+    int? MilitiaCount,
+    float? MilitiaStrength,
+    int? StationedLordPartyCount,
+    int? StationedLordTroopCount,
+    float? StationedLordStrength,
+    int? WallLevel,
+    float? FoodStocks,
+    bool? IsUnderSiege,
+    int? SiegeAttackerCount,
+    int? SiegeDefenderCount,
+    float? SiegeAttackerStrength,
+    float? SiegeDefenderStrength,
+    int? AttackerSiegeEnginesCount,
+    int? DefenderSiegeEnginesCount,
+    int? PlayerTotalTroopCount,
+    int? PlayerHealthyTroopCount,
+    int? PlayerWoundedTroopCount,
+    float? PlayerPartyStrength,
+    string? PlayerFactionName,
+    string? CurrentPlayerSettlementId,
+    string? CurrentPlayerSettlementName,
+    string? AttachedArmyName,
+    int? AttachedArmyPartyCount,
+    int? AttachedArmyTotalManCount,
+    int? AttachedArmyHealthyManCount,
+    float? AttachedArmyStrength,
+    string RiskAssessmentCategory,
+    string RiskAssessmentSummaryTr,
+    IReadOnlyList<string> MissingFieldsTr,
+    IReadOnlyList<string> AmbiguousCandidateNamesTr,
+    string StatusMessageTr);

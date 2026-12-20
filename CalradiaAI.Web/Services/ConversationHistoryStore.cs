@@ -34,7 +34,8 @@ public sealed record ConversationEntry(
     string? ContextStatusLabelTr,
     long ElapsedMilliseconds,
     DateTimeOffset StartedAtUtc,
-    DateTimeOffset UpdatedAtUtc)
+    DateTimeOffset UpdatedAtUtc,
+    string? ResolutionSummaryTr = null)
 {
     public bool IsActive => ConversationStage.IsActive(Stage);
 }
@@ -66,7 +67,8 @@ public interface IConversationHistoryStore
         string? errorMessageTr = null,
         string? ttsWarningTr = null,
         string? contextStatusLabelTr = null,
-        long? elapsedMilliseconds = null);
+        long? elapsedMilliseconds = null,
+        string? resolutionSummaryTr = null);
 
     /// <summary>
     /// Clears completed, failed, and cancelled history entries while preserving any active
@@ -171,7 +173,8 @@ public sealed class ConversationHistoryStore : IConversationHistoryStore
         string? errorMessageTr = null,
         string? ttsWarningTr = null,
         string? contextStatusLabelTr = null,
-        long? elapsedMilliseconds = null)
+        long? elapsedMilliseconds = null,
+        string? resolutionSummaryTr = null)
     {
         if (string.IsNullOrWhiteSpace(interactionId))
         {
@@ -199,6 +202,7 @@ public sealed class ConversationHistoryStore : IConversationHistoryStore
                 TtsWarningTr = ttsWarningTr ?? current.TtsWarningTr,
                 ContextStatusLabelTr = contextStatusLabelTr ?? current.ContextStatusLabelTr,
                 ElapsedMilliseconds = elapsedMilliseconds ?? current.ElapsedMilliseconds,
+                ResolutionSummaryTr = resolutionSummaryTr ?? current.ResolutionSummaryTr,
                 UpdatedAtUtc = now
             };
 

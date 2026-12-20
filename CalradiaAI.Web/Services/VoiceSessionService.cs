@@ -106,6 +106,8 @@ public interface IVoiceSessionService : IDisposable
 
     Task<VoiceActionResponse> StopRecordingAsync(string? sessionId = null);
 
+    Task<VoiceActionResponse> StopPlaybackAsync();
+
     Task<VoiceActionResponse> CancelAsync();
 
     VoiceRuntimeConfigResponse ApplyRuntimeConfig(VoiceRuntimeConfigRequest request);
@@ -138,6 +140,7 @@ public sealed class VoiceSessionService : IVoiceSessionService
     public const string LabelTranscribing = "Konuşma metne dönüştürülüyor";
     public const string LabelThinking = "Gemini yanıtı hazırlanıyor";
     public const string LabelSpeaking = "Yanıt seslendiriliyor";
+    public const string LabelPlaybackStopped = "Seslendirme durduruldu.";
     public const string LabelCancelled = "İptal edildi";
     public const string ErrorMicrophoneUnavailable = "Mikrofon kullanılamıyor";
     public const string ErrorWhisperExeMissing = "Whisper uygulaması bulunamadı";
@@ -160,6 +163,8 @@ public sealed class VoiceSessionService : IVoiceSessionService
     private readonly object _gate = new();
 
     private ActiveVoiceSession? _activeSession;
+    private CancellationTokenSource? _activePlaybackCts;
+    private string? _activePlaybackSessionId;
     private Task _pipelineTask = Task.CompletedTask;
     private VoiceSessionState _state = VoiceSessionState.Idle;
     private string _statusLabelTr = LabelIdle;
@@ -402,6 +407,7 @@ public sealed class VoiceSessionService : IVoiceSessionService
                     "Önceki sesli işlem henüz tamamlanmadı.");
             }
 
+            CancelActivePlaybackLocked();
             ApplyPendingConfigIfIdleLocked();
         }
 
@@ -632,6 +638,76 @@ public sealed class VoiceSessionService : IVoiceSessionService
         }
     }
 
+    public async Task<VoiceActionResponse> StopPlaybackAsync()
+    {
+        Task pipelineToWait = Task.CompletedTask;
+        string? stoppedSessionId = null;
+
+        lock (_gate)
+        {
+            var isSpeaking = _state == VoiceSessionState.Speaking || _activePlaybackCts is not null;
+            if (!isSpeaking)
+            {
+                return new VoiceActionResponse(
+                    Accepted: false,
+                    AlreadyRecording: false,
+                    State: _state.ToString(),
+                    StatusLabelTr: _statusLabelTr,
+                    SessionId: _activeSession?.SessionId ?? _lastSessionId,
+                    Sequence: _sequence,
+                    ErrorMessageTr: null,
+                    HistoryVersion: _historyStore?.Version ?? 0);
+            }
+
+            stoppedSessionId = _activePlaybackSessionId ?? _activeSession?.SessionId ?? _lastSessionId;
+            if (_activeSession is not null)
+            {
+                _activeSession.PlaybackStopRequested = true;
+            }
+
+            CancelActivePlaybackLocked();
+            pipelineToWait = _pipelineTask;
+
+            // Transition immediately to Idle with explicit Turkish feedback while preserving _lastAnswer in full.
+            TransitionLocked(VoiceSessionState.Idle, LabelPlaybackStopped);
+        }
+
+        if (!string.IsNullOrWhiteSpace(stoppedSessionId))
+        {
+            _logger.LogInformation(
+                "[Interaction:{InteractionId}] Playback stopped by user; completed text response preserved.",
+                stoppedSessionId);
+
+            // Preserve the completed Gemini text answer in F10 history (NEVER mark Cancelled or wipe text!).
+            _historyStore?.UpdateInteraction(
+                stoppedSessionId,
+                stage: ConversationStage.Completed,
+                statusLabelTr: "Yanıt hazır (seslendirme durduruldu).");
+        }
+
+        try
+        {
+            await pipelineToWait.WaitAsync(TimeSpan.FromMilliseconds(800)).ConfigureAwait(false);
+        }
+        catch
+        {
+        }
+
+        lock (_gate)
+        {
+            ApplyPendingConfigIfIdleLocked();
+            return new VoiceActionResponse(
+                Accepted: true,
+                AlreadyRecording: false,
+                State: _state.ToString(),
+                StatusLabelTr: LabelPlaybackStopped,
+                SessionId: stoppedSessionId,
+                Sequence: _sequence,
+                ErrorMessageTr: null,
+                HistoryVersion: _historyStore?.Version ?? 0);
+        }
+    }
+
     public async Task<VoiceActionResponse> CancelAsync()
     {
         ActiveVoiceSession? recordingToDispose = null;
@@ -663,6 +739,7 @@ public sealed class VoiceSessionService : IVoiceSessionService
 
             cancelledId = activeToCancel.SessionId;
             activeToCancel.CancelRequested = true;
+            CancelActivePlaybackLocked();
             try { activeToCancel.MaxDurationCts.Cancel(); } catch { }
             try { activeToCancel.SessionCts.Cancel(); } catch { }
 
@@ -1039,7 +1116,8 @@ public sealed class VoiceSessionService : IVoiceSessionService
                 userQuestion: transcript,
                 assistantResponse: rawAnswer,
                 contextStatusLabelTr: advisorResult.ContextStatusLabelTr,
-                elapsedMilliseconds: advisorElapsed);
+                elapsedMilliseconds: advisorElapsed,
+                resolutionSummaryTr: advisorResult.ResolutionSummaryTr);
 
             _logger.LogInformation(
                 "[Interaction:{InteractionId}] Response delivered | ResponseChars={ResponseChars} | HistoryVersion={HistoryVersion}",
@@ -1070,10 +1148,26 @@ public sealed class VoiceSessionService : IVoiceSessionService
                     }
 
                     using var ttsTempFile = new TemporaryFile("tts", ".wav");
+                    using var playbackCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    lock (_gate)
+                    {
+                        if (!ReferenceEquals(_activeSession, session) || session.CancelRequested || session.PlaybackStopRequested)
+                        {
+                            playbackCts.Cancel();
+                        }
+                        else
+                        {
+                            _activePlaybackCts = playbackCts;
+                            _activePlaybackSessionId = id;
+                        }
+                    }
+
+                    var playbackToken = playbackCts.Token;
                     var piperWatch = Stopwatch.StartNew();
                     try
                     {
-                        await _synthesizer.SynthesizeAsync(rawAnswer, ttsTempFile.Path, token).ConfigureAwait(false);
+                        playbackToken.ThrowIfCancellationRequested();
+                        await _synthesizer.SynthesizeAsync(rawAnswer, ttsTempFile.Path, playbackToken).ConfigureAwait(false);
                         piperWatch.Stop();
                         var ttsWavBytes = File.Exists(ttsTempFile.Path) ? new FileInfo(ttsTempFile.Path).Length : 0L;
                         var piperExit = (_synthesizer as SpeechServices)?.LastPiperExitCode ?? 0;
@@ -1085,16 +1179,38 @@ public sealed class VoiceSessionService : IVoiceSessionService
                             ttsWavBytes,
                             piperWatch.ElapsedMilliseconds);
 
-                        token.ThrowIfCancellationRequested();
+                        playbackToken.ThrowIfCancellationRequested();
 
                         var playWatch = Stopwatch.StartNew();
-                        await _audioPlayer.PlayAsync(ttsTempFile.Path, token).ConfigureAwait(false);
+                        await _audioPlayer.PlayAsync(ttsTempFile.Path, playbackToken).ConfigureAwait(false);
                         playWatch.Stop();
 
                         _logger.LogInformation(
                             "[Interaction:{InteractionId}] Playback completed | Succeeded=true | ElapsedMs={ElapsedMs}",
                             id,
                             playWatch.ElapsedMilliseconds);
+                    }
+                    catch (OperationCanceledException) when (session.PlaybackStopRequested && !session.CancelRequested)
+                    {
+                        // User interrupted speech playback only: preserve completed text answer in F10 history!
+                        _logger.LogInformation("[Interaction:{InteractionId}] Playback interrupted cleanly; text answer preserved.", id);
+                        lock (_gate)
+                        {
+                            if (ReferenceEquals(_activeSession, session))
+                            {
+                                _lastTtsWarningTr = null;
+                                _lastErrorStage = null;
+                                _lastErrorMessageTr = null;
+                                TransitionLocked(VoiceSessionState.Idle, LabelPlaybackStopped);
+                            }
+                        }
+
+                        _historyStore?.UpdateInteraction(
+                            id,
+                            stage: ConversationStage.Completed,
+                            statusLabelTr: "Yanıt hazır (seslendirme durduruldu).",
+                            elapsedMilliseconds: advisorElapsed);
+                        return;
                     }
                     catch (OperationCanceledException) when (token.IsCancellationRequested || session.CancelRequested)
                     {
@@ -1113,6 +1229,17 @@ public sealed class VoiceSessionService : IVoiceSessionService
                         // Preserve text response unconditionally even if Piper or audio playback fails!
                         ttsWarning = WarningPiperFailed;
                         _logger.LogWarning(ex, "[Interaction:{InteractionId}] Piper/Playback failed | ElapsedMs={ElapsedMs} | TextPreserved=true", id, piperWatch.ElapsedMilliseconds);
+                    }
+                    finally
+                    {
+                        lock (_gate)
+                        {
+                            if (ReferenceEquals(_activePlaybackCts, playbackCts))
+                            {
+                                _activePlaybackCts = null;
+                                _activePlaybackSessionId = null;
+                            }
+                        }
                     }
                 }
             }
@@ -1406,6 +1533,17 @@ public sealed class VoiceSessionService : IVoiceSessionService
         TransitionLocked(VoiceSessionState.Error, statusLabelTr);
     }
 
+    private void CancelActivePlaybackLocked()
+    {
+        var cts = _activePlaybackCts;
+        _activePlaybackCts = null;
+        _activePlaybackSessionId = null;
+        if (cts is not null)
+        {
+            try { cts.Cancel(); } catch { }
+        }
+    }
+
     private void TransitionLocked(VoiceSessionState nextState, string labelTr)
     {
         _state = nextState;
@@ -1465,6 +1603,7 @@ public sealed class VoiceSessionService : IVoiceSessionService
             }
 
             _disposed = true;
+            CancelActivePlaybackLocked();
             active = _activeSession;
             _activeSession = null;
         }
@@ -1505,5 +1644,6 @@ public sealed class VoiceSessionService : IVoiceSessionService
         public CancellationTokenSource MaxDurationCts { get; } = MaxDurationCts;
         public bool StopRequested { get; set; }
         public bool CancelRequested { get; set; }
+        public bool PlaybackStopRequested { get; set; }
     }
 }

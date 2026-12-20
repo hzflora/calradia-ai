@@ -28,6 +28,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("V5 çalışma zamanı kahraman kültürü, Özel rol kuralı, statik fallback yokluğu, SignalR ve V1-V4 uyumluluk testleri (A-H)", () => HeroCultureV5PresentationTests.RunAllAsync(webContentRoot)),
     ("Faz 6 canlı ordu analizi, paylaşılan singleton GameData repository, 29 kişilik gerçek kayıt fikstürü, Partial/Stale/Unavailable ve güvenlik testleri", () => LiveArmyAnalysisTests.RunAllAsync(webContentRoot)),
     ("Faz 7 POST /api/advisor/context, statik GameData eşleme/yükseltme ağacı, belirsizlik, tekil snapshot atomikliği ve güvenlik testleri", () => AdvisorContextTests.RunAllAsync(webContentRoot)),
+    ("Faz 10 takip: çoklu birlik çözümleme, tam GameData yönlendirme, yerleşim/saldırı fizibilitesi (18 senaryo) ve F10 özet testleri", () => Phase10FollowUpIntegrationTests.RunAllAsync()),
     ("Sunucu yeniden başlatmada SignalR kopma ve yeniden bağlanma", () => CheckSignalRDisconnectAndReconnect(webContentRoot)),
     ("Yerel olmayan Host ve Origin başlıklarının reddedilmesi", () => CheckLoopbackHostAndOriginGuards(webContentRoot))
 };
@@ -43,12 +44,13 @@ static Task CheckDefaults()
     var defaults = new DashboardOptions();
     Require(defaults.StaleAfter == TimeSpan.FromSeconds(10), "Varsayılan güncellik eşiği 10 saniye olmalıdır.");
     Require(SnapshotConstants.SupportedSchemaVersion == 1, "Varsayılan V1 uyumlu şema sürümü 1 olmalıdır.");
-    Require(SnapshotConstants.LatestSchemaVersion == 5, "En güncel şema sürümü 5 olmalıdır.");
+    Require(SnapshotConstants.LatestSchemaVersion == 6, "En güncel şema sürümü 6 olmalıdır.");
     Require(SnapshotConstants.MaxPayloadBytes == 16 * 1024, "V1 maksimum gövde boyutu 16 KiB olmalıdır.");
     Require(SnapshotConstants.MaxV2PayloadBytes == 64 * 1024, "V2 maksimum gövde boyutu 64 KiB olmalıdır.");
     Require(SnapshotConstants.MaxV3PayloadBytes == 128 * 1024, "V3 maksimum gövde boyutu 128 KiB olmalıdır.");
     Require(SnapshotConstants.MaxV4PayloadBytes == 256 * 1024, "V4 maksimum gövde boyutu 256 KiB olmalıdır.");
     Require(SnapshotConstants.MaxV5PayloadBytes == 384 * 1024, "V5 maksimum gövde boyutu 384 KiB olmalıdır.");
+    Require(SnapshotConstants.MaxV6PayloadBytes == 512 * 1024, "V6 maksimum gövde boyutu 512 KiB olmalıdır.");
     Require(WebDashboardApp.DefaultHost == "127.0.0.1" && WebDashboardApp.DefaultPort == 5187,
         "Varsayılan yerel adres 127.0.0.1:5187 olmalıdır.");
     return Task.CompletedTask;
@@ -65,12 +67,13 @@ static async Task CheckHealthAndDashboardAssets(string contentRoot)
     using var healthDoc = JsonDocument.Parse(await health.Content.ReadAsStringAsync());
     Require(healthDoc.RootElement.GetProperty("status").GetString() == "ok", "Health status ok değil.");
     Require(healthDoc.RootElement.GetProperty("supportedSchemaVersion").GetInt32() == 1, "Şema sürümü yanlış.");
-    Require(healthDoc.RootElement.GetProperty("latestSchemaVersion").GetInt32() == 5, "Latest şema sürümü 5 değil.");
+    Require(healthDoc.RootElement.GetProperty("latestSchemaVersion").GetInt32() == 6, "Latest şema sürümü 6 değil.");
     Require(healthDoc.RootElement.GetProperty("maxV1PayloadBytes").GetInt32() == 16 * 1024, "maxV1PayloadBytes yanlış.");
     Require(healthDoc.RootElement.GetProperty("maxV2PayloadBytes").GetInt32() == 64 * 1024, "maxV2PayloadBytes yanlış.");
     Require(healthDoc.RootElement.GetProperty("maxV3PayloadBytes").GetInt32() == 128 * 1024, "maxV3PayloadBytes yanlış.");
     Require(healthDoc.RootElement.GetProperty("maxV4PayloadBytes").GetInt32() == 256 * 1024, "maxV4PayloadBytes yanlış.");
     Require(healthDoc.RootElement.GetProperty("maxV5PayloadBytes").GetInt32() == 384 * 1024, "maxV5PayloadBytes yanlış.");
+    Require(healthDoc.RootElement.GetProperty("maxV6PayloadBytes").GetInt32() == 512 * 1024, "maxV6PayloadBytes yanlış.");
     Require(healthDoc.RootElement.GetProperty("connectionStatus").GetString() == ConnectionStatuses.Waiting,
         "Başlangıç bağlantı durumu waiting olmalıdır.");
 

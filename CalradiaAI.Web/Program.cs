@@ -50,7 +50,7 @@ public static class WebDashboardApp
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
             kestrel.Listen(IPAddress.Loopback, listenPort);
-            kestrel.Limits.MaxRequestBodySize = SnapshotConstants.MaxV5PayloadBytes;
+            kestrel.Limits.MaxRequestBodySize = SnapshotConstants.MaxV6PayloadBytes;
         });
 
         builder.Services.ConfigureHttpJsonOptions(json =>
@@ -89,6 +89,7 @@ public static class WebDashboardApp
         builder.Services.AddSingleton<IPartyRosterPresentationService, PartyRosterPresentationService>();
         builder.Services.AddSingleton<ILiveArmyAnalysisService, LiveArmyAnalysisService>();
         builder.Services.AddSingleton<IStaticGameDataRetriever, StaticGameDataRetriever>();
+        builder.Services.AddSingleton<ISettlementIntelligenceService, SettlementIntelligenceService>();
         builder.Services.AddSingleton<IAdvisorContextService, AdvisorContextService>();
         if (advisorProviderOverride is not null)
         {
@@ -112,7 +113,18 @@ public static class WebDashboardApp
             speechResolutionReport = resolutionReport;
             builder.Services.AddSingleton(speechSettings);
             builder.Services.AddSingleton(resolutionReport);
-            builder.Services.AddSingleton<SpeechServices>();
+            builder.Services.AddSingleton<ISpeechVocabularyProvider>(sp =>
+            {
+                var store = sp.GetRequiredService<SnapshotStore>();
+                var metadata = sp.GetRequiredService<IGameDataMetadataProvider>();
+                var repoProvider = sp.GetRequiredService<IGameDataRepositoryProvider>();
+                return new BannerlordTurkishVocabularyProvider(
+                    dynamicTermsFactory: () => BuildCuratedDynamicVocabularyTerms(store, metadata, repoProvider));
+            });
+            builder.Services.AddSingleton<SpeechServices>(sp =>
+                new SpeechServices(
+                    sp.GetRequiredService<SpeechSettings>(),
+                    sp.GetRequiredService<ISpeechVocabularyProvider>()));
             builder.Services.AddSingleton<ISpeechTranscriber>(sp => sp.GetRequiredService<SpeechServices>());
             builder.Services.AddSingleton<ISpeechSynthesizer>(sp => sp.GetRequiredService<SpeechServices>());
             builder.Services.AddSingleton<IAudioPlayer>(sp => sp.GetRequiredService<SpeechServices>());
@@ -214,6 +226,7 @@ public static class WebDashboardApp
                 maxV3PayloadBytes = SnapshotConstants.MaxV3PayloadBytes,
                 maxV4PayloadBytes = SnapshotConstants.MaxV4PayloadBytes,
                 maxV5PayloadBytes = SnapshotConstants.MaxV5PayloadBytes,
+                maxV6PayloadBytes = SnapshotConstants.MaxV6PayloadBytes,
                 connectionStatus = state.ConnectionStatus,
                 hasSnapshot = state.HasSnapshot,
                 isStale = state.IsStale
@@ -710,6 +723,15 @@ public static class WebDashboardApp
             return Results.Ok(response);
         });
 
+        app.MapPost("/api/voice/stop-playback", async (
+            HttpContext httpContext,
+            IVoiceSessionService voiceSessionService) =>
+        {
+            httpContext.Response.Headers.CacheControl = "no-store";
+            var response = await voiceSessionService.StopPlaybackAsync();
+            return Results.Ok(response);
+        });
+
         app.MapPost("/api/voice/config", async (
             HttpContext httpContext,
             IVoiceSessionService voiceSessionService,
@@ -884,14 +906,14 @@ public static class WebDashboardApp
             var bodySizeFeature = httpContext.Features.Get<IHttpMaxRequestBodySizeFeature>();
             if (bodySizeFeature is { IsReadOnly: false })
             {
-                bodySizeFeature.MaxRequestBodySize = SnapshotConstants.MaxV5PayloadBytes;
+                bodySizeFeature.MaxRequestBodySize = SnapshotConstants.MaxV6PayloadBytes;
             }
 
-            if (httpContext.Request.ContentLength is > SnapshotConstants.MaxV5PayloadBytes)
+            if (httpContext.Request.ContentLength is > SnapshotConstants.MaxV6PayloadBytes)
             {
                 httpContext.Response.Headers.Connection = "close";
                 return Results.Json(
-                    new { error = $"Request body cannot exceed {SnapshotConstants.MaxV5PayloadBytes} bytes (384 KiB)." },
+                    new { error = $"Request body cannot exceed {SnapshotConstants.MaxV6PayloadBytes} bytes (512 KiB)." },
                     statusCode: StatusCodes.Status413PayloadTooLarge);
             }
 
@@ -900,14 +922,14 @@ public static class WebDashboardApp
             {
                 var (bytes, tooLarge) = await ReadBoundedBodyAsync(
                     httpContext.Request.Body,
-                    SnapshotConstants.MaxV5PayloadBytes,
+                    SnapshotConstants.MaxV6PayloadBytes,
                     cancellationToken);
 
                 if (tooLarge)
                 {
                     httpContext.Response.Headers.Connection = "close";
                     return Results.Json(
-                        new { error = $"Request body cannot exceed {SnapshotConstants.MaxV5PayloadBytes} bytes (384 KiB)." },
+                        new { error = $"Request body cannot exceed {SnapshotConstants.MaxV6PayloadBytes} bytes (512 KiB)." },
                         statusCode: StatusCodes.Status413PayloadTooLarge);
                 }
 
@@ -917,7 +939,7 @@ public static class WebDashboardApp
             {
                 httpContext.Response.Headers.Connection = "close";
                 return Results.Json(
-                    new { error = $"Request body cannot exceed {SnapshotConstants.MaxV5PayloadBytes} bytes (384 KiB)." },
+                    new { error = $"Request body cannot exceed {SnapshotConstants.MaxV6PayloadBytes} bytes (512 KiB)." },
                     statusCode: StatusCodes.Status413PayloadTooLarge);
             }
 
@@ -1042,5 +1064,53 @@ public static class WebDashboardApp
         }
 
         return (buffer.ToArray(), false);
+    }
+
+    private static IEnumerable<string> BuildCuratedDynamicVocabularyTerms(
+        SnapshotStore store,
+        IGameDataMetadataProvider metadataProvider,
+        IGameDataRepositoryProvider repositoryProvider)
+    {
+        var terms = new List<string>(BannerlordTurkishVocabularyProvider.MaxCuratedDynamicTerms);
+
+        // Include active player settlement & a few current campaign landmarks if live V6 snapshot exists.
+        var state = store.GetCurrentState();
+        var snapshot = state.HasSnapshot ? state.Snapshot : null;
+        var world = snapshot?.WorldContext;
+        if (world is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(world.CurrentSettlementName))
+            {
+                terms.Add(world.CurrentSettlementName);
+            }
+
+            if (world.Settlements is not null)
+            {
+                // Include up to 4 well-known live towns (e.g., Poros) without ever flooding Whisper's prompt.
+                foreach (var s in world.Settlements.Where(s => string.Equals(s.SettlementType, SettlementTypes.Town, StringComparison.Ordinal)).Take(4))
+                {
+                    if (!string.IsNullOrWhiteSpace(s.Name))
+                    {
+                        terms.Add(s.Name);
+                    }
+                }
+            }
+        }
+
+        // Include a small selection of verified Turkish GameData culture labels (never the 1,583-troop catalog).
+        var repo = repositoryProvider.Repository;
+        if (repo is not null)
+        {
+            foreach (var culture in repo.GetAllCultures().Take(6))
+            {
+                var tr = metadataProvider.ResolveCultureDisplayName(culture.StringId);
+                if (!string.IsNullOrWhiteSpace(tr))
+                {
+                    terms.Add(tr);
+                }
+            }
+        }
+
+        return terms;
     }
 }

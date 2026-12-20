@@ -138,7 +138,8 @@ public sealed class SnapshotStore
         Gold = source.Gold,
         TroopCount = source.TroopCount,
         Roster = CloneRoster(source.Roster),
-        PrisonerRoster = ClonePrisonerRoster(source.PrisonerRoster)
+        PrisonerRoster = ClonePrisonerRoster(source.PrisonerRoster),
+        WorldContext = CloneWorldContext(source.WorldContext)
     };
 
     private static PartyRosterSnapshot? CloneRoster(PartyRosterSnapshot? source)
@@ -201,6 +202,78 @@ public sealed class SnapshotStore
             CaptureStatus = source.CaptureStatus,
             Entries = clonedEntries,
             CapturedTotalCount = source.CapturedTotalCount,
+            DiagnosticCodes = clonedDiagnostics
+        };
+    }
+
+    private static WorldContextSnapshot? CloneWorldContext(WorldContextSnapshot? source)
+    {
+        if (source is null)
+        {
+            return null;
+        }
+
+        AttachedArmySnapshot? clonedArmy = source.AttachedArmy is null
+            ? null
+            : new AttachedArmySnapshot
+            {
+                ArmyName = source.AttachedArmy.ArmyName,
+                LeaderName = source.AttachedArmy.LeaderName,
+                PartyCount = source.AttachedArmy.PartyCount,
+                TotalManCount = source.AttachedArmy.TotalManCount,
+                TotalHealthyMembers = source.AttachedArmy.TotalHealthyMembers,
+                TotalStrength = source.AttachedArmy.TotalStrength,
+                IsPlayerLeader = source.AttachedArmy.IsPlayerLeader
+            };
+
+        var clonedSettlements = source.Settlements is { Count: > 0 }
+            ? Array.AsReadOnly(source.Settlements.Select(s => new SettlementStatusSnapshot
+            {
+                SettlementId = s.SettlementId,
+                Name = s.Name,
+                SettlementType = s.SettlementType,
+                CultureId = s.CultureId,
+                OwnerClanName = s.OwnerClanName,
+                OwnerFactionId = s.OwnerFactionId,
+                OwnerFactionName = s.OwnerFactionName,
+                IsAtWarWithPlayer = s.IsAtWarWithPlayer,
+                IsPlayerOwned = s.IsPlayerOwned,
+                GarrisonCount = s.GarrisonCount,
+                GarrisonWoundedCount = s.GarrisonWoundedCount,
+                GarrisonStrength = s.GarrisonStrength,
+                MilitiaCount = s.MilitiaCount,
+                MilitiaStrength = s.MilitiaStrength,
+                StationedLordPartyCount = s.StationedLordPartyCount,
+                StationedLordTroopCount = s.StationedLordTroopCount,
+                StationedLordStrength = s.StationedLordStrength,
+                WallLevel = s.WallLevel,
+                FoodStocks = s.FoodStocks,
+                IsUnderSiege = s.IsUnderSiege,
+                SiegeAttackerCount = s.SiegeAttackerCount,
+                SiegeDefenderCount = s.SiegeDefenderCount,
+                SiegeAttackerStrength = s.SiegeAttackerStrength,
+                SiegeDefenderStrength = s.SiegeDefenderStrength,
+                AttackerSiegeEnginesCount = s.AttackerSiegeEnginesCount,
+                DefenderSiegeEnginesCount = s.DefenderSiegeEnginesCount,
+                IsPlayerSiege = s.IsPlayerSiege
+            }).ToArray())
+            : (IReadOnlyList<SettlementStatusSnapshot>)Array.Empty<SettlementStatusSnapshot>();
+
+        var clonedDiagnostics = source.DiagnosticCodes is { Count: > 0 }
+            ? Array.AsReadOnly(source.DiagnosticCodes.ToArray())
+            : (IReadOnlyList<string>)Array.Empty<string>();
+
+        return new WorldContextSnapshot
+        {
+            CaptureStatus = source.CaptureStatus,
+            PlayerFactionId = source.PlayerFactionId,
+            PlayerFactionName = source.PlayerFactionName,
+            PlayerPartyStrength = source.PlayerPartyStrength,
+            PlayerHealthyTroopCount = source.PlayerHealthyTroopCount,
+            CurrentSettlementId = source.CurrentSettlementId,
+            CurrentSettlementName = source.CurrentSettlementName,
+            AttachedArmy = clonedArmy,
+            Settlements = clonedSettlements,
             DiagnosticCodes = clonedDiagnostics
         };
     }

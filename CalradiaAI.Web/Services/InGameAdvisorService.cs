@@ -32,7 +32,8 @@ public sealed record InGameAdvisorAskResponse(
     long ElapsedMilliseconds,
     string PrivacyNoticeTr,
     string? InteractionId = null,
-    long HistoryVersion = 0);
+    long HistoryVersion = 0,
+    string? ResolutionSummaryTr = null);
 
 public interface IInGameAdvisorService
 {
@@ -139,6 +140,7 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
             contextEnabled: useCampaignContext,
             webUnreachable: false,
             envelope: contextEnvelope);
+        var resolutionSummaryTr = BuildResolutionSummaryTr(contextEnvelope);
 
         if (recordInHistory)
         {
@@ -150,7 +152,8 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
                 userQuestion: question);
             _historyStore?.UpdateInteraction(
                 effectiveId,
-                contextStatusLabelTr: contextPresentation.LabelTr);
+                contextStatusLabelTr: contextPresentation.LabelTr,
+                resolutionSummaryTr: resolutionSummaryTr);
         }
 
         _logger.LogInformation(
@@ -185,7 +188,8 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
                     statusLabelTr: "Yanıt hazır.",
                     assistantResponse: answer,
                     contextStatusLabelTr: contextPresentation.LabelTr,
-                    elapsedMilliseconds: watch.ElapsedMilliseconds);
+                    elapsedMilliseconds: watch.ElapsedMilliseconds,
+                    resolutionSummaryTr: resolutionSummaryTr);
             }
 
             return new InGameAdvisorAskResponse(
@@ -199,7 +203,8 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
                 ElapsedMilliseconds: watch.ElapsedMilliseconds,
                 PrivacyNoticeTr: GeminiAdvisorOptions.FreeTierPrivacyDisclosureTr,
                 InteractionId: effectiveId,
-                HistoryVersion: _historyStore?.Version ?? 0);
+                HistoryVersion: _historyStore?.Version ?? 0,
+                ResolutionSummaryTr: resolutionSummaryTr);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -297,5 +302,78 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
     {
         _provider.ClearHistory();
         _historyStore?.ClearInactiveHistory();
+    }
+
+    internal static string? BuildResolutionSummaryTr(AdvisorContextEnvelope? envelope)
+    {
+        if (envelope is null)
+        {
+            return null;
+        }
+
+        var parts = new List<string>();
+
+        var s = envelope.Settlement;
+        if (s is { HasSettlementIntent: true })
+        {
+            if (!string.IsNullOrWhiteSpace(s.CanonicalSettlementId))
+            {
+                var freshness = s.SnapshotAgeSeconds.HasValue
+                    ? $"{s.SnapshotAgeSeconds.Value.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)} sn önce{(s.IsSnapshotStale ? " [güncel değil]" : string.Empty)}"
+                    : "zaman yok";
+                var garrison = s.GarrisonCount.HasValue ? s.GarrisonCount.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) : "yok";
+                var militia = s.MilitiaCount.HasValue ? s.MilitiaCount.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) : "yok";
+                var playerForce = s.AttachedArmyTotalManCount.HasValue
+                    ? $"Ordu: {s.AttachedArmyTotalManCount.Value}"
+                    : (s.PlayerTotalTroopCount.HasValue ? $"Birliğin: {s.PlayerTotalTroopCount.Value}" : "Birliğin: yok");
+                var missingNote = s.MissingFieldsTr.Count > 0 ? $" · Eksik: {string.Join(", ", s.MissingFieldsTr.Take(3))}" : string.Empty;
+                parts.Add($"Hedef yerleşim: {s.CanonicalSettlementName} ({s.CanonicalSettlementId}) · {playerForce} · Garnizon: {garrison}, Milis: {militia} · Veri: {freshness}{missingNote}");
+            }
+            else if (s.AmbiguousCandidateNamesTr.Count > 0)
+            {
+                parts.Add($"Belirsiz yerleşim: {string.Join(", ", s.AmbiguousCandidateNamesTr.Take(4))}");
+            }
+            else if (!string.IsNullOrWhiteSpace(s.StatusMessageTr))
+            {
+                parts.Add($"Yerleşim durumu: {s.StatusMessageTr}");
+            }
+        }
+
+        var g = envelope.GameData;
+        if (g.IsAvailable)
+        {
+            var resolvedTroops = g.MatchedTroops
+                .Take(4)
+                .Select(t => $"{t.LocalizedName} ({t.StringId})")
+                .ToArray();
+            if (resolvedTroops.Length > 0)
+            {
+                parts.Add($"Tespit edilen birlik: {string.Join(", ", resolvedTroops)}");
+            }
+
+            if (g.AmbiguousMatches.Count > 0)
+            {
+                var ambLabels = g.AmbiguousMatches
+                    .Take(2)
+                    .Select(a => $"\"{a.MatchedTerm}\" ({a.Candidates.Count} aday)")
+                    .ToArray();
+                parts.Add($"Belirsiz birlik: {string.Join(", ", ambLabels)}");
+            }
+
+            if (g.EntityResolutions is { Count: > 0 })
+            {
+                var unresolved = g.EntityResolutions
+                    .Where(e => string.Equals(e.MatchKind, "NoMatch", StringComparison.Ordinal))
+                    .Select(e => $"\"{e.RawExpression}\"")
+                    .Take(2)
+                    .ToArray();
+                if (unresolved.Length > 0)
+                {
+                    parts.Add($"Katalogda bulunamayan: {string.Join(", ", unresolved)}");
+                }
+            }
+        }
+
+        return parts.Count > 0 ? string.Join("\n", parts) : null;
     }
 }

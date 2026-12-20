@@ -127,12 +127,21 @@ public static class AdvisorPromptBuilder
         - Ordu kompozisyonu sorularında yanıtı en fazla 6-7 kısa satırda, tekrar yapmadan ve şu sırayla ver: (1) Aktif birlik üye sayısı (esirler hariç), (2) Savaşçı birlik sayısı, (3) Kahraman sayısı, (4) Savaşçı rol dağılımı (savaşçı paydasıyla), (5) Savaşçı seviye dağılımı ve ağırlıklı ortalama seviye (varsa), (6) Kültür dağılımı (aktif üye paydası açıkça belirtilerek; gerekirse esir durumu 1 kısa notla ayrılır). Veri canlı ve tam ise gereksiz ek dipnot ekleme. Tüm aktif üyeleri asla "savaşçı birlik" diye adlandırma.
 
         Statik yükseltme yolu, kültür grubu ve canlı uygunluk kuralları:
+        - Bir birliğin oyuncunun mevcut ordusunda BULUNMAMASI, o birliğin Bannerlord'da var olmadığı anlamına ASLA gelmez; yükseltme sorularında her zaman tam statik GameData kataloğunu esas al.
         - Tekil birlik, birliğin kültürü, birden fazla birlik içeren kültür grubu, doğrudan yükseltme hedefi, ulaşılabilir üst birlik, statik eşya gereksinimi ve canlı yükseltme uygunluğu kavramlarını birbirinden ayır.
+        - "Hangi birliklere yükseltilebilir?" gibi doğrudan yükseltme sorularında öncelikle StatikDogrudanHedefler listesini ver; doğrudan hedefleri tüm alt dallarla (Ulasilabilir) veya üst atalarla karıştırma.
+        - Çoklu birlik sorularında (ör. "A / B" veya "A ve B") her varlığı ayrı değerlendir; biri çözümlenip diğeri belirsiz veya çözümlenemediyse geçerli sonucu koru ve belirsiz/eksik olan için Türkçe netleştirme iste.
+        - Bağlamda BelirsizEslesme veya VarlikCozumleme(Belirsiz) varsa ASLA rastgele tek bir birlik seçme; gerçek katalog adaylarını listele ve kullanıcıdan netleştirme iste.
         - Bağlamda KulturEslesmesi varsa soru tek bir birliği değil, birden fazla birlik türü barındıran bir kültürü ifade eder; tüm kültür için tek bir yükseltme yolu varmış gibi konuşma, her ilgili birliği kendi adı, rolü, seviyesi, doğrudan yükseltme hedefleri ve statik gereksinimleriyle ayrı belirt.
         - Statik yükseltme yolu (GameData XML tanımları) ile canlı yükseltme uygunluğunu (asker XP'si, envanterdeki binek/ekipman, canlı koşullar) kesin olarak ayır.
         - Bağlamda canlı XP, binek/ekipman envanteri veya canlı yükseltme koşulu bulunmadıkça bir askerin şu an yükseltilmeye uygun olduğunu veya olmadığını ASLA iddia etme.
-        - Bir birlik için statik veride doğrudan yükseltme yolu bulunamadıysa şu ifadeyi kullan: "Mevcut statik oyun verilerinde bu birlik için tanımlı bir yükseltme yolu bulunamadı." Bundan kesinlikle "yükseltilemez", "kesin son kademedir" veya "canlı oyunda yükseltme seçeneği yoktur" sonucu çıkarma; canlı yükseltme uygunluğunun (XP, ekipman, binek) bağlamda bulunmadığını açıkça belirt.
+        - Bir birlik için statik veride doğrudan yükseltme yolu bulunamadıysa şu ifadeyi kullan: "Mevcut statik oyun verilerinde bu birlik için tanımlı bir yükseltme yolu bulunamadı." Bunu başarısız varlık çözümlemesiyle karıştırma ve canlı yükseltme uygunluğunun (XP, ekipman, binek) bağlamda bulunmadığını açıkça belirt.
         - Statik eşya kategorilerinde horse ile war_horse ayrımını koru.
+
+        Yerleşim, kuşatma ve saldırı fizibilitesi kuralları:
+        - Bağlamda YERLESIM & SALDIRI / SAVUNMA DEGERLENDIRMESI bölümü varsa, yalnız bu bölümdeki doğrulanmış canlı sayıları kullan; asla zafer garantisi verme veya uydurma kazanma yüzdesi üretme.
+        - Eksik/alınamayan veri (yok/null) ile doğrulanmış gerçek sıfır (0) değerini ASLA karıştırma (ör. Garnizon=0 doğrulanmış boş garnizondur; Garnizon=yok verinin alınamadığı anlamına gelir).
+        - Hedef yerleşimi, değerlendirilen saldıran gücü (oyuncu birliği + varsa bağlı müttefik ordu), savunan gücü (garnizon, milis, içerideki lord birlikleri, sur seviyesi, kuşatma durumu), diplomasi/savaş koşulunu (savaş ilanı gerekiyorsa açıkça belirt), eksik alanları ve niteliksel risk değerlendirmesini (uygun / yüksek riskli / elverişsiz / yetersiz veri / diplomatik kısıt / çözümlenemedi) kısa ve net Türkçe olarak özetle.
 
         Genel doğruluk kuralları:
         - Kahramanlar için yalnızca çalışma zamanı (runtime) kültürünü kullan; bilinmiyorsa statik kültür uydurma.
@@ -177,6 +186,7 @@ public static class AdvisorPromptBuilder
         var heroSection = BuildHeroSection(context, opts, ref isTruncated);
         var prisonerSection = BuildPrisonerSection(context, opts, ref isTruncated);
         var gameDataSection = BuildGameDataSection(context, opts, ref isTruncated);
+        var settlementSection = BuildSettlementSection(context, opts);
         var diagnosticsSection = BuildDiagnosticsAndUnknownsSection(context, opts, ref isTruncated);
 
         var maxBudget = opts.MaxContextCharacters;
@@ -188,15 +198,30 @@ public static class AdvisorPromptBuilder
 
         sb.Append(openTag);
 
-        var sections = new[]
-        {
-            (Required: true, Content: headerSection),
-            (Required: false, Content: analysisSection),
-            (Required: false, Content: heroSection),
-            (Required: false, Content: prisonerSection),
-            (Required: false, Content: gameDataSection),
-            (Required: false, Content: diagnosticsSection)
-        };
+        // Prioritize settlement section before low-priority lists when a settlement query was detected
+        // so assault-feasibility facts are never truncated by hero/prisoner details.
+        var hasSettlementQuery = context.Settlement is { HasSettlementIntent: true };
+        var sections = hasSettlementQuery
+            ? new[]
+            {
+                (Required: true, Content: headerSection),
+                (Required: false, Content: settlementSection),
+                (Required: false, Content: analysisSection),
+                (Required: false, Content: gameDataSection),
+                (Required: false, Content: heroSection),
+                (Required: false, Content: prisonerSection),
+                (Required: false, Content: diagnosticsSection)
+            }
+            : new[]
+            {
+                (Required: true, Content: headerSection),
+                (Required: false, Content: analysisSection),
+                (Required: false, Content: gameDataSection),
+                (Required: false, Content: heroSection),
+                (Required: false, Content: prisonerSection),
+                (Required: false, Content: settlementSection),
+                (Required: false, Content: diagnosticsSection)
+            };
 
         var bodyBuilder = new StringBuilder();
         foreach (var section in sections)
@@ -563,6 +588,20 @@ public static class AdvisorPromptBuilder
             }
         }
 
+        if (g.EntityResolutions is { Count: > 0 })
+        {
+            foreach (var er in g.EntityResolutions.Take(opts.MaxStaticTroopRecords + 2))
+            {
+                var targetDesc = !string.IsNullOrWhiteSpace(er.ResolvedDisplayNameTr)
+                    ? $"{SanitizeDataValue(er.ResolvedDisplayNameTr, 64)} ({SanitizeDataValue(er.ResolvedStringId, 48)})"
+                    : "yok";
+                var extra = !string.IsNullOrWhiteSpace(er.ClarificationMessageTr)
+                    ? $" | Aciklama={SanitizeDataValue(er.ClarificationMessageTr, 160)}"
+                    : string.Empty;
+                sb.AppendLine($"- VarlikCozumleme: Ifade={SanitizeDataValue(er.RawExpression, 56)} | Eslesme={SanitizeDataValue(er.MatchKind, 24)} | Tur={SanitizeDataValue(er.EntityType, 16)} | Hedef={targetDesc}{extra}");
+            }
+        }
+
         for (var i = 0; i < troopCount; i++)
         {
             var t = g.MatchedTroops[i];
@@ -638,11 +677,59 @@ public static class AdvisorPromptBuilder
         return sb.ToString().TrimEnd();
     }
 
+    private static string BuildSettlementSection(AdvisorContextEnvelope context, AdvisorPromptOptions opts)
+    {
+        var s = context.Settlement;
+        if (s is null || !s.HasSettlementIntent)
+        {
+            return string.Empty;
+        }
+
+        var sb = new StringBuilder();
+        sb.AppendLine("5b) YERLESIM & SALDIRI / SAVUNMA DEGERLENDIRMESI (CANLI KAMPANYA VERISI):");
+        sb.AppendLine($"- CozumlemeDurumu={SanitizeDataValue(s.ResolutionStatus, 32)} | HedefIfade={SanitizeDataValue(s.RawTargetExpression, 64)} | MevcutKonumdanMi={BoolTr(s.ResolvedFromCurrentLocation)} | DunyaVerisiHazir={BoolTr(s.IsWorldContextAvailable)}");
+        sb.AppendLine($"- DurumOzeti={SanitizeDataValue(s.StatusMessageTr, 180)}");
+
+        if (s.SnapshotCapturedAtUtc.HasValue)
+        {
+            sb.AppendLine($"- VeriZamaniUtc={s.SnapshotCapturedAtUtc.Value.ToString("O", Invariant)} | VeriYasiSn={(s.SnapshotAgeSeconds.HasValue ? s.SnapshotAgeSeconds.Value.ToString("F1", Invariant) : "yok")} | GuncelDegil(Stale)={BoolTr(s.IsSnapshotStale)}");
+        }
+
+        if (s.AmbiguousCandidateNamesTr.Count > 0)
+        {
+            sb.AppendLine($"- BelirsizYerlesimAdaylari=[{string.Join(", ", s.AmbiguousCandidateNamesTr.Take(6).Select(c => SanitizeDataValue(c, 56)))}]");
+        }
+
+        if (!string.IsNullOrWhiteSpace(s.CanonicalSettlementId))
+        {
+            sb.AppendLine($"- HedefYerlesim: Ad={SanitizeDataValue(s.CanonicalSettlementName, 64)} | StringId={SanitizeDataValue(s.CanonicalSettlementId, 48)} | Tur={SanitizeDataValue(s.SettlementType, 16)} | SahipKlan={SanitizeDataValue(s.OwnerClanName, 64)} | SahipFraksiyon={SanitizeDataValue(s.OwnerFactionName, 64)} | OyuncuyaAit={OptBool(s.IsPlayerOwned)} | SavastaMi={OptBool(s.IsAtWarWithPlayer)}");
+            sb.AppendLine($"- SavunmaVerisi: Garnizon={OptInt(s.GarrisonCount)} (Yarali={OptInt(s.GarrisonWoundedCount)}, Guc={OptFloat(s.GarrisonStrength)}) | Milis={OptInt(s.MilitiaCount)} (Guc={OptFloat(s.MilitiaStrength)}) | IceridekiLordBirlikleri={OptInt(s.StationedLordPartyCount)} (Asker={OptInt(s.StationedLordTroopCount)}, Guc={OptFloat(s.StationedLordStrength)}) | SurSeviyesi={OptInt(s.WallLevel)} | Erzak={OptFloat(s.FoodStocks)}");
+            sb.AppendLine($"- KusatmaDurumu: KusatmaAltinda={OptBool(s.IsUnderSiege)} | SaldiranKusatmaAskeri={OptInt(s.SiegeAttackerCount)} (Guc={OptFloat(s.SiegeAttackerStrength)}, KusatmaAraci={OptInt(s.AttackerSiegeEnginesCount)}) | SavunanKusatmaAskeri={OptInt(s.SiegeDefenderCount)} (Guc={OptFloat(s.SiegeDefenderStrength)}, SavunmaAraci={OptInt(s.DefenderSiegeEnginesCount)})");
+        }
+
+        sb.AppendLine($"- SaldiranGuc: OyuncuBirligi={OptInt(s.PlayerTotalTroopCount)} (Saglam={OptInt(s.PlayerHealthyTroopCount)}, Yarali={OptInt(s.PlayerWoundedTroopCount)}, Guc={OptFloat(s.PlayerPartyStrength)}) | OyuncuFraksiyonu={SanitizeDataValue(s.PlayerFactionName, 64)} | OyuncuMevcutYerlesimi={SanitizeDataValue(s.CurrentPlayerSettlementName, 48)}");
+        if (!string.IsNullOrWhiteSpace(s.AttachedArmyName) || s.AttachedArmyTotalManCount.HasValue)
+        {
+            sb.AppendLine($"- BagliMuttefikOrdu: Ad={SanitizeDataValue(s.AttachedArmyName, 64)} | BirlikSayisi={OptInt(s.AttachedArmyPartyCount)} | ToplamAsker={OptInt(s.AttachedArmyTotalManCount)} (Saglam={OptInt(s.AttachedArmyHealthyManCount)}) | Guc={OptFloat(s.AttachedArmyStrength)}");
+        }
+
+        sb.AppendLine($"- RiskDegerlendirmesi: Kategori={SanitizeDataValue(s.RiskAssessmentCategory, 32)} | Ozet={SanitizeDataValue(s.RiskAssessmentSummaryTr, 200)}");
+        if (s.MissingFieldsTr.Count > 0)
+        {
+            sb.AppendLine($"- EksikYerlesimVerileri: {string.Join(", ", s.MissingFieldsTr.Take(8).Select(m => SanitizeDataValue(m, 48)))}");
+        }
+
+        return sb.ToString().TrimEnd();
+    }
+
     private static string BuildDiagnosticsAndUnknownsSection(AdvisorContextEnvelope context, AdvisorPromptOptions opts, ref bool isTruncated)
     {
         var sb = new StringBuilder();
         sb.AppendLine("6) EKSIK / BILINMEYEN BILGILER & TANILAR:");
-        sb.AppendLine("- AlinmayanCanliVeriler: Asker XP, anlik yukseltme hazirligi, envanterdeki at/esya sayilari, kahraman beceri/ekipman/iliski, diplomasi, savas, erzak, moral.");
+        var liveMissingLine = context.Settlement is { IsWorldContextAvailable: true }
+            ? "- AlinmayanCanliVeriler: Asker XP, anlik yukseltme hazirligi, envanterdeki at/esya sayilari, kahraman beceri/ekipman/iliski, moral."
+            : "- AlinmayanCanliVeriler: Asker XP, anlik yukseltme hazirligi, envanterdeki at/esya sayilari, kahraman beceri/ekipman/iliski, diplomasi, savas, erzak, moral.";
+        sb.AppendLine(liveMissingLine);
 
         var combined = new List<AdvisorContextDiagnostic>();
         combined.AddRange(context.Diagnostics);
@@ -669,5 +756,7 @@ public static class AdvisorPromptBuilder
     }
 
     private static string BoolTr(bool value) => value ? "evet" : "hayir";
+    private static string OptBool(bool? value) => value.HasValue ? (value.Value ? "evet" : "hayir") : "yok";
     private static string OptInt(int? value) => value.HasValue ? value.Value.ToString(Invariant) : "yok";
+    private static string OptFloat(float? value) => value.HasValue ? value.Value.ToString("F1", Invariant) : "yok";
 }
