@@ -16,10 +16,9 @@ internal sealed record GeminiUsageMetadata(
     int? TotalTokenCount);
 
 /// <summary>
-/// Google Gemini Developer API advisor provider targeting Gemini Helium (`gemini-helium`).
-/// Uses fixed HTTPS endpoint `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`,
-/// authenticates exclusively via the `x-goog-api-key` header read from `GEMINI_API_KEY`,
-/// disables automatic redirects, performs zero automatic retries, and never calls the remote API during startup checks.
+/// Dormant legacy Google Gemini Developer API advisor provider targeting Gemini Helium (<c>gemini-helium</c>).
+/// Retained isolated for legacy reference and backward-compatibility tests only; NOT used in normal
+/// production routing or automatic fallback (replaced by Gemma 4 26B A4B + Gemini 3.5 Flash-Lite).
 /// </summary>
 public sealed class GeminiHeliumAdvisor : IAdvisorProvider
 {
