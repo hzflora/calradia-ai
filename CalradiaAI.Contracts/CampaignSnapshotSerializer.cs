@@ -32,6 +32,11 @@ namespace CalradiaAI.Contracts
                 initialCapacity += 256 + ((snapshot.PrisonerRoster.Entries?.Count ?? 0) * (includeHeroCulture ? 144 : includeHeroIdentity ? 112 : 64));
             }
 
+            if (snapshot.SchemaVersion >= SnapshotConstants.SchemaVersionV6 && snapshot.WorldContext is not null)
+            {
+                initialCapacity += 512 + ((snapshot.WorldContext.Settlements?.Count ?? 0) * 320);
+            }
+
             var sb = new StringBuilder(initialCapacity);
             sb.Append('{');
 
@@ -76,8 +81,132 @@ namespace CalradiaAI.Contracts
                 }
             }
 
+            if (snapshot.SchemaVersion >= SnapshotConstants.SchemaVersionV6)
+            {
+                sb.Append(',');
+                AppendJsonString(sb, "worldContext");
+                sb.Append(':');
+                if (snapshot.WorldContext is null)
+                {
+                    sb.Append("null");
+                }
+                else
+                {
+                    AppendWorldContext(sb, snapshot.WorldContext);
+                }
+            }
+
             sb.Append('}');
             return sb.ToString();
+        }
+
+        private static void AppendWorldContext(StringBuilder sb, WorldContextSnapshot world)
+        {
+            sb.Append('{');
+            AppendStringProperty(sb, "captureStatus", WorldContextCaptureStatuses.ToWireString(world.CaptureStatus), first: true);
+            AppendNullableStringProperty(sb, "playerFactionId", world.PlayerFactionId);
+            AppendNullableStringProperty(sb, "playerFactionName", world.PlayerFactionName);
+            AppendNullableFloatProperty(sb, "playerPartyStrength", world.PlayerPartyStrength);
+            AppendNullableIntProperty(sb, "playerHealthyTroopCount", world.PlayerHealthyTroopCount);
+            AppendNullableStringProperty(sb, "currentSettlementId", world.CurrentSettlementId);
+            AppendNullableStringProperty(sb, "currentSettlementName", world.CurrentSettlementName);
+
+            sb.Append(',');
+            AppendJsonString(sb, "attachedArmy");
+            sb.Append(':');
+            if (world.AttachedArmy is null)
+            {
+                sb.Append("null");
+            }
+            else
+            {
+                var army = world.AttachedArmy;
+                sb.Append('{');
+                AppendNullableStringProperty(sb, "armyName", army.ArmyName, first: true);
+                AppendNullableStringProperty(sb, "leaderName", army.LeaderName);
+                AppendIntProperty(sb, "partyCount", army.PartyCount);
+                AppendIntProperty(sb, "totalManCount", army.TotalManCount);
+                AppendIntProperty(sb, "totalHealthyMembers", army.TotalHealthyMembers);
+                AppendNullableFloatProperty(sb, "totalStrength", army.TotalStrength);
+                AppendBoolProperty(sb, "isPlayerLeader", army.IsPlayerLeader);
+                sb.Append('}');
+            }
+
+            sb.Append(',');
+            AppendJsonString(sb, "settlements");
+            sb.Append(':');
+            if (world.Settlements is null)
+            {
+                sb.Append("null");
+            }
+            else
+            {
+                sb.Append('[');
+                for (var i = 0; i < world.Settlements.Count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    var s = world.Settlements[i];
+                    if (s is null)
+                    {
+                        sb.Append("null");
+                    }
+                    else
+                    {
+                        sb.Append('{');
+                        AppendStringProperty(sb, "settlementId", s.SettlementId, first: true);
+                        AppendStringProperty(sb, "name", s.Name);
+                        AppendStringProperty(sb, "settlementType", s.SettlementType);
+                        AppendNullableStringProperty(sb, "cultureId", s.CultureId);
+                        AppendNullableStringProperty(sb, "ownerClanName", s.OwnerClanName);
+                        AppendNullableStringProperty(sb, "ownerFactionId", s.OwnerFactionId);
+                        AppendNullableStringProperty(sb, "ownerFactionName", s.OwnerFactionName);
+                        AppendNullableBoolProperty(sb, "isAtWarWithPlayer", s.IsAtWarWithPlayer);
+                        AppendBoolProperty(sb, "isPlayerOwned", s.IsPlayerOwned);
+                        AppendNullableIntProperty(sb, "garrisonCount", s.GarrisonCount);
+                        AppendNullableIntProperty(sb, "garrisonWoundedCount", s.GarrisonWoundedCount);
+                        AppendNullableFloatProperty(sb, "garrisonStrength", s.GarrisonStrength);
+                        AppendNullableIntProperty(sb, "militiaCount", s.MilitiaCount);
+                        AppendNullableFloatProperty(sb, "militiaStrength", s.MilitiaStrength);
+                        AppendNullableIntProperty(sb, "stationedLordPartyCount", s.StationedLordPartyCount);
+                        AppendNullableIntProperty(sb, "stationedLordTroopCount", s.StationedLordTroopCount);
+                        AppendNullableFloatProperty(sb, "stationedLordStrength", s.StationedLordStrength);
+                        AppendNullableIntProperty(sb, "wallLevel", s.WallLevel);
+                        AppendNullableFloatProperty(sb, "foodStocks", s.FoodStocks);
+                        AppendBoolProperty(sb, "isUnderSiege", s.IsUnderSiege);
+                        AppendNullableIntProperty(sb, "siegeAttackerCount", s.SiegeAttackerCount);
+                        AppendNullableIntProperty(sb, "siegeDefenderCount", s.SiegeDefenderCount);
+                        AppendNullableFloatProperty(sb, "siegeAttackerStrength", s.SiegeAttackerStrength);
+                        AppendNullableFloatProperty(sb, "siegeDefenderStrength", s.SiegeDefenderStrength);
+                        AppendNullableIntProperty(sb, "attackerSiegeEnginesCount", s.AttackerSiegeEnginesCount);
+                        AppendNullableIntProperty(sb, "defenderSiegeEnginesCount", s.DefenderSiegeEnginesCount);
+                        AppendNullableBoolProperty(sb, "isPlayerSiege", s.IsPlayerSiege);
+                        sb.Append('}');
+                    }
+                }
+                sb.Append(']');
+            }
+
+            sb.Append(',');
+            AppendJsonString(sb, "diagnosticCodes");
+            sb.Append(':');
+            if (world.DiagnosticCodes is null)
+            {
+                sb.Append("null");
+            }
+            else
+            {
+                sb.Append('[');
+                for (var i = 0; i < world.DiagnosticCodes.Count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    var code = world.DiagnosticCodes[i];
+                    if (code is null) sb.Append("null");
+                    else AppendJsonString(sb, code);
+                }
+                sb.Append(']');
+            }
+
+            sb.Append('}');
         }
 
         private static void AppendPrisonerRoster(StringBuilder sb, PrisonerRosterSnapshot prisonerRoster, bool includeHeroIdentity, bool includeHeroCulture)
@@ -269,9 +398,39 @@ namespace CalradiaAI.Contracts
             AppendJsonString(sb, value ?? string.Empty);
         }
 
-        private static void AppendNullableStringProperty(StringBuilder sb, string name, string? value)
+        private static void AppendNullableBoolProperty(StringBuilder sb, string name, bool? value)
         {
             sb.Append(',');
+            AppendJsonString(sb, name);
+            sb.Append(':');
+            if (value.HasValue)
+            {
+                sb.Append(value.Value ? "true" : "false");
+            }
+            else
+            {
+                sb.Append("null");
+            }
+        }
+
+        private static void AppendNullableFloatProperty(StringBuilder sb, string name, float? value)
+        {
+            sb.Append(',');
+            AppendJsonString(sb, name);
+            sb.Append(':');
+            if (value.HasValue && !float.IsNaN(value.Value) && !float.IsInfinity(value.Value))
+            {
+                sb.Append(Math.Round(value.Value, 1).ToString(CultureInfo.InvariantCulture));
+            }
+            else
+            {
+                sb.Append("null");
+            }
+        }
+
+        private static void AppendNullableStringProperty(StringBuilder sb, string name, string? value, bool first = false)
+        {
+            if (!first) sb.Append(',');
             AppendJsonString(sb, name);
             sb.Append(':');
             if (value is null)

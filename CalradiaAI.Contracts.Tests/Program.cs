@@ -43,6 +43,7 @@ internal static class Program
         .Concat(PrisonerRosterContractTests.GetTests())
         .Concat(HeroIdentityContractTests.GetTests())
         .Concat(HeroCultureV5ContractTests.GetTests())
+        .Concat(WorldContextV6ContractTests.GetTests())
         .ToArray();
 
         foreach (var (name, run) in tests)

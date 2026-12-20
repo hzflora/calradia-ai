@@ -21,8 +21,14 @@ namespace CalradiaAI.Contracts
         public PartyRosterSnapshot? Roster { get; set; }
 
         /// <summary>
-        /// Separate prisoner roster held by the player's main party (present for schemaVersion 3; must remain null and omitted from JSON for schemaVersion 1 and 2).
+        /// Separate prisoner roster held by the player's main party (present for schemaVersion 3+; must remain null and omitted from JSON for schemaVersion 1 and 2).
         /// </summary>
         public PrisonerRosterSnapshot? PrisonerRoster { get; set; }
+
+        /// <summary>
+        /// Live campaign world, diplomacy, player/allied army strength, and global fortified settlement snapshot
+        /// (present for schemaVersion 6+; must remain null and omitted from JSON for schemaVersion 1-5).
+        /// </summary>
+        public WorldContextSnapshot? WorldContext { get; set; }
     }
 }
