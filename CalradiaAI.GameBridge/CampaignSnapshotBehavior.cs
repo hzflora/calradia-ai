@@ -301,7 +301,14 @@ namespace CalradiaAI.GameBridge
                 sourceRosterAvailable: rawPrisoners != null && prisonerReadError == null,
                 unavailableReason: prisonerReadError);
 
-            return CampaignSnapshotFactory.CreateActiveV5Snapshot(
+            string worldReadError;
+            var rawWorld = BannerlordWorldContextAdapter.ReadWorldContextOnMainThread(_campaign, out worldReadError);
+            var worldContext = WorldContextCollector.BuildWorldContextSnapshot(
+                raw: rawWorld,
+                sourceAvailable: rawWorld != null && worldReadError == null,
+                unavailableReason: worldReadError);
+
+            return CampaignSnapshotFactory.CreateActiveV6Snapshot(
                 sessionId: _sessionId,
                 capturedAtUtc: DateTimeOffset.UtcNow,
                 gameState: SnapshotConstants.GameStateCampaign,
@@ -311,7 +318,8 @@ namespace CalradiaAI.GameBridge
                 gold: rawGold,
                 troopCount: rawTroopCount,
                 roster: rosterResult.Roster,
-                prisonerRoster: prisonerResult.PrisonerRoster);
+                prisonerRoster: prisonerResult.PrisonerRoster,
+                worldContext: worldContext);
         }
 
         private void LogInitialRosterCaptureState(CampaignSnapshot snapshot, PartyRosterCollectionResult rosterResult)

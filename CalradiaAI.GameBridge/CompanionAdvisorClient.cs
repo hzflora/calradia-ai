@@ -105,6 +105,7 @@ namespace CalradiaAI.GameBridge
         public string TtsWarningTr { get; }
         public string ContextStatusLabelTr { get; }
         public long ElapsedMilliseconds { get; }
+        public string ResolutionSummaryTr { get; }
 
         public CompanionConversationEntry(
             string interactionId,
@@ -117,7 +118,8 @@ namespace CalradiaAI.GameBridge
             string errorMessageTr,
             string ttsWarningTr,
             string contextStatusLabelTr,
-            long elapsedMilliseconds)
+            long elapsedMilliseconds,
+            string resolutionSummaryTr = "")
         {
             InteractionId = interactionId ?? string.Empty;
             Source = string.IsNullOrWhiteSpace(source) ? "Yazılı" : source;
@@ -130,6 +132,7 @@ namespace CalradiaAI.GameBridge
             TtsWarningTr = ttsWarningTr ?? string.Empty;
             ContextStatusLabelTr = contextStatusLabelTr ?? string.Empty;
             ElapsedMilliseconds = elapsedMilliseconds;
+            ResolutionSummaryTr = resolutionSummaryTr ?? string.Empty;
         }
     }
 
@@ -370,6 +373,7 @@ namespace CalradiaAI.GameBridge
             int maxDurationSeconds,
             CancellationToken cancellationToken);
         Task<CompanionVoiceActionResult> StopVoiceRecordingAsync(string sessionId, CancellationToken cancellationToken);
+        Task<CompanionVoiceActionResult> StopVoicePlaybackAsync(CancellationToken cancellationToken);
         Task<CompanionVoiceActionResult> CancelVoiceAsync(CancellationToken cancellationToken);
         Task<CompanionVoiceConfigApplyResult> ApplyVoiceConfigAsync(
             AdvisorOverlayConfig config,
@@ -616,7 +620,8 @@ namespace CalradiaAI.GameBridge
                                 errorMessageTr: GetString(f, "errorMessageTr", string.Empty),
                                 ttsWarningTr: GetString(f, "ttsWarningTr", string.Empty),
                                 contextStatusLabelTr: GetString(f, "contextStatusLabelTr", string.Empty),
-                                elapsedMilliseconds: GetLong(f, "elapsedMilliseconds", 0));
+                                elapsedMilliseconds: GetLong(f, "elapsedMilliseconds", 0),
+                                resolutionSummaryTr: GetString(f, "resolutionSummaryTr", string.Empty));
                         }
 
                         return new CompanionConversationHistoryResult(true, version, entries);
@@ -749,6 +754,11 @@ namespace CalradiaAI.GameBridge
         {
             var payload = BuildVoiceStopJson(sessionId);
             return await SendVoiceActionAsync("/api/voice/stop", payload, cancellationToken).ConfigureAwait(false);
+        }
+
+        public async Task<CompanionVoiceActionResult> StopVoicePlaybackAsync(CancellationToken cancellationToken)
+        {
+            return await SendVoiceActionAsync("/api/voice/stop-playback", "{}", cancellationToken).ConfigureAwait(false);
         }
 
         public async Task<CompanionVoiceActionResult> CancelVoiceAsync(CancellationToken cancellationToken)

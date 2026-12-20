@@ -112,6 +112,17 @@ namespace CalradiaAI.GameBridge
             IsRecording = false;
         }
 
+        /// <summary>
+        /// Locks out push-to-talk recording until the physical key is fully released.
+        /// Used when F8 was pressed during active Piper playback to stop speech rather than start recording,
+        /// ensuring neither the current key-down nor its subsequent key-up triggers any recording lifecycle action.
+        /// </summary>
+        public void SuppressUntilKeyRelease()
+        {
+            IsRecording = false;
+            IsHoldingKey = true;
+        }
+
         public void Reset()
         {
             IsRecording = false;

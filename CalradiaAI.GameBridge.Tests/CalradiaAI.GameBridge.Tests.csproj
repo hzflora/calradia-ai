@@ -17,6 +17,7 @@
     <Compile Include="..\CalradiaAI.GameBridge\GameBridgeLogger.cs" Link="GameBridgeLogger.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\PartyRosterCollector.cs" Link="PartyRosterCollector.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\PrisonerRosterCollector.cs" Link="PrisonerRosterCollector.cs" />
+    <Compile Include="..\CalradiaAI.GameBridge\WorldContextCollector.cs" Link="WorldContextCollector.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\CampaignSnapshotFactory.cs" Link="CampaignSnapshotFactory.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\SnapshotJsonSerializer.cs" Link="SnapshotJsonSerializer.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\SnapshotTransport.cs" Link="SnapshotTransport.cs" />
@@ -24,6 +25,7 @@
     <Compile Include="..\CalradiaAI.GameBridge\ModIdentity.cs" Link="ModIdentity.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\AdvisorOverlayConfig.cs" Link="AdvisorOverlayConfig.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\PushToTalkStateMachine.cs" Link="PushToTalkStateMachine.cs" />
+    <Compile Include="..\CalradiaAI.GameBridge\PlaybackInterruptCoordinator.cs" Link="PlaybackInterruptCoordinator.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\VoiceHudStateMachine.cs" Link="VoiceHudStateMachine.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\McmSettingsBridge.cs" Link="McmSettingsBridge.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\InGameMarkdownFormatter.cs" Link="InGameMarkdownFormatter.cs" />

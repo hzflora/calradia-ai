@@ -33,8 +33,12 @@ namespace CalradiaAI.GameBridge
         private readonly GameBridgeLogger _logger;
         private readonly AdvisorOverlayStateMachine _state;
         private readonly VoiceHudController _voiceHud;
+        private readonly PlaybackInterruptCoordinator _playbackInterrupt;
         private readonly object _queueLock = new object();
         private readonly Queue<Action> _mainThreadQueue = new Queue<Action>();
+
+        private ScreenBase _interruptAttachedScreen;
+        private SpeechInterruptLayer _interruptLayer;
 
         private AdvisorOverlayConfig _config;
         private InputKey _toggleKey;
@@ -77,6 +81,7 @@ namespace CalradiaAI.GameBridge
             _logger = logger;
             _state = new AdvisorOverlayStateMachine(_config);
             _voiceHud = new VoiceHudController(logger);
+            _playbackInterrupt = new PlaybackInterruptCoordinator();
             _toggleKey = ResolveInputKey(_config.ToggleKeyName, InputKey.F10);
             _pushToTalkKey = ResolveInputKey(_config.PushToTalkKeyName, InputKey.F8);
             _ptt = new PushToTalkStateMachine(_config.MaxRecordingSeconds);
@@ -203,6 +208,7 @@ namespace CalradiaAI.GameBridge
             var utcNow = DateTimeOffset.UtcNow;
             var campaignActive = hasActiveCampaign && Campaign.Current != null;
             _voiceHud.OnMainThreadTick(campaignActive, utcNow);
+            SyncSpeechInterruptLayer(campaignActive);
 
             if (IsSettingsOpen)
             {
@@ -228,6 +234,11 @@ namespace CalradiaAI.GameBridge
                 if (!campaignActive || currentTop == null || !ReferenceEquals(currentTop, _attachedScreen))
                 {
                     CloseOverlay("Ekran veya kampanya değiştiği için kapatıldı.", cancelActiveVoice: !campaignActive);
+                    return;
+                }
+
+                if (TryHandleActiveSpeechInterruption(_layer, utcNow))
+                {
                     return;
                 }
 
@@ -258,7 +269,12 @@ namespace CalradiaAI.GameBridge
                 return;
             }
 
-            if (_state.IsVoiceBusy && Input.IsKeyPressed(InputKey.Escape))
+            if (TryHandleActiveSpeechInterruption(null, utcNow))
+            {
+                return;
+            }
+
+            if (_state.IsVoiceBusy && !_state.IsVoiceSpeaking && Input.IsKeyPressed(InputKey.Escape))
             {
                 CancelActiveVoice(sendBackendCancel: true, waitBriefly: false);
                 return;
@@ -279,6 +295,8 @@ namespace CalradiaAI.GameBridge
 
         public void OnCampaignEnded()
         {
+            DetachSpeechInterruptLayer();
+            _playbackInterrupt.Reset();
             CloseSettingsOverlay();
             CancelActiveVoice(sendBackendCancel: true, waitBriefly: false);
             _voiceHud.Hide();
@@ -294,11 +312,159 @@ namespace CalradiaAI.GameBridge
             }
 
             _disposed = true;
+            DetachSpeechInterruptLayer();
+            _playbackInterrupt.Reset();
             CloseSettingsOverlay();
             CancelActiveVoice(sendBackendCancel: true, waitBriefly: true);
             _voiceHud.Dispose();
             CloseOverlay("Modül kapatılıyor.", cancelActiveVoice: true);
             CancelActiveRequest();
+        }
+
+        private void SyncSpeechInterruptLayer(bool campaignActive)
+        {
+            // Attach our lightweight ESC-consuming ScreenLayer ONLY while Piper playback is active
+            // and neither F10 nor Settings is open (those Gauntlet layers already capture Escape).
+            var shouldAttach = campaignActive && _state.IsVoiceSpeaking && !IsOpen && !IsSettingsOpen && !_disposed;
+            if (!shouldAttach)
+            {
+                DetachSpeechInterruptLayer();
+                return;
+            }
+
+            var topScreen = ScreenManager.TopScreen;
+            if (topScreen == null)
+            {
+                DetachSpeechInterruptLayer();
+                return;
+            }
+
+            if (_interruptLayer != null && ReferenceEquals(_interruptAttachedScreen, topScreen))
+            {
+                return;
+            }
+
+            DetachSpeechInterruptLayer();
+            try
+            {
+                _interruptLayer = new SpeechInterruptLayer(
+                    isSpeakingProvider: () => _state.IsVoiceSpeaking && !IsOpen && !IsSettingsOpen && !_disposed,
+                    onEscapeIntercepted: () =>
+                    {
+                        var decision = _playbackInterrupt.EvaluateTick(
+                            isSpeaking: _state.IsVoiceSpeaking,
+                            activeSessionId: _activeVoiceSessionId,
+                            f8Pressed: false,
+                            f8Down: false,
+                            escPressed: true,
+                            escDown: true);
+                        if (decision == PlaybackInterruptAction.InterruptViaEsc)
+                        {
+                            ExecutePlaybackStop("ESC");
+                        }
+                    });
+                _interruptAttachedScreen = topScreen;
+                _interruptAttachedScreen.AddLayer(_interruptLayer);
+            }
+            catch (Exception ex)
+            {
+                _logger?.Debug("ESC ses kesme katmanı eklenemedi: " + ex.Message);
+                DetachSpeechInterruptLayer();
+            }
+        }
+
+        private void DetachSpeechInterruptLayer()
+        {
+            var layer = _interruptLayer;
+            var screen = _interruptAttachedScreen;
+            _interruptLayer = null;
+            _interruptAttachedScreen = null;
+
+            if (layer == null)
+            {
+                return;
+            }
+
+            try
+            {
+                if (screen != null && screen.HasLayer(layer))
+                {
+                    screen.RemoveLayer(layer);
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private bool TryHandleActiveSpeechInterruption(GauntletLayer activeLayer, DateTimeOffset utcNow)
+        {
+            var f8Pressed = Input.IsKeyPressed(_pushToTalkKey) ||
+                            (activeLayer != null && activeLayer.Input.IsKeyPressed(_pushToTalkKey));
+            var f8Down = Input.IsKeyDown(_pushToTalkKey) ||
+                         Input.IsKeyDownImmediate(_pushToTalkKey) ||
+                         (activeLayer != null && activeLayer.Input.IsKeyDown(_pushToTalkKey));
+            var escPressed = IsKeyPressedOnAnyContext(InputKey.Escape, activeLayer);
+            var escDown = Input.IsKeyDown(InputKey.Escape) ||
+                          (activeLayer != null && activeLayer.Input.IsKeyDown(InputKey.Escape));
+
+            var decision = _playbackInterrupt.EvaluateTick(
+                isSpeaking: _state.IsVoiceSpeaking,
+                activeSessionId: _activeVoiceSessionId,
+                f8Pressed: f8Pressed,
+                f8Down: f8Down,
+                escPressed: escPressed,
+                escDown: escDown);
+
+            if (decision == PlaybackInterruptAction.InterruptViaF8)
+            {
+                // Suppress PTT until F8 is physically released so neither this press nor its release triggers recording!
+                _ptt.SuppressUntilKeyRelease();
+                ExecutePlaybackStop(_config.FormatPushToTalkShortcutLabel());
+                return true;
+            }
+
+            if (decision == PlaybackInterruptAction.InterruptViaEsc)
+            {
+                if (activeLayer == null)
+                {
+                    // Belt-and-suspenders key clear if ESC arrived on the same frame before layer detachment.
+                    Input.ClearKeys();
+                }
+                ExecutePlaybackStop("ESC");
+                return true;
+            }
+
+            return false;
+        }
+
+        private void ExecutePlaybackStop(string triggerLabel)
+        {
+            var sessionId = _activeVoiceSessionId;
+            _logger?.Info("[Interaction:" + sessionId + "] Seslendirme durduruluyor (Tetikleyici=" + triggerLabel + ").");
+
+            DetachSpeechInterruptLayer();
+            StopVoiceStatusPolling();
+            _voiceHud.Hide();
+            _activeVoiceSessionId = string.Empty;
+            _state.MarkPlaybackStopped();
+            _viewModel?.SyncAllProperties();
+
+            if (!IsOpen)
+            {
+                TryDisplayBannerlordToast("Seslendirme durduruldu.", isError: false);
+            }
+
+            Task.Run(async () =>
+            {
+                var res = await _client.StopVoicePlaybackAsync(CancellationToken.None).ConfigureAwait(false);
+                EnqueueMainThread(() =>
+                {
+                    _playbackInterrupt.NotifyStopCompleted();
+                    TriggerHistorySyncIfNewer(res.HistoryVersion);
+                    _viewModel?.SyncAllProperties();
+                });
+            });
         }
 
         private void EvaluatePushToTalkTick(bool allowStart, bool forceCancel, GauntletLayer activeLayer, DateTimeOffset utcNow)

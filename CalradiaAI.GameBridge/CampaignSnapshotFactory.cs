@@ -169,7 +169,41 @@ namespace CalradiaAI.GameBridge
                 gold,
                 troopCount,
                 roster,
-                prisonerRoster);
+                prisonerRoster,
+                worldContext: null);
+        }
+
+        public static CampaignSnapshot CreateActiveV6Snapshot(
+            string sessionId,
+            DateTimeOffset capturedAtUtc,
+            string gameState,
+            string playerName,
+            string clanName,
+            string culture,
+            int? gold,
+            int? troopCount,
+            PartyRosterSnapshot roster,
+            PrisonerRosterSnapshot prisonerRoster,
+            WorldContextSnapshot worldContext)
+        {
+            return CreateActiveDetailedSnapshot(
+                SnapshotConstants.SchemaVersionV6,
+                sessionId,
+                capturedAtUtc,
+                gameState,
+                playerName,
+                clanName,
+                culture,
+                gold,
+                troopCount,
+                roster,
+                prisonerRoster,
+                worldContext ?? new WorldContextSnapshot
+                {
+                    CaptureStatus = WorldContextCaptureStatus.Unavailable,
+                    Settlements = Array.Empty<SettlementStatusSnapshot>(),
+                    DiagnosticCodes = new[] { WorldContextDiagnosticCodes.WorldContextUnavailable }
+                });
         }
 
         private static CampaignSnapshot CreateActiveDetailedSnapshot(
@@ -183,7 +217,8 @@ namespace CalradiaAI.GameBridge
             int? gold,
             int? troopCount,
             PartyRosterSnapshot roster,
-            PrisonerRosterSnapshot prisonerRoster)
+            PrisonerRosterSnapshot prisonerRoster,
+            WorldContextSnapshot worldContext = null)
         {
             var effectiveState = SnapshotConstants.IsValidGameState(gameState)
                 ? gameState
@@ -216,7 +251,8 @@ namespace CalradiaAI.GameBridge
                     Entries = Array.Empty<PrisonerRosterEntry>(),
                     CapturedTotalCount = 0,
                     DiagnosticCodes = new[] { PrisonerRosterDiagnosticCodes.PrisonerCaptureUnavailable }
-                }
+                },
+                WorldContext = schemaVersion >= SnapshotConstants.SchemaVersionV6 ? worldContext : null
             };
         }
 

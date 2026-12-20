@@ -25,6 +25,7 @@ namespace CalradiaAI.GameBridge
         private bool _isTextAskBusy;
         private bool _isVoiceBusy;
         private bool _isVoiceRecording;
+        private bool _isVoiceSpeaking;
         private string _trackedVoiceSessionId;
         private string _lastRenderedVoiceAnswerSessionId;
         private long _lastAppliedVoiceSequence;
@@ -51,6 +52,7 @@ namespace CalradiaAI.GameBridge
         public bool IsBusy => _isTextAskBusy || _isVoiceBusy;
         public bool IsVoiceBusy => _isVoiceBusy;
         public bool IsVoiceRecording => _isVoiceRecording;
+        public bool IsVoiceSpeaking => _isVoiceSpeaking;
         public bool CanSend => !IsBusy;
         public bool CanCancel => IsBusy;
         public long LastAppliedHistoryVersion => _lastAppliedHistoryVersion;
@@ -155,6 +157,12 @@ namespace CalradiaAI.GameBridge
                 {
                     sb.Append("\nSen: ");
                     sb.Append(InGameMarkdownFormatter.FormatForOverlay(e.UserQuestion));
+                }
+
+                if (!string.IsNullOrWhiteSpace(e.ResolutionSummaryTr))
+                {
+                    sb.Append('\n');
+                    sb.Append(InGameMarkdownFormatter.FormatForOverlay(e.ResolutionSummaryTr));
                 }
 
                 if (!string.IsNullOrWhiteSpace(e.AssistantResponse))
@@ -383,6 +391,7 @@ namespace CalradiaAI.GameBridge
 
             _isVoiceBusy = true;
             _isVoiceRecording = true;
+            _isVoiceSpeaking = false;
             _trackedVoiceSessionId = string.Empty;
             VoiceStatusText = "Ses: Dinleniyor";
             ProgressStatusText = "Dinleniyor…";
@@ -395,6 +404,7 @@ namespace CalradiaAI.GameBridge
             {
                 _isVoiceBusy = false;
                 _isVoiceRecording = false;
+                _isVoiceSpeaking = false;
                 _trackedVoiceSessionId = string.Empty;
                 VoiceStatusText = "Ses: Web bağlantısı yok";
                 ProgressStatusText = "Web bağlantısı yok";
@@ -405,6 +415,7 @@ namespace CalradiaAI.GameBridge
             {
                 _isVoiceBusy = false;
                 _isVoiceRecording = false;
+                _isVoiceSpeaking = false;
                 _trackedVoiceSessionId = string.Empty;
                 var label = string.IsNullOrWhiteSpace(result.StatusLabelTr)
                     ? (string.IsNullOrWhiteSpace(result.ErrorMessageTr) ? "Ses kaydı başlatılamadı" : result.ErrorMessageTr)
@@ -444,6 +455,7 @@ namespace CalradiaAI.GameBridge
             {
                 _isVoiceBusy = false;
                 _isVoiceRecording = false;
+                _isVoiceSpeaking = false;
                 VoiceStatusText = "Ses: Web bağlantısı yok";
                 if (!_isTextAskBusy)
                 {
@@ -464,6 +476,7 @@ namespace CalradiaAI.GameBridge
             {
                 _isVoiceBusy = true;
                 _isVoiceRecording = status.IsRecording;
+                _isVoiceSpeaking = string.Equals(status.State, "Speaking", StringComparison.OrdinalIgnoreCase);
                 if (!string.IsNullOrWhiteSpace(status.SessionId))
                 {
                     _trackedVoiceSessionId = status.SessionId;
@@ -485,6 +498,7 @@ namespace CalradiaAI.GameBridge
             var wasVoiceBusy = _isVoiceBusy;
             _isVoiceBusy = false;
             _isVoiceRecording = false;
+            _isVoiceSpeaking = false;
 
             if (string.Equals(status.State, "Cancelled", StringComparison.OrdinalIgnoreCase))
             {
@@ -552,11 +566,22 @@ namespace CalradiaAI.GameBridge
             }
         }
 
+        public void MarkPlaybackStopped()
+        {
+            _isVoiceBusy = false;
+            _isVoiceRecording = false;
+            _isVoiceSpeaking = false;
+            _trackedVoiceSessionId = string.Empty;
+            VoiceStatusText = "Ses: Hazır";
+            ProgressStatusText = "Seslendirme durduruldu.";
+        }
+
         public void MarkCancelled()
         {
             _isTextAskBusy = false;
             _isVoiceBusy = false;
             _isVoiceRecording = false;
+            _isVoiceSpeaking = false;
             _trackedVoiceSessionId = string.Empty;
             VoiceStatusText = "Ses: İptal edildi";
             ProgressStatusText = "İstek iptal edildi.";
