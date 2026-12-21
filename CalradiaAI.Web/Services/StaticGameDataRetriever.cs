@@ -47,6 +47,8 @@ public sealed class StaticGameDataRetriever : IStaticGameDataRetriever
         "dallan",
         "upgrade",
         "branch",
+        "sonraki seviye",
+        "sonraki birli",
         "hangi birliğe",
         "hangi birliklere",
         "neye yükselir",
@@ -63,6 +65,7 @@ public sealed class StaticGameDataRetriever : IStaticGameDataRetriever
     private readonly IGameDataRepositoryProvider _repositoryProvider;
     private readonly IGameDataMetadataProvider _metadataProvider;
     private readonly IUpgradeTreeService? _upgradeTreeService;
+    private readonly TroopEntityResolver? _entityResolver;
     private readonly IReadOnlyList<IndexedNameGroup> _indexedNameGroups;
     private readonly IReadOnlyList<IndexedCultureTerm> _indexedCultureTerms;
 
@@ -79,12 +82,14 @@ public sealed class StaticGameDataRetriever : IStaticGameDataRetriever
         if (repo is not null)
         {
             _upgradeTreeService = new UpgradeTreeService(repo);
+            _entityResolver = new TroopEntityResolver(repo, id => _metadataProvider.ResolveCultureDisplayName(id));
             _indexedNameGroups = BuildNormalizedNameIndex(repo);
             _indexedCultureTerms = BuildNormalizedCultureIndex(repo, _metadataProvider);
         }
         else
         {
             _upgradeTreeService = null;
+            _entityResolver = null;
             _indexedNameGroups = Array.Empty<IndexedNameGroup>();
             _indexedCultureTerms = Array.Empty<IndexedCultureTerm>();
         }
@@ -125,9 +130,11 @@ public sealed class StaticGameDataRetriever : IStaticGameDataRetriever
         var ambiguousTerms = new HashSet<string>(StringComparer.Ordinal);
         var matchedCultures = new List<AdvisorMatchedCultureGroup>();
         var matchedCultureIds = new HashSet<string>(StringComparer.Ordinal);
+        var entityTraces = new List<AdvisorEntityResolutionTrace>();
+        string? normalizedInterpretation = null;
         var isTruncated = false;
 
-        // Build regular-roster lookup early so culture-level queries can prioritize player's live roster troops.
+        // Build regular-roster lookup early ONLY as informational metadata (NEVER to restrict or filter catalog lookup!).
         var rosterById = BuildRegularRosterLookup(regularRoster);
 
         // Pass 1: Exact canonical StringId tokens (case-sensitive).
@@ -161,6 +168,15 @@ public sealed class StaticGameDataRetriever : IStaticGameDataRetriever
 
                 matchedIds.Add(byId.StringId);
                 matchedTroops.Add(byId);
+                entityTraces.Add(new AdvisorEntityResolutionTrace(
+                    RawExpression: token,
+                    MatchKind: nameof(EntityMatchKind.Exact),
+                    EntityType: nameof(ResolvedEntityType.Troop),
+                    Confidence: 1.0,
+                    ResolvedStringId: byId.StringId,
+                    ResolvedDisplayNameTr: repository.GetLocalizedName(byId.StringId, "tr"),
+                    CandidateSummariesTr: Array.Empty<string>(),
+                    ClarificationMessageTr: null));
                 continue;
             }
 
@@ -310,6 +326,133 @@ public sealed class StaticGameDataRetriever : IStaticGameDataRetriever
             AddCultureGroup(cultureId, term);
         }
 
+        // Pass 3: Multi-stage Turkish/diacritic/alias/fuzzy & multi-entity resolution over the COMPLETE GameData catalog
+        // via TroopEntityResolver BEFORE broad culture-group expansion so misrecognized troop phrases like
+        // "valandiya öncüsü" or "vlandiya öncü" resolve to the exact troop instead of flooding with culture defaults.
+        var maskedQuestion = new string(phrasePassBuffer).Trim();
+        if (_entityResolver is not null && maskedQuestion.Length >= 3)
+        {
+            var resolvedQuery = _entityResolver.ResolveQuestion(maskedQuestion);
+            normalizedInterpretation = resolvedQuery.NormalizedInterpretation;
+
+            foreach (var item in resolvedQuery.Items)
+            {
+                if (item.MatchKind == EntityMatchKind.Ambiguous && item.AmbiguousCandidates.Count > 0)
+                {
+                    var ambKey = item.RawExpression;
+                    var candidateInfos = item.AmbiguousCandidates
+                        .Take(MaxAmbiguousCandidates)
+                        .Select(t => new AdvisorAmbiguousTroopCandidate(
+                            StringId: t.StringId,
+                            LocalizedName: repository.GetLocalizedName(t.StringId, "tr"),
+                            KindLabelTr: FormatTurkishKind(t.TroopKind),
+                            RoleLabelTr: FormatTurkishRole(t.TroopRole),
+                            DerivedBaseTier: t.DerivedBaseTier))
+                        .ToArray();
+
+                    if (item.AmbiguousCandidates.Count > MaxAmbiguousCandidates)
+                    {
+                        isTruncated = true;
+                    }
+
+                    var candidateIdSig = string.Join('|', candidateInfos.Select(c => c.StringId));
+                    var alreadyAdded = ambiguousMatches.Any(a =>
+                        string.Equals(string.Join('|', a.Candidates.Select(c => c.StringId)), candidateIdSig, StringComparison.Ordinal));
+                    if (!alreadyAdded && ambiguousTerms.Add(ambKey))
+                    {
+                        ambiguousMatches.Add(new AdvisorAmbiguousTroopMatch(
+                            MatchedTerm: ambKey,
+                            Candidates: Array.AsReadOnly(candidateInfos)));
+                    }
+
+                    var summaries = candidateInfos.Select(c =>
+                    {
+                        var cultureTr = repository.TryGetById(c.StringId, out var def) && def is not null
+                            ? (_metadataProvider.ResolveCultureDisplayName(def.CultureId) ?? def.CultureId ?? "Genel")
+                            : "Genel";
+                        return $"{c.LocalizedName} ({c.StringId}, {cultureTr}, {c.RoleLabelTr}, T{c.DerivedBaseTier?.ToString(CultureInfo.InvariantCulture) ?? "?"})";
+                    }).ToArray();
+
+                    entityTraces.Add(new AdvisorEntityResolutionTrace(
+                        RawExpression: item.RawExpression,
+                        MatchKind: item.MatchKind.ToString(),
+                        EntityType: item.EntityType.ToString(),
+                        Confidence: item.Confidence,
+                        ResolvedStringId: null,
+                        ResolvedDisplayNameTr: null,
+                        CandidateSummariesTr: Array.AsReadOnly(summaries),
+                        ClarificationMessageTr: $"\"{item.RawExpression}\" ifadesi birden fazla birliğe karşılık geliyor. Şunlardan hangisini kastediyorsun?"));
+                    continue;
+                }
+
+                if (item.EntityType == ResolvedEntityType.Troop && item.ResolvedTroop is not null)
+                {
+                    var troop = item.ResolvedTroop;
+                    if (!matchedIds.Contains(troop.StringId))
+                    {
+                        if (matchedTroops.Count >= MaxMatchedTroops)
+                        {
+                            isTruncated = true;
+                        }
+                        else
+                        {
+                            matchedIds.Add(troop.StringId);
+                            matchedTroops.Add(troop);
+                        }
+                    }
+
+                    if (!entityTraces.Any(t => string.Equals(t.ResolvedStringId, troop.StringId, StringComparison.Ordinal)))
+                    {
+                        entityTraces.Add(new AdvisorEntityResolutionTrace(
+                            RawExpression: item.RawExpression,
+                            MatchKind: item.MatchKind.ToString(),
+                            EntityType: item.EntityType.ToString(),
+                            Confidence: item.Confidence,
+                            ResolvedStringId: troop.StringId,
+                            ResolvedDisplayNameTr: item.ResolvedDisplayNameTr ?? repository.GetLocalizedName(troop.StringId, "tr"),
+                            CandidateSummariesTr: Array.Empty<string>(),
+                            ClarificationMessageTr: null));
+                    }
+                    continue;
+                }
+
+                if (item.EntityType == ResolvedEntityType.Culture && !string.IsNullOrWhiteSpace(item.ResolvedCultureId))
+                {
+                    var hasTroopFromSameCulture = matchedTroops.Any(t =>
+                        string.Equals(t.CultureId, item.ResolvedCultureId, StringComparison.Ordinal));
+                    if (!hasTroopFromSameCulture || resolvedQuery.HasMultipleEntityExpressions)
+                    {
+                        AddCultureGroup(item.ResolvedCultureId!, item.RawExpression);
+                        entityTraces.Add(new AdvisorEntityResolutionTrace(
+                            RawExpression: item.RawExpression,
+                            MatchKind: item.MatchKind.ToString(),
+                            EntityType: item.EntityType.ToString(),
+                            Confidence: item.Confidence,
+                            ResolvedStringId: item.ResolvedCultureId,
+                            ResolvedDisplayNameTr: item.ResolvedDisplayNameTr ?? (_metadataProvider.ResolveCultureDisplayName(item.ResolvedCultureId) ?? item.ResolvedCultureId),
+                            CandidateSummariesTr: Array.Empty<string>(),
+                            ClarificationMessageTr: null));
+                    }
+                    continue;
+                }
+
+                if (item.MatchKind == EntityMatchKind.NoMatch && hasUpgradeIntent && !string.IsNullOrWhiteSpace(item.RawExpression))
+                {
+                    entityTraces.Add(new AdvisorEntityResolutionTrace(
+                        RawExpression: item.RawExpression,
+                        MatchKind: nameof(EntityMatchKind.NoMatch),
+                        EntityType: nameof(ResolvedEntityType.Unknown),
+                        Confidence: 0.0,
+                        ResolvedStringId: null,
+                        ResolvedDisplayNameTr: null,
+                        CandidateSummariesTr: Array.Empty<string>(),
+                        ClarificationMessageTr: $"\"{item.RawExpression}\" ifadesi statik GameData kataloğunda hiçbir birlikle eşleştirilemedi."));
+                }
+            }
+        }
+
+        // Pass 4: Fallback culture-group resolution for uncovered culture phrases (only when Pass 2/3 did not already
+        // match a specific troop from that culture inside the question).
         if (normalizedLowerTr.Length >= 3)
         {
             foreach (var cultureTerm in _indexedCultureTerms)
@@ -320,6 +463,11 @@ public sealed class StaticGameDataRetriever : IStaticGameDataRetriever
                 }
 
                 if (IsCoveredByExistingSpan(coveredSpans, spanStart, spanEnd))
+                {
+                    continue;
+                }
+
+                if (matchedTroops.Any(t => string.Equals(t.CultureId, cultureTerm.CultureId, StringComparison.Ordinal)))
                 {
                     continue;
                 }
@@ -382,7 +530,9 @@ public sealed class StaticGameDataRetriever : IStaticGameDataRetriever
             UpgradeTrees: Array.AsReadOnly(upgradeTrees.ToArray()),
             StaticBoundaryNoticeTr: StaticBoundaryNoticeTr,
             IsTruncated: isTruncated,
-            MatchedCultures: Array.AsReadOnly(matchedCultures.ToArray()));
+            MatchedCultures: Array.AsReadOnly(matchedCultures.ToArray()),
+            EntityResolutions: Array.AsReadOnly(entityTraces.ToArray()),
+            NormalizedInterpretation: normalizedInterpretation);
     }
 
     private AdvisorUpgradeTreeSummary BuildUpgradeTreeSummary(

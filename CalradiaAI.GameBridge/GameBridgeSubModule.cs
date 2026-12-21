@@ -2,14 +2,19 @@ using System;
 using System.Globalization;
 using TaleWorlds.CampaignSystem;
 using TaleWorlds.Core;
+using TaleWorlds.Library;
 using TaleWorlds.MountAndBlade;
 
 namespace CalradiaAI.GameBridge
 {
     public sealed class GameBridgeSubModule : MBSubModuleBase
     {
+        private readonly ModuleLoadNotifier _loadNotifier = new ModuleLoadNotifier();
         private GameBridgeLogger _logger;
+        private CompanionProcessManager _companionManager;
         private SnapshotPublisher _publisher;
+        private AdvisorOverlayController _overlayController;
+        private McmSettingsBridge _mcmBridge;
         private CampaignSnapshotBehavior _activeBehavior;
         private EventHandler _processExitHandler;
 
@@ -19,36 +24,57 @@ namespace CalradiaAI.GameBridge
 
             try
             {
-                _logger = GameBridgeLogger.Create(line => TaleWorlds.Library.Debug.Print(line));
+                _logger = GameBridgeLogger.Create(line => Debug.Print(line));
                 _processExitHandler = (_, __) => ShutdownResources();
                 AppDomain.CurrentDomain.ProcessExit += _processExitHandler;
 
                 // Preserve existing RGL diagnostic line verbatim.
-                _logger.Info("GameBridge modülü yüklendi.", rglMessage: "[CalradiaAI.GameBridge] Modül yüklendi.");
+                _logger.Info(
+                    ModIdentity.DisplayName + " " + ModIdentity.VersionTag + " yüklendi.",
+                    rglMessage: "[CalradiaAI.GameBridge] Modül yüklendi.");
 
                 if (_logger.IsFileLoggingEnabled)
                 {
                     _logger.Info(FormattableString.Invariant(
-                        $"Logger başlatıldı. PID={_logger.ProcessId} | LogDosyası={_logger.LogFilePath}"));
+                        $"Logger başlatıldı. PID={_logger.ProcessId} | Sürüm={ModIdentity.VersionTag} | LogDosyası={_logger.LogFilePath}"));
                 }
                 else
                 {
                     _logger.Warn(FormattableString.Invariant(
-                        $"Logger yalnızca RGL modunda başlatıldı. PID={_logger.ProcessId}"));
+                        $"Logger yalnızca RGL modunda başlatıldı. PID={_logger.ProcessId} | Sürüm={ModIdentity.VersionTag}"));
                 }
 
+                InitializeCompanionManager();
                 InitializePublisher();
+                InitializeOverlayController();
             }
             catch (Exception ex)
             {
                 try
                 {
-                    TaleWorlds.Library.Debug.Print("[CalradiaAI.GameBridge] [ERROR] OnSubModuleLoad hatası: " + ex.Message);
+                    Debug.Print("[CalradiaAI.GameBridge] [ERROR] OnSubModuleLoad hatası: " + ex.Message);
                 }
                 catch
                 {
                     // Never block game startup.
                 }
+            }
+        }
+
+        protected override void OnBeforeInitialModuleScreenSetAsRoot()
+        {
+            base.OnBeforeInitialModuleScreenSetAsRoot();
+
+            try
+            {
+                // Standard Bannerlord lifecycle hook where lower-left InformationManager messages are visible.
+                ShowModuleLoadedNotificationOnce();
+                TryRegisterOptionalMcmSettings();
+                _overlayController?.SyncInitialTechnicalConfigToCompanion();
+            }
+            catch (Exception ex)
+            {
+                _logger?.Debug("OnBeforeInitialModuleScreenSetAsRoot sırasında isteğe bağlı adım atlandı: " + ex.Message);
             }
         }
 
@@ -58,6 +84,10 @@ namespace CalradiaAI.GameBridge
 
             try
             {
+                // Fallback for direct-continue / direct-load launches that may bypass the initial main menu screen.
+                ShowModuleLoadedNotificationOnce();
+                TryRegisterOptionalMcmSettings();
+
                 // Guarantee only one active snapshot behavior exists at any time.
                 _activeBehavior?.Deactivate();
                 _activeBehavior = null;
@@ -94,6 +124,12 @@ namespace CalradiaAI.GameBridge
             {
                 behavior.OnMainThreadTick();
             }
+
+            var overlay = _overlayController;
+            if (overlay != null)
+            {
+                overlay.OnMainThreadTick(hasActiveCampaign: behavior != null, deltaTimeSeconds: dt);
+            }
         }
 
         public override void OnGameEnd(Game game)
@@ -103,6 +139,7 @@ namespace CalradiaAI.GameBridge
                 var behavior = _activeBehavior;
                 if (behavior != null && behavior.MatchesGame(game))
                 {
+                    _overlayController?.OnCampaignEnded();
                     behavior.OnSessionEnded();
                     _activeBehavior = null;
                 }
@@ -125,8 +162,6 @@ namespace CalradiaAI.GameBridge
                     _processExitHandler = null;
                 }
 
-                // Only deactivate the active behavior on module unload (no racy disconnected HTTP enqueue;
-                // Web backend transitions to stale after 10s). Normal menu returns still emit mainMenu in OnGameEnd.
                 _activeBehavior?.OnModuleUnloading();
                 _activeBehavior = null;
 
@@ -139,6 +174,53 @@ namespace CalradiaAI.GameBridge
             }
 
             base.OnSubModuleUnloaded();
+        }
+
+        private void ShowModuleLoadedNotificationOnce()
+        {
+            _loadNotifier.TryNotifyOnce(
+                message => InformationManager.DisplayMessage(
+                    new InformationMessage(message, new Color(0.88f, 0.76f, 0.45f, 1.0f))),
+                debug => _logger?.Debug(debug));
+        }
+
+        private void TryRegisterOptionalMcmSettings()
+        {
+            if (_mcmBridge != null || _overlayController == null)
+            {
+                return;
+            }
+
+            var bridge = new McmSettingsBridge(
+                getConfig: () => _overlayController.CurrentConfig,
+                applyConfig: (cfg, resetPaths) => _overlayController.ApplyUpdatedConfig(cfg, resetPaths),
+                onTestMic: () => _overlayController.TriggerMicrophoneTestFromExternalUi(),
+                onRefreshDependencies: () => _overlayController.TriggerDependencyRefreshFromExternalUi(),
+                getAvailableMicrophones: () => _overlayController.GetCachedMicrophoneNames(),
+                logger: _logger);
+
+            if (bridge.TryRegister())
+            {
+                _mcmBridge = bridge;
+            }
+        }
+
+        private void InitializeCompanionManager()
+        {
+            if (_companionManager != null)
+            {
+                return;
+            }
+
+            try
+            {
+                _companionManager = new CompanionProcessManager(logger: _logger);
+                _companionManager.StartBackgroundEnsure();
+            }
+            catch (Exception ex)
+            {
+                _logger?.Error("Arka plan companion yöneticisi başlatılamadı.", ex);
+            }
         }
 
         private void InitializePublisher()
@@ -159,13 +241,60 @@ namespace CalradiaAI.GameBridge
             }
         }
 
+        private void InitializeOverlayController()
+        {
+            if (_overlayController != null)
+            {
+                return;
+            }
+
+            try
+            {
+                var uiConfig = AdvisorOverlayConfig.LoadOrDefault(logger: _logger);
+                _overlayController = new AdvisorOverlayController(
+                    uiConfig,
+                    new CompanionAdvisorClient(),
+                    _logger,
+                    onRequestImmediateSnapshotRefresh: () => _activeBehavior?.RequestImmediateRefresh(),
+                    companionManager: _companionManager);
+                _logger?.Info(
+                    "Yerel oyun içi danışman arayüzü hazırlandı. Panel=" + uiConfig.FormatShortcutLabel() +
+                    " | Bas-Konuş=" + uiConfig.FormatPushToTalkShortcutLabel());
+            }
+            catch (Exception ex)
+            {
+                _logger?.Error("Oyun içi danışman arayüzü başlatılamadı; telemetri akışı devam ediyor.", ex);
+            }
+        }
+
         private void ShutdownResources()
         {
+            var mcm = _mcmBridge;
+            _mcmBridge = null;
+            if (mcm != null)
+            {
+                try { mcm.Dispose(); } catch { }
+            }
+
+            var overlay = _overlayController;
+            _overlayController = null;
+            if (overlay != null)
+            {
+                try { overlay.Dispose(); } catch { }
+            }
+
             var publisher = _publisher;
             _publisher = null;
             if (publisher != null)
             {
                 try { publisher.Dispose(); } catch { }
+            }
+
+            var companion = _companionManager;
+            _companionManager = null;
+            if (companion != null)
+            {
+                try { companion.Dispose(); } catch { }
             }
 
             var logger = _logger;

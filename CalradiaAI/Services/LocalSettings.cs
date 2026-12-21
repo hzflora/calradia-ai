@@ -1,14 +1,16 @@
 using System.IO;
 using System.Text.Json;
+using CalradiaAI.Advisor.Providers;
+using CalradiaAI.Speech;
 
 namespace CalradiaAI.Services;
 
 public sealed class LocalSettings
 {
-    public string GeminiModel { get; set; } = GeminiHeliumAdvisor.DefaultModelId;
-    public string GeminiThinkingLevel { get; set; } = GeminiHeliumAdvisor.DefaultThinkingLevel;
-    public int GeminiTimeoutSeconds { get; set; } = GeminiHeliumAdvisor.DefaultTimeoutSeconds;
-    public int GeminiMaxOutputTokens { get; set; } = GeminiHeliumAdvisor.DefaultMaxOutputTokens;
+    public string GeminiModel { get; set; } = GeminiAdvisorOptions.DefaultModelId;
+    public string GeminiThinkingLevel { get; set; } = GeminiAdvisorOptions.DefaultThinkingLevel;
+    public int GeminiTimeoutSeconds { get; set; } = GeminiAdvisorOptions.DefaultTimeoutSeconds;
+    public int GeminiMaxOutputTokens { get; set; } = GeminiAdvisorOptions.DefaultMaxOutputTokens;
     public string WhisperExe { get; set; } = "tools/whisper/whisper-cli.exe";
     public string WhisperModel { get; set; } = "models/ggml-small.bin";
     public string WhisperLanguage { get; set; } = "tr";
@@ -30,6 +32,39 @@ public sealed class LocalSettings
     public string PiperVoice { get; set; } = "models/tr_TR-dfki-medium.onnx";
     public int MicDeviceNumber { get; set; } = 0;
     public int MaxSpeechSeconds { get; set; } = 30;
+
+    public GeminiAdvisorOptions ToGeminiOptions() => new()
+    {
+        ModelId = GeminiModel,
+        ThinkingLevel = GeminiThinkingLevel,
+        TimeoutSeconds = GeminiTimeoutSeconds,
+        MaxOutputTokens = GeminiMaxOutputTokens
+    };
+
+    public SpeechSettings ToSpeechSettings(string? baseDirectory = null) => new()
+    {
+        BaseDirectory = string.IsNullOrWhiteSpace(baseDirectory) ? AppContext.BaseDirectory : baseDirectory,
+        WhisperExe = WhisperExe,
+        WhisperModel = WhisperModel,
+        WhisperLanguage = WhisperLanguage,
+        WhisperThreads = WhisperThreads,
+        WhisperUseGpu = WhisperUseGpu,
+        WhisperBeamSize = WhisperBeamSize,
+        WhisperBestOf = WhisperBestOf,
+        WhisperNoSpeechThreshold = WhisperNoSpeechThreshold,
+        WhisperPrompt = WhisperPrompt,
+        WhisperCarryInitialPrompt = WhisperCarryInitialPrompt,
+        WhisperEnableVad = WhisperEnableVad,
+        WhisperVadModel = WhisperVadModel,
+        WhisperVadThreshold = WhisperVadThreshold,
+        WhisperVadMinSpeechMs = WhisperVadMinSpeechMs,
+        WhisperVadMinSilenceMs = WhisperVadMinSilenceMs,
+        WhisperVadSpeechPadMs = WhisperVadSpeechPadMs,
+        PiperExe = PiperExe,
+        PiperVoice = PiperVoice,
+        MicDeviceNumber = MicDeviceNumber,
+        MaxSpeechSeconds = MaxSpeechSeconds
+    };
 
     public static LocalSettings Load()
     {

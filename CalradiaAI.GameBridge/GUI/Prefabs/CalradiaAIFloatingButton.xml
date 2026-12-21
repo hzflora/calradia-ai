@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Prefab>
+  <Window>
+    <!-- Full-screen transparent passthrough root: ONLY the compact upper-right button accepts mouse events -->
+    <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" DoNotAcceptEvents="true">
+      <Children>
+        <ButtonWidget Id="FloatingAdvisorToggleButton" WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="122" SuggestedHeight="34" HorizontalAlignment="Right" VerticalAlignment="Top" MarginRight="18" MarginTop="16" Command.Click="ExecuteToggleAdvisor" Command.HoverBegin="ExecuteHoverBegin" Command.HoverEnd="ExecuteHoverEnd" DoNotPassEventsToChildren="true">
+          <Children>
+            <!-- Compact Bannerlord obsidian pill + antique gold border -->
+            <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="BlankWhiteSquare_9" Color="#101824E6" DoNotAcceptEvents="true" />
+            <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="WhiteFrame_9" Color="#C69D59FF" AlphaFactor="0.88" DoNotAcceptEvents="true" />
+
+            <!-- Subtle left accent bar: gold idle, brighter amber when open or processing -->
+            <Widget WidthSizePolicy="Fixed" HeightSizePolicy="StretchToParent" SuggestedWidth="3" HorizontalAlignment="Left" Sprite="BlankWhiteSquare_9" Color="#C69D59DD" DoNotAcceptEvents="true" />
+            <Widget WidthSizePolicy="Fixed" HeightSizePolicy="StretchToParent" SuggestedWidth="3" HorizontalAlignment="Left" Sprite="BlankWhiteSquare_9" Color="#F0C968FF" IsVisible="@IsBusy" DoNotAcceptEvents="true" />
+
+            <ListPanel WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" MarginLeft="9" MarginRight="8" StackLayout.LayoutMethod="HorizontalLeftToRight" DoNotAcceptEvents="true">
+              <Children>
+                <!-- Recognizable compact AI crest badge -->
+                <Widget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="24" SuggestedHeight="20" VerticalAlignment="Center" MarginRight="7" Sprite="BlankWhiteSquare_9" Color="#262016EE" DoNotAcceptEvents="true">
+                  <Children>
+                    <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="WhiteFrame_9" Color="#D6AE68FF" AlphaFactor="0.8" DoNotAcceptEvents="true" />
+                    <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Brush="CalradiaAI.Floating.Badge.Text" Text="@BadgeGlyph" DoNotAcceptEvents="true" />
+                  </Children>
+                </Widget>
+
+                <!-- Short Turkish label ("Danışman" / "Danışman…") -->
+                <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" VerticalAlignment="Center" Brush="CalradiaAI.Floating.Label.Text" Text="@ButtonLabel" DoNotAcceptEvents="true" />
+              </Children>
+            </ListPanel>
+          </Children>
+        </ButtonWidget>
+      </Children>
+    </Widget>
+  </Window>
+</Prefab>

@@ -29,6 +29,15 @@ var tests = new (string Name, Action Run)[]
 .Concat(PrisonerRosterCollectorTests.GetTests())
 .Concat(HeroIdentityCollectorTests.GetTests())
 .Concat(HeroCultureV5CollectorTests.GetTests())
+.Concat(NativeOverlayTests.GetTests())
+.Concat(NativeVoiceTests.GetTests())
+.Concat(Phase10StabilizationTests.GetTests())
+.Concat(ConversationHistoryPipelineTests.GetTests())
+.Concat(PlaybackInterruptionAndV6Tests.GetTests())
+.Concat(DualModelGameBridgeTests.GetTests())
+.Concat(PopupDrawerAndKingdomV7Tests.GetTests())
+.Concat(V050CollectorsAndConfirmationUiTests.GetTests())
+.Concat(CompanionLifecycleAndMaskedUiTests.GetTests())
 .ToArray();
 
 foreach (var test in tests)

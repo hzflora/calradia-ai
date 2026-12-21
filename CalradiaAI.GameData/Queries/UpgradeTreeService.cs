@@ -41,8 +41,21 @@ public sealed class UpgradeTreeService : IUpgradeTreeService
         }
 
         var options = new List<DirectUpgradeOption>(source.UpgradeTargets.Count);
+        var seenTargets = new HashSet<string>(StringComparer.Ordinal);
         foreach (var edge in source.UpgradeTargets.OrderBy(u => u.TargetTroopId, StringComparer.Ordinal))
         {
+            if (!seenTargets.Add(edge.TargetTroopId))
+            {
+                diagnostics.Add(new DataDiagnostic(
+                    DiagnosticSeverity.Warning,
+                    "DuplicateUpgradeTargetReference",
+                    $"Troop '{source.StringId}' contains duplicate direct upgrade edge to '{edge.TargetTroopId}'.",
+                    source.SourceModule,
+                    source.SourceFile,
+                    source.StringId));
+                continue;
+            }
+
             var target = _repository.GetById(edge.TargetTroopId);
             if (target is null)
             {

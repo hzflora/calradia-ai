@@ -1,15 +1,36 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
+    <Version>0.5.1.1</Version>
+    <AssemblyVersion>0.5.1.1</AssemblyVersion>
+    <FileVersion>0.5.1.1</FileVersion>
+    <InformationalVersion>0.5.1.1</InformationalVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(CalradiaCompanionPublish)' == 'true'">
+    <DefineConstants>$(DefineConstants);CALRADIA_PACKAGED_COMPANION</DefineConstants>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>CalradiaAI.Companion</AssemblyName>
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
+    <ErrorOnDuplicatePublishOutputFiles>false</ErrorOnDuplicatePublishOutputFiles>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="CalradiaAI.Web.Tests" />
+    <InternalsVisibleTo Include="CalradiaAI.GameBridge.Tests" />
     <ProjectReference Include="..\CalradiaAI.Advisor\CalradiaAI.Advisor.csproj" />
     <ProjectReference Include="..\CalradiaAI.Contracts\CalradiaAI.Contracts.csproj" />
     <ProjectReference Include="..\CalradiaAI.GameData\CalradiaAI.GameData.csproj" />
     <ProjectReference Include="..\CalradiaAI.Intelligence\CalradiaAI.Intelligence.csproj" />
+    <ProjectReference Include="..\CalradiaAI.Speech\CalradiaAI.Speech.csproj" />
   </ItemGroup>
 </Project>

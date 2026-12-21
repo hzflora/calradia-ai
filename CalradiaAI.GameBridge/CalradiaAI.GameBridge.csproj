@@ -1,6 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>netstandard2.0</TargetFramework>
+    <Version>0.5.1.1</Version>
+    <AssemblyVersion>0.5.1.1</AssemblyVersion>
+    <FileVersion>0.5.1.1</FileVersion>
+    <InformationalVersion>0.5.1.1</InformationalVersion>
+    <Product>CalradiaAI — Sefer Danışmanı</Product>
     <BannerlordGameDir Condition="'$(BannerlordGameDir)' == ''">D:\SteamLibrary\steamapps\common\Mount &amp; Blade II Bannerlord</BannerlordGameDir>
     <BannerlordClientDir>$(BannerlordGameDir)\bin\Win64_Shipping_Client</BannerlordClientDir>
   </PropertyGroup>
@@ -11,11 +16,17 @@
 
   <ItemGroup>
     <Reference Include="TaleWorlds.MountAndBlade" HintPath="$(BannerlordClientDir)\TaleWorlds.MountAndBlade.dll" Private="false" />
+    <Reference Include="TaleWorlds.DotNet" HintPath="$(BannerlordClientDir)\TaleWorlds.DotNet.dll" Private="false" />
     <Reference Include="TaleWorlds.Library" HintPath="$(BannerlordClientDir)\TaleWorlds.Library.dll" Private="false" />
     <Reference Include="TaleWorlds.Core" HintPath="$(BannerlordClientDir)\TaleWorlds.Core.dll" Private="false" />
     <Reference Include="TaleWorlds.CampaignSystem" HintPath="$(BannerlordClientDir)\TaleWorlds.CampaignSystem.dll" Private="false" />
     <Reference Include="TaleWorlds.Localization" HintPath="$(BannerlordClientDir)\TaleWorlds.Localization.dll" Private="false" />
     <Reference Include="TaleWorlds.ObjectSystem" HintPath="$(BannerlordClientDir)\TaleWorlds.ObjectSystem.dll" Private="false" />
+    <Reference Include="TaleWorlds.InputSystem" HintPath="$(BannerlordClientDir)\TaleWorlds.InputSystem.dll" Private="false" />
+    <Reference Include="TaleWorlds.ScreenSystem" HintPath="$(BannerlordClientDir)\TaleWorlds.ScreenSystem.dll" Private="false" />
+    <Reference Include="TaleWorlds.GauntletUI" HintPath="$(BannerlordClientDir)\TaleWorlds.GauntletUI.dll" Private="false" />
+    <Reference Include="TaleWorlds.GauntletUI.Data" HintPath="$(BannerlordClientDir)\TaleWorlds.GauntletUI.Data.dll" Private="false" />
+    <Reference Include="TaleWorlds.Engine.GauntletUI" HintPath="$(BannerlordClientDir)\TaleWorlds.Engine.GauntletUI.dll" Private="false" />
   </ItemGroup>
 
   <Target Name="CheckBannerlordReferences" BeforeTargets="ResolveAssemblyReferences">

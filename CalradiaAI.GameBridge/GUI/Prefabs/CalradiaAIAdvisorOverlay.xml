@@ -1,0 +1,317 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Prefab>
+  <Window>
+    <!-- Subtle translucent scrim keeping campaign map visible while capturing stray clicks while open -->
+    <Widget Id="DrawerBackdrop" WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="BlankWhiteSquare_9" Color="#05080DFF" AlphaFactor="0.0">
+      <Children>
+
+        <!-- Responsive Right-Side Animated Advisor Drawer (560 x 800 default; adapted dynamically by controller) -->
+        <Widget Id="DrawerPanel" WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="560" SuggestedHeight="800" MinWidth="460" MaxWidth="620" HorizontalAlignment="Right" VerticalAlignment="Center" MarginRight="18" PositionXOffset="600">
+          <Children>
+
+            <!-- Deep obsidian interior + Native Bannerlord Frame1Brush border -->
+            <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="BlankWhiteSquare_9" Color="#0D131EF5" DoNotAcceptEvents="true" />
+            <BrushWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Brush="Frame1Brush" DoNotAcceptEvents="true" />
+
+            <!-- Vertical Layout Stack: Compact Header | Slim Controls | Content-Sized Chat | Fixed Composer -->
+            <ListPanel WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" MarginLeft="18" MarginRight="18" MarginTop="14" MarginBottom="14" StackLayout.LayoutMethod="VerticalTopToBottom">
+              <Children>
+
+                <!-- A. Compact Header Row 1: Title + Utility Controls & X Close (34px) -->
+                <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="34">
+                  <Children>
+                    <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" MarginRight="206" VerticalAlignment="Center" Brush="CalradiaAI.Drawer.Title.Text" Text="@TitleText" DoNotAcceptEvents="true" />
+
+                    <ListPanel WidthSizePolicy="CoverChildren" HeightSizePolicy="StretchToParent" HorizontalAlignment="Right" VerticalAlignment="Center" StackLayout.LayoutMethod="HorizontalLeftToRight">
+                      <Children>
+                        <ButtonWidget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="54" SuggestedHeight="28" VerticalAlignment="Center" MarginRight="4" Brush="Popup.Cancel.Button" IsEnabled="@CanSend" Command.Click="ExecuteRefreshStatus" DoNotPassEventsToChildren="true">
+                          <Children>
+                            <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Brush="CalradiaAI.Button.Compact.Text" Text="@RefreshButtonText" DoNotAcceptEvents="true" />
+                          </Children>
+                        </ButtonWidget>
+                        <ButtonWidget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="48" SuggestedHeight="28" VerticalAlignment="Center" MarginRight="4" Brush="Popup.Cancel.Button" IsEnabled="@CanSend" Command.Click="ExecuteOpenSettings" DoNotPassEventsToChildren="true">
+                          <Children>
+                            <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Brush="CalradiaAI.Button.Compact.Text" Text="@CompactSettingsButtonText" DoNotAcceptEvents="true" />
+                          </Children>
+                        </ButtonWidget>
+                        <ButtonWidget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="58" SuggestedHeight="28" VerticalAlignment="Center" MarginRight="4" Brush="Popup.Cancel.Button" Command.Click="ExecuteClearHistory" DoNotPassEventsToChildren="true">
+                          <Children>
+                            <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Brush="CalradiaAI.Button.Compact.Text" Text="@ClearHistoryButtonText" DoNotAcceptEvents="true" />
+                          </Children>
+                        </ButtonWidget>
+                        <ButtonWidget Id="DrawerCloseButton" WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="30" SuggestedHeight="28" VerticalAlignment="Center" Brush="Popup.Cancel.Button" Command.Click="ExecuteClose" DoNotPassEventsToChildren="true">
+                          <Children>
+                            <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Brush="CalradiaAI.Drawer.Close.Text" Text="@CloseIconText" DoNotAcceptEvents="true" />
+                          </Children>
+                        </ButtonWidget>
+                      </Children>
+                    </ListPanel>
+                  </Children>
+                </Widget>
+
+                <!-- A1b. Clean Single-Line Shortcut Subtitle (18px, unobstructed full width) -->
+                <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="18" Brush="CalradiaAI.Header.Subtitle.Text" Text="@SubtitleText" DoNotAcceptEvents="true" />
+
+                <!-- A2. Compact Pill & Live Stage Row (24px): Mode Pill + Active Model Badge + Right-Aligned Stage -->
+                <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="24" MarginTop="2">
+                  <Children>
+                    <ListPanel WidthSizePolicy="CoverChildren" HeightSizePolicy="StretchToParent" HorizontalAlignment="Left" VerticalAlignment="Center" StackLayout.LayoutMethod="HorizontalLeftToRight" DoNotAcceptEvents="true">
+                      <Children>
+                        <!-- Mode Pill (Fixed height -> safe background) -->
+                        <Widget WidthSizePolicy="CoverChildren" HeightSizePolicy="Fixed" SuggestedHeight="20" VerticalAlignment="Center" MarginRight="6" Sprite="BlankWhiteSquare_9" Color="#1C2738E6" DoNotAcceptEvents="true">
+                          <Children>
+                            <TextWidget WidthSizePolicy="CoverChildren" HeightSizePolicy="Fixed" SuggestedHeight="20" MarginLeft="7" MarginRight="7" Brush="CalradiaAI.Header.Pill.Text" Text="@ActiveModePillText" DoNotAcceptEvents="true" />
+                          </Children>
+                        </Widget>
+
+                        <!-- Active Model Pill (only shown after first turn) -->
+                        <Widget WidthSizePolicy="CoverChildren" HeightSizePolicy="Fixed" SuggestedHeight="20" VerticalAlignment="Center" Sprite="BlankWhiteSquare_9" Color="#292218E6" IsVisible="@HasActiveModelBadge" DoNotAcceptEvents="true">
+                          <Children>
+                            <TextWidget WidthSizePolicy="CoverChildren" HeightSizePolicy="Fixed" SuggestedHeight="20" MarginLeft="7" MarginRight="7" Brush="CalradiaAI.Header.Pill.Text" Text="@ActiveModelBadgeText" DoNotAcceptEvents="true" />
+                          </Children>
+                        </Widget>
+                      </Children>
+                    </ListPanel>
+
+                    <TextWidget WidthSizePolicy="Fixed" HeightSizePolicy="StretchToParent" SuggestedWidth="220" HorizontalAlignment="Right" VerticalAlignment="Center" Brush="CalradiaAI.Progress.Text" Text="@ProgressStatusText" DoNotAcceptEvents="true" />
+                  </Children>
+                </Widget>
+
+                <!-- Subtle Hairline Divider -->
+                <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="1" MarginTop="6" MarginBottom="6" Sprite="BlankWhiteSquare_9" Color="#6B583B80" DoNotAcceptEvents="true" />
+
+                <!-- B. Slim Controls & Compact Connection Strip (24px + 18px) -->
+                <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="24" MarginBottom="2">
+                  <Children>
+                    <ListPanel WidthSizePolicy="CoverChildren" HeightSizePolicy="StretchToParent" HorizontalAlignment="Left" VerticalAlignment="Center" StackLayout.LayoutMethod="HorizontalLeftToRight">
+                      <Children>
+                        <ButtonWidget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="20" SuggestedHeight="20" VerticalAlignment="Center" Brush="SPChatlog.Checkbox.CombatLog" IsSelected="@UseCampaignContext" IsEnabled="@CanSend" Command.Click="ExecuteToggleCampaignContext" />
+                        <TextWidget WidthSizePolicy="CoverChildren" HeightSizePolicy="CoverChildren" VerticalAlignment="Center" MarginLeft="6" Brush="CalradiaAI.Toggle.Text" Text="@CompactContextToggleLabel" DoNotAcceptEvents="true" />
+                        <ButtonWidget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="20" SuggestedHeight="20" VerticalAlignment="Center" MarginLeft="14" Brush="SPChatlog.Checkbox.CombatLog" IsSelected="@VoiceOutputEnabled" IsEnabled="@CanSend" Command.Click="ExecuteToggleVoiceOutput" />
+                        <TextWidget WidthSizePolicy="CoverChildren" HeightSizePolicy="CoverChildren" VerticalAlignment="Center" MarginLeft="6" Brush="CalradiaAI.Toggle.Text" Text="@VoiceOutputToggleLabel" DoNotAcceptEvents="true" />
+                      </Children>
+                    </ListPanel>
+                  </Children>
+                </Widget>
+
+                <ListPanel WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="18" MarginBottom="8" StackLayout.LayoutMethod="HorizontalLeftToRight" DoNotAcceptEvents="true">
+                  <Children>
+                    <TextWidget WidthSizePolicy="CoverChildren" HeightSizePolicy="StretchToParent" VerticalAlignment="Center" MarginRight="10" Brush="CalradiaAI.Status.Text" Text="@ContextStatusText" DoNotAcceptEvents="true" />
+                    <TextWidget WidthSizePolicy="CoverChildren" HeightSizePolicy="StretchToParent" VerticalAlignment="Center" MarginRight="10" Brush="CalradiaAI.Header.Subtitle.Text" Text="@VoiceStatusText" DoNotAcceptEvents="true" />
+                    <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" VerticalAlignment="Center" Brush="CalradiaAI.Header.Subtitle.Text" Text="@ConnectionStatusText" DoNotAcceptEvents="true" />
+                  </Children>
+                </ListPanel>
+
+                <!-- C. Independent Scrollable Conversation Timeline (490px default; shrinks cleanly when privacy disclosure expands) -->
+                <Widget Id="TimelineContainer" WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="490" MarginBottom="10">
+                  <Children>
+                    <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="BlankWhiteSquare_9" Color="#090E16F4" DoNotAcceptEvents="true" />
+                    <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="WhiteFrame_9" Color="#4F4332FF" AlphaFactor="0.55" DoNotAcceptEvents="true" />
+
+                    <ScrollablePanel Id="ResponseScrollPanel" WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" MarginLeft="10" MarginRight="20" MarginTop="8" MarginBottom="8" AutoHideScrollBars="false" AutoAdjustScrollbarHandleSize="true" ClipRect="ResponseClipRect" InnerPanel="ResponseClipRect\ResponseInnerPanel" VerticalScrollbar="..\ResponseScrollbar">
+                      <Children>
+                        <Widget Id="ResponseClipRect" WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" ClipContents="true">
+                          <Children>
+                            <ListPanel Id="ResponseInnerPanel" WidthSizePolicy="StretchToParent" HeightSizePolicy="CoverChildren" StackLayout.LayoutMethod="VerticalTopToBottom">
+                              <Children>
+
+                                <!-- Compact Welcome State (hidden once messages exist) -->
+                                <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="CoverChildren" MarginLeft="10" MarginRight="10" MarginTop="12" MarginBottom="10" IsVisible="@ShowWelcomeState">
+                                  <Children>
+                                    <RichTextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="CoverChildren" Brush="CalradiaAI.Response.Text" Text="@ResponseText" CanBreakWords="true" DoNotAcceptEvents="true" />
+                                  </Children>
+                                </Widget>
+
+                                <!-- Chronological Chat Bubbles: ZERO StretchToParent height children inside CoverChildren bubbles! -->
+                                <ListPanel Id="ChatMessageList" DataSource="{Messages}" WidthSizePolicy="StretchToParent" HeightSizePolicy="CoverChildren" IsVisible="@HasMessages" StackLayout.LayoutMethod="VerticalTopToBottom">
+                                  <ItemTemplate>
+                                    <ListPanel WidthSizePolicy="StretchToParent" HeightSizePolicy="CoverChildren" StackLayout.LayoutMethod="VerticalTopToBottom">
+                                      <Children>
+
+                                        <!-- User Message Bubble: background Sprite directly on CoverChildren ListPanel so height hugs content -->
+                                        <ListPanel WidthSizePolicy="StretchToParent" HeightSizePolicy="CoverChildren" MarginLeft="56" MarginRight="4" MarginTop="6" MarginBottom="4" Sprite="BlankWhiteSquare_9" Color="#1B283AEE" StackLayout.LayoutMethod="VerticalTopToBottom" IsVisible="@IsUserMessage">
+                                          <Children>
+                                            <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="2" Sprite="BlankWhiteSquare_9" Color="#8C7146BB" DoNotAcceptEvents="true" />
+                                            <ListPanel WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="20" MarginLeft="12" MarginRight="12" MarginTop="6" MarginBottom="2" StackLayout.LayoutMethod="HorizontalLeftToRight">
+                                              <Children>
+                                                <TextWidget WidthSizePolicy="CoverChildren" HeightSizePolicy="Fixed" SuggestedHeight="20" VerticalAlignment="Center" Brush="CalradiaAI.Chat.Sender.User" Text="@SenderLabel" DoNotAcceptEvents="true" />
+                                                <TextWidget WidthSizePolicy="CoverChildren" HeightSizePolicy="Fixed" SuggestedHeight="20" VerticalAlignment="Center" MarginLeft="8" Brush="CalradiaAI.Chat.Timing.Text" Text="@BadgeText" IsVisible="@HasBadge" DoNotAcceptEvents="true" />
+                                              </Children>
+                                            </ListPanel>
+                                            <RichTextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="CoverChildren" MarginLeft="12" MarginRight="12" MarginTop="2" MarginBottom="9" Brush="CalradiaAI.Chat.Body.User" Text="@BodyText" CanBreakWords="true" DoNotAcceptEvents="true" />
+                                          </Children>
+                                        </ListPanel>
+
+                                        <!-- Assistant Response Card: background Sprite directly on CoverChildren ListPanel so height hugs content -->
+                                        <ListPanel WidthSizePolicy="StretchToParent" HeightSizePolicy="CoverChildren" MarginLeft="4" MarginRight="26" MarginTop="4" MarginBottom="8" Sprite="BlankWhiteSquare_9" Color="#121A27F5" StackLayout.LayoutMethod="VerticalTopToBottom" IsVisible="@IsAssistantMessage">
+                                          <Children>
+                                            <!-- 2px top accent bar (Fixed height, never stretches bubble!) -->
+                                            <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="2" Sprite="BlankWhiteSquare_9" Color="#C69D59CC" IsVisible="@IsNormalAssistant" DoNotAcceptEvents="true" />
+                                            <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="2" Sprite="BlankWhiteSquare_9" Color="#C9524ACC" IsVisible="@IsError" DoNotAcceptEvents="true" />
+
+                                            <!-- Compact Assistant Metadata Header (22px Fixed) -->
+                                            <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="22" MarginLeft="12" MarginRight="12" MarginTop="7" MarginBottom="4">
+                                              <Children>
+                                                <ListPanel WidthSizePolicy="CoverChildren" HeightSizePolicy="Fixed" SuggestedHeight="22" HorizontalAlignment="Left" VerticalAlignment="Center" StackLayout.LayoutMethod="HorizontalLeftToRight">
+                                                  <Children>
+                                                    <TextWidget WidthSizePolicy="CoverChildren" HeightSizePolicy="Fixed" SuggestedHeight="22" VerticalAlignment="Center" Brush="CalradiaAI.Chat.Sender.Assistant" Text="@SenderLabel" DoNotAcceptEvents="true" />
+                                                    <Widget WidthSizePolicy="CoverChildren" HeightSizePolicy="Fixed" SuggestedHeight="18" VerticalAlignment="Center" MarginLeft="8" Sprite="BlankWhiteSquare_9" Color="#262118E8" IsVisible="@HasBadge" DoNotAcceptEvents="true">
+                                                      <Children>
+                                                        <TextWidget WidthSizePolicy="CoverChildren" HeightSizePolicy="Fixed" SuggestedHeight="18" MarginLeft="6" MarginRight="6" Brush="CalradiaAI.Chat.Badge.Text" Text="@BadgeText" DoNotAcceptEvents="true" />
+                                                      </Children>
+                                                    </Widget>
+                                                  </Children>
+                                                </ListPanel>
+                                                <TextWidget WidthSizePolicy="CoverChildren" HeightSizePolicy="Fixed" SuggestedHeight="22" HorizontalAlignment="Right" VerticalAlignment="Center" Brush="CalradiaAI.Chat.Timing.Text" Text="@TimingText" IsVisible="@HasTiming" DoNotAcceptEvents="true" />
+                                              </Children>
+                                            </Widget>
+
+                                            <!-- Assistant Answer Body (hugs exact wrapped text height) -->
+                                            <RichTextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="CoverChildren" MarginLeft="12" MarginRight="12" MarginTop="1" MarginBottom="9" Brush="CalradiaAI.Chat.Body.Assistant" Text="@BodyText" CanBreakWords="true" DoNotAcceptEvents="true" />
+
+                                            <!-- Subtle Kingdom / Settlement / Entity Grounding Transparency Note -->
+                                            <RichTextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="CoverChildren" MarginLeft="12" MarginRight="12" MarginTop="0" MarginBottom="7" Brush="CalradiaAI.Chat.Meta.Text" Text="@MetaNoteText" IsVisible="@HasMetaNote" CanBreakWords="true" DoNotAcceptEvents="true" />
+
+                                            <!-- Subtle TTS / Operational Warning Note -->
+                                            <RichTextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="CoverChildren" MarginLeft="12" MarginRight="12" MarginTop="0" MarginBottom="7" Brush="CalradiaAI.Chat.Warning.Text" Text="@WarningNoteText" IsVisible="@HasWarningNote" CanBreakWords="true" DoNotAcceptEvents="true" />
+                                          </Children>
+                                        </ListPanel>
+
+                                      </Children>
+                                    </ListPanel>
+                                  </ItemTemplate>
+                                </ListPanel>
+
+                                <!-- Subtle bottom breathing spacer -->
+                                <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="12" DoNotAcceptEvents="true" />
+
+                              </Children>
+                            </ListPanel>
+                          </Children>
+                        </Widget>
+                      </Children>
+                    </ScrollablePanel>
+
+                    <ScrollbarWidget Id="ResponseScrollbar" WidthSizePolicy="Fixed" HeightSizePolicy="StretchToParent" SuggestedWidth="10" HorizontalAlignment="Right" VerticalAlignment="Top" MarginTop="8" MarginBottom="8" MarginRight="6" AlignmentAxis="Vertical" Handle="ResponseScrollbarHandle" MaxValue="100" MinValue="0">
+                      <Children>
+                        <Widget WidthSizePolicy="Fixed" HeightSizePolicy="StretchToParent" SuggestedWidth="2" HorizontalAlignment="Center" Sprite="BlankWhiteSquare_9" Color="#7D6440FF" AlphaFactor="0.45" />
+                        <ImageWidget Id="ResponseScrollbarHandle" WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" MinHeight="22" SuggestedWidth="8" SuggestedHeight="40" HorizontalAlignment="Center" Brush="SPChatlog.Scrollbar.Handle" />
+                      </Children>
+                    </ScrollbarWidget>
+                  </Children>
+                </Widget>
+
+                <!-- C2. Inline Speech Recovery Confirmation Banner (visible ONLY for medium-confidence voice interpretations) -->
+                <ListPanel Id="VoiceConfirmationBanner" WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="60" MarginBottom="8" Sprite="BlankWhiteSquare_9" Color="#1F1A11F2" StackLayout.LayoutMethod="VerticalTopToBottom" IsVisible="@HasPendingVoiceConfirmation">
+                  <Children>
+                    <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="2" Sprite="BlankWhiteSquare_9" Color="#C69D59DD" DoNotAcceptEvents="true" />
+                    <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="24" MarginLeft="10" MarginRight="10" MarginTop="4" Brush="CalradiaAI.Privacy.Header.Text" Text="@VoiceConfirmationPromptText" DoNotAcceptEvents="true" />
+                    <ListPanel WidthSizePolicy="CoverChildren" HeightSizePolicy="Fixed" SuggestedHeight="24" MarginLeft="10" MarginBottom="4" StackLayout.LayoutMethod="HorizontalLeftToRight">
+                      <Children>
+                        <ButtonWidget Id="VoiceConfirmYesButton" WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="128" SuggestedHeight="24" MarginRight="8" Brush="Popup.Done.Button.NineGrid" Command.Click="ExecuteConfirmVoiceInterpretation" DoNotPassEventsToChildren="true">
+                          <Children>
+                            <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Brush="CalradiaAI.Button.Compact.Text" Text="@VoiceConfirmationYesText" DoNotAcceptEvents="true" />
+                          </Children>
+                        </ButtonWidget>
+                        <ButtonWidget Id="VoiceConfirmNoButton" WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="148" SuggestedHeight="24" Brush="Popup.Cancel.Button" Command.Click="ExecuteRejectVoiceInterpretation" DoNotPassEventsToChildren="true">
+                          <Children>
+                            <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Brush="CalradiaAI.Button.Compact.Text" Text="@VoiceConfirmationNoText" DoNotAcceptEvents="true" />
+                          </Children>
+                        </ButtonWidget>
+                      </Children>
+                    </ListPanel>
+                  </Children>
+                </ListPanel>
+
+                <!-- D. Fixed Bottom Composer (62px, visually separated from footer) -->
+                <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="62" MarginBottom="8">
+                  <Children>
+                    <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" MarginRight="104">
+                      <Children>
+                        <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="BlankWhiteSquare_9" Color="#151F2EF5" DoNotAcceptEvents="true" />
+                        <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="WhiteFrame_9" Color="#B69052FF" AlphaFactor="0.78" DoNotAcceptEvents="true" />
+                        <EditableTextWidget Id="QuestionInputWidget" WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" MarginLeft="10" MarginRight="10" MarginTop="6" MarginBottom="6" Brush="CalradiaAI.Input.Text" RealText="@QuestionText" DefaultSearchText="@QuestionPlaceholder" MaxLength="500" IsEnabled="@CanSend" />
+                      </Children>
+                    </Widget>
+
+                    <ListPanel WidthSizePolicy="Fixed" HeightSizePolicy="StretchToParent" SuggestedWidth="96" HorizontalAlignment="Right" VerticalAlignment="Center" StackLayout.LayoutMethod="VerticalTopToBottom">
+                      <Children>
+                        <ButtonWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="38" Brush="Popup.Done.Button.NineGrid" IsEnabled="@CanSend" Command.Click="ExecuteSend" DoNotPassEventsToChildren="true">
+                          <Children>
+                            <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Brush="CalradiaAI.Button.Compact.Text" Text="@SendButtonText" DoNotAcceptEvents="true" />
+                          </Children>
+                        </ButtonWidget>
+                        <ButtonWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="20" MarginTop="4" Brush="Popup.Cancel.Button" IsVisible="@CanCancel" Command.Click="ExecuteCancel" DoNotPassEventsToChildren="true">
+                          <Children>
+                            <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Brush="CalradiaAI.Chat.Badge.Text" Text="@CancelButtonText" DoNotAcceptEvents="true" />
+                          </Children>
+                        </ButtonWidget>
+                      </Children>
+                    </ListPanel>
+                  </Children>
+                </Widget>
+
+                <!-- E. Dedicated Single-Line Push-to-Talk Hint (18px, never shares row with disclosure) -->
+                <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="18" MarginBottom="6" Brush="CalradiaAI.Header.Subtitle.Text" Text="@PushToTalkHintText" DoNotAcceptEvents="true" />
+
+                <!-- F. Visually Separated Expandable Data & Privacy Disclosure Footer (zero overlap, multiline safe) -->
+                <ListPanel Id="PrivacyDisclosureContainer" WidthSizePolicy="StretchToParent" HeightSizePolicy="CoverChildren" Sprite="BlankWhiteSquare_9" Color="#0A101AE8" StackLayout.LayoutMethod="VerticalTopToBottom">
+                  <Children>
+                    <!-- Subtle gold hairline top border separating disclosure from composer -->
+                    <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="1" Sprite="BlankWhiteSquare_9" Color="#6B583B88" DoNotAcceptEvents="true" />
+
+                    <!-- Compact Always-Visible Header Row (32px Fixed) -->
+                    <Widget Id="PrivacyDisclosureHeader" WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="32" MarginLeft="10" MarginRight="8" MarginTop="2" MarginBottom="2">
+                      <Children>
+                        <ListPanel WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" MarginRight="68" VerticalAlignment="Center" StackLayout.LayoutMethod="HorizontalLeftToRight" DoNotAcceptEvents="true">
+                          <Children>
+                            <!-- Info icon badge ("i") -->
+                            <Widget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="18" SuggestedHeight="18" VerticalAlignment="Center" MarginRight="7" Sprite="BlankWhiteSquare_9" Color="#262016EE" DoNotAcceptEvents="true">
+                              <Children>
+                                <TextWidget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="18" SuggestedHeight="18" Brush="CalradiaAI.Privacy.InfoIcon.Text" Text="@PrivacyInfoIconText" DoNotAcceptEvents="true" />
+                              </Children>
+                            </Widget>
+                            <TextWidget WidthSizePolicy="CoverChildren" HeightSizePolicy="Fixed" SuggestedHeight="24" VerticalAlignment="Center" MarginRight="8" Brush="CalradiaAI.Privacy.Header.Text" Text="@PrivacyDisclosureHeaderText" DoNotAcceptEvents="true" />
+                            <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="24" VerticalAlignment="Center" Brush="CalradiaAI.Privacy.Summary.Text" Text="@PrivacyDisclosureShortSummaryText" IsVisible="@ShowPrivacyShortSummary" DoNotAcceptEvents="true" />
+                          </Children>
+                        </ListPanel>
+
+                        <ButtonWidget Id="PrivacyDisclosureToggleButton" WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="60" SuggestedHeight="22" HorizontalAlignment="Right" VerticalAlignment="Center" Brush="Popup.Cancel.Button" Command.Click="ExecuteTogglePrivacyDisclosure" DoNotPassEventsToChildren="true">
+                          <Children>
+                            <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Brush="CalradiaAI.Privacy.Toggle.Text" Text="@PrivacyDisclosureToggleText" DoNotAcceptEvents="true" />
+                          </Children>
+                        </ButtonWidget>
+                      </Children>
+                    </Widget>
+
+                    <!-- Expanded Full Multiline Disclosure Panel (86px bounded scrollable region, Top-aligned, CanBreakWords) -->
+                    <Widget Id="PrivacyDisclosureBody" WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="86" MarginLeft="10" MarginRight="10" MarginTop="2" MarginBottom="4" IsVisible="@IsPrivacyDisclosureExpanded">
+                      <Children>
+                        <ScrollablePanel Id="PrivacyScrollPanel" WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" AutoHideScrollBars="true" ClipRect="PrivacyClipRect" InnerPanel="PrivacyClipRect\PrivacyInnerPanel">
+                          <Children>
+                            <Widget Id="PrivacyClipRect" WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" ClipContents="true">
+                              <Children>
+                                <ListPanel Id="PrivacyInnerPanel" WidthSizePolicy="StretchToParent" HeightSizePolicy="CoverChildren" StackLayout.LayoutMethod="VerticalTopToBottom">
+                                  <Children>
+                                    <RichTextWidget Id="PrivacyDisclosureRichText" WidthSizePolicy="StretchToParent" HeightSizePolicy="CoverChildren" MarginTop="2" MarginBottom="6" Brush="CalradiaAI.Privacy.Text" Text="@PrivacyDisclosureText" CanBreakWords="true" DoNotAcceptEvents="true" />
+                                  </Children>
+                                </ListPanel>
+                              </Children>
+                            </Widget>
+                          </Children>
+                        </ScrollablePanel>
+                      </Children>
+                    </Widget>
+                  </Children>
+                </ListPanel>
+
+              </Children>
+            </ListPanel>
+
+          </Children>
+        </Widget>
+
+      </Children>
+    </Widget>
+  </Window>
+</Prefab>

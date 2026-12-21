@@ -169,7 +169,117 @@ namespace CalradiaAI.GameBridge
                 gold,
                 troopCount,
                 roster,
-                prisonerRoster);
+                prisonerRoster,
+                worldContext: null);
+        }
+
+        public static CampaignSnapshot CreateActiveV6Snapshot(
+            string sessionId,
+            DateTimeOffset capturedAtUtc,
+            string gameState,
+            string playerName,
+            string clanName,
+            string culture,
+            int? gold,
+            int? troopCount,
+            PartyRosterSnapshot roster,
+            PrisonerRosterSnapshot prisonerRoster,
+            WorldContextSnapshot worldContext)
+        {
+            return CreateActiveDetailedSnapshot(
+                SnapshotConstants.SchemaVersionV6,
+                sessionId,
+                capturedAtUtc,
+                gameState,
+                playerName,
+                clanName,
+                culture,
+                gold,
+                troopCount,
+                roster,
+                prisonerRoster,
+                worldContext ?? new WorldContextSnapshot
+                {
+                    CaptureStatus = WorldContextCaptureStatus.Unavailable,
+                    Settlements = Array.Empty<SettlementStatusSnapshot>(),
+                    DiagnosticCodes = new[] { WorldContextDiagnosticCodes.WorldContextUnavailable }
+                });
+        }
+
+        public static CampaignSnapshot CreateActiveV7Snapshot(
+            string sessionId,
+            DateTimeOffset capturedAtUtc,
+            string gameState,
+            string playerName,
+            string clanName,
+            string culture,
+            int? gold,
+            int? troopCount,
+            PartyRosterSnapshot roster,
+            PrisonerRosterSnapshot prisonerRoster,
+            WorldContextSnapshot worldContext)
+        {
+            return CreateActiveDetailedSnapshot(
+                SnapshotConstants.SchemaVersionV7,
+                sessionId,
+                capturedAtUtc,
+                gameState,
+                playerName,
+                clanName,
+                culture,
+                gold,
+                troopCount,
+                roster,
+                prisonerRoster,
+                worldContext ?? new WorldContextSnapshot
+                {
+                    CaptureStatus = WorldContextCaptureStatus.Unavailable,
+                    Settlements = Array.Empty<SettlementStatusSnapshot>(),
+                    DiagnosticCodes = new[] { WorldContextDiagnosticCodes.WorldContextUnavailable },
+                    KingdomCaptureStatus = WorldContextCaptureStatus.Unavailable,
+                    Kingdoms = Array.Empty<KingdomStatusSnapshot>()
+                });
+        }
+
+        public static CampaignSnapshot CreateActiveV8Snapshot(
+            string sessionId,
+            DateTimeOffset capturedAtUtc,
+            string gameState,
+            string playerName,
+            string clanName,
+            string culture,
+            int? gold,
+            int? troopCount,
+            PartyRosterSnapshot roster,
+            PrisonerRosterSnapshot prisonerRoster,
+            WorldContextSnapshot worldContext,
+            PartyUpgradeSnapshot partyUpgrades,
+            PrisonerRecruitmentSnapshot prisonerRecruitment,
+            LiveBattleSnapshot battleContext)
+        {
+            return CreateActiveDetailedSnapshot(
+                SnapshotConstants.SchemaVersionV8,
+                sessionId,
+                capturedAtUtc,
+                gameState,
+                playerName,
+                clanName,
+                culture,
+                gold,
+                troopCount,
+                roster,
+                prisonerRoster,
+                worldContext ?? new WorldContextSnapshot
+                {
+                    CaptureStatus = WorldContextCaptureStatus.Unavailable,
+                    Settlements = Array.Empty<SettlementStatusSnapshot>(),
+                    DiagnosticCodes = new[] { WorldContextDiagnosticCodes.WorldContextUnavailable },
+                    KingdomCaptureStatus = WorldContextCaptureStatus.Unavailable,
+                    Kingdoms = Array.Empty<KingdomStatusSnapshot>()
+                },
+                partyUpgrades: partyUpgrades,
+                prisonerRecruitment: prisonerRecruitment,
+                battleContext: battleContext);
         }
 
         private static CampaignSnapshot CreateActiveDetailedSnapshot(
@@ -183,7 +293,11 @@ namespace CalradiaAI.GameBridge
             int? gold,
             int? troopCount,
             PartyRosterSnapshot roster,
-            PrisonerRosterSnapshot prisonerRoster)
+            PrisonerRosterSnapshot prisonerRoster,
+            WorldContextSnapshot worldContext = null,
+            PartyUpgradeSnapshot partyUpgrades = null,
+            PrisonerRecruitmentSnapshot prisonerRecruitment = null,
+            LiveBattleSnapshot battleContext = null)
         {
             var effectiveState = SnapshotConstants.IsValidGameState(gameState)
                 ? gameState
@@ -216,7 +330,11 @@ namespace CalradiaAI.GameBridge
                     Entries = Array.Empty<PrisonerRosterEntry>(),
                     CapturedTotalCount = 0,
                     DiagnosticCodes = new[] { PrisonerRosterDiagnosticCodes.PrisonerCaptureUnavailable }
-                }
+                },
+                WorldContext = schemaVersion >= SnapshotConstants.SchemaVersionV6 ? worldContext : null,
+                PartyUpgrades = schemaVersion >= SnapshotConstants.SchemaVersionV8 ? partyUpgrades : null,
+                PrisonerRecruitment = schemaVersion >= SnapshotConstants.SchemaVersionV8 ? prisonerRecruitment : null,
+                BattleContext = schemaVersion >= SnapshotConstants.SchemaVersionV8 ? battleContext : null
             };
         }
 

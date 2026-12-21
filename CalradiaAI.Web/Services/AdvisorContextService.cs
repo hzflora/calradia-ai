@@ -13,7 +13,7 @@ public interface IAdvisorContextService
 /// Read-only Web-side aggregator producing an atomic, single-snapshot <see cref="AdvisorContextEnvelope"/>
 /// from the existing <see cref="SnapshotStore"/>, <see cref="ILiveArmyAnalysisService"/>,
 /// <see cref="IGameDataMetadataProvider"/>, and <see cref="IStaticGameDataRetriever"/>.
-/// Never caches snapshots separately and never calls Ollama.
+/// Never caches snapshots separately and never calls any LLM provider directly.
 /// </summary>
 public sealed class AdvisorContextService : IAdvisorContextService
 {
@@ -24,6 +24,11 @@ public sealed class AdvisorContextService : IAdvisorContextService
     private readonly ILiveArmyAnalysisService _armyAnalysisService;
     private readonly IGameDataMetadataProvider _metadataProvider;
     private readonly IStaticGameDataRetriever _staticRetriever;
+    private readonly ISettlementIntelligenceService _settlementService;
+    private readonly IKingdomIntelligenceService _kingdomService;
+    private readonly IPartyUpgradeIntelligenceService _partyUpgradeService;
+    private readonly IPrisonerRecruitmentIntelligenceService _prisonerRecruitmentService;
+    private readonly IBattleIntelligenceService _battleService;
     private readonly TimeProvider _timeProvider;
 
     public AdvisorContextService(
@@ -31,13 +36,23 @@ public sealed class AdvisorContextService : IAdvisorContextService
         ILiveArmyAnalysisService armyAnalysisService,
         IGameDataMetadataProvider metadataProvider,
         IStaticGameDataRetriever staticRetriever,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        ISettlementIntelligenceService? settlementService = null,
+        IKingdomIntelligenceService? kingdomService = null,
+        IPartyUpgradeIntelligenceService? partyUpgradeService = null,
+        IPrisonerRecruitmentIntelligenceService? prisonerRecruitmentService = null,
+        IBattleIntelligenceService? battleService = null)
     {
         _snapshotStore = snapshotStore ?? throw new ArgumentNullException(nameof(snapshotStore));
         _armyAnalysisService = armyAnalysisService ?? throw new ArgumentNullException(nameof(armyAnalysisService));
         _metadataProvider = metadataProvider ?? throw new ArgumentNullException(nameof(metadataProvider));
         _staticRetriever = staticRetriever ?? throw new ArgumentNullException(nameof(staticRetriever));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+        _settlementService = settlementService ?? new SettlementIntelligenceService();
+        _kingdomService = kingdomService ?? new KingdomIntelligenceService();
+        _partyUpgradeService = partyUpgradeService ?? new PartyUpgradeIntelligenceService(metadataProvider);
+        _prisonerRecruitmentService = prisonerRecruitmentService ?? new PrisonerRecruitmentIntelligenceService(metadataProvider);
+        _battleService = battleService ?? new BattleIntelligenceService();
     }
 
     public AdvisorContextEnvelope BuildContext(string question)
@@ -53,6 +68,11 @@ public sealed class AdvisorContextService : IAdvisorContextService
         var heroContext = BuildHeroContext(snapshot);
         var prisonerContext = BuildPrisonerContext(snapshot);
         var gameDataContext = _staticRetriever.RetrieveForQuestion(question, snapshot?.Roster);
+        var settlementContext = _settlementService.AnalyzeForQuestion(question, state, now);
+        var kingdomContext = _kingdomService.AnalyzeForQuestion(question, state, now);
+        var partyUpgradeContext = _partyUpgradeService.AnalyzeForQuestion(question, state, analysisResponse);
+        var prisonerRecruitmentContext = _prisonerRecruitmentService.AnalyzeForQuestion(question, state, analysisResponse);
+        var battleContext = _battleService.AnalyzeForQuestion(question, state, now);
 
         var diagnostics = new List<AdvisorContextDiagnostic>();
         var truncationNotes = new List<string>();
@@ -115,7 +135,12 @@ public sealed class AdvisorContextService : IAdvisorContextService
             GameData: gameDataContext,
             Diagnostics: Array.AsReadOnly(diagnostics.ToArray()),
             IsTruncated: isTruncated,
-            TruncationNotes: Array.AsReadOnly(truncationNotes.ToArray()));
+            TruncationNotes: Array.AsReadOnly(truncationNotes.ToArray()),
+            Settlement: settlementContext,
+            Kingdom: kingdomContext,
+            PartyUpgrades: partyUpgradeContext,
+            PrisonerRecruitment: prisonerRecruitmentContext,
+            Battle: battleContext);
     }
 
     private AdvisorCampaignContext BuildCampaignContext(

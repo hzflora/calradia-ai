@@ -10,6 +10,9 @@ namespace CalradiaAI.Contracts
         public const int SchemaVersionV3 = 3;
         public const int SchemaVersionV4 = 4;
         public const int SchemaVersionV5 = 5;
+        public const int SchemaVersionV6 = 6;
+        public const int SchemaVersionV7 = 7;
+        public const int SchemaVersionV8 = 8;
 
         /// <summary>
         /// Preserved at 1 for backward compatibility with existing GameBridge-4.1 V1 publishers.
@@ -19,10 +22,20 @@ namespace CalradiaAI.Contracts
         /// <summary>
         /// Latest campaign snapshot schema version supported by Contracts and Web ingestion.
         /// </summary>
-        public const int LatestSchemaVersion = SchemaVersionV5;
+        public const int LatestSchemaVersion = SchemaVersionV8;
 
         public static readonly IReadOnlyList<int> SupportedSchemaVersions =
-            Array.AsReadOnly(new[] { SchemaVersionV1, SchemaVersionV2, SchemaVersionV3, SchemaVersionV4, SchemaVersionV5 });
+            Array.AsReadOnly(new[]
+            {
+                SchemaVersionV1,
+                SchemaVersionV2,
+                SchemaVersionV3,
+                SchemaVersionV4,
+                SchemaVersionV5,
+                SchemaVersionV6,
+                SchemaVersionV7,
+                SchemaVersionV8
+            });
 
         /// <summary>
         /// Maximum UTF-8 JSON payload size for V1 snapshots (16 KiB).
@@ -52,6 +65,44 @@ namespace CalradiaAI.Contracts
         /// Covers worst-case bounded V5 dual rosters (~313 KiB) with >70 KiB safety margin while keeping V1/V2/V3/V4 caps unchanged.
         /// </summary>
         public const int MaxV5PayloadBytes = 384 * 1024;
+
+        /// <summary>
+        /// Maximum UTF-8 JSON payload size for V6 snapshots carrying V5 dual rosters plus live world/settlement intelligence (512 KiB).
+        /// Covers ~120 fortified Calradia settlements (~35-60 KiB) alongside full V5 rosters while keeping V1-V5 caps unchanged.
+        /// </summary>
+        public const int MaxV6PayloadBytes = 512 * 1024;
+
+        /// <summary>
+        /// Maximum UTF-8 JSON payload size for V7 snapshots carrying V6 world/settlement intelligence plus live kingdom
+        /// military, territorial, and diplomatic registries (768 KiB). Preserves V1-V6 payload limits unchanged.
+        /// </summary>
+        public const int MaxV7PayloadBytes = 768 * 1024;
+
+        /// <summary>
+        /// Maximum UTF-8 JSON payload size for V8 snapshots carrying V7 telemetry plus party upgrade eligibility,
+        /// prisoner recruitment readiness, and active battle telemetry (1 MiB). Preserves V1-V7 payload limits unchanged.
+        /// </summary>
+        public const int MaxV8PayloadBytes = 1024 * 1024;
+
+        public const int MaxUpgradeEntries = 256;
+        public const int MaxUpgradeTargetsPerTroop = 8;
+        public const int MaxPrisonerRecruitmentEntries = 256;
+        public const int MaxBattleFormationsPerSide = 16;
+        public const int MaxBattleDiagnosticCodes = 16;
+
+        public const int MaxSettlementEntries = 256;
+        public const int MaxKingdomEntries = 64;
+        public const int MaxKingdomArmiesPerKingdom = 24;
+        public const int MaxKingdomSettlementSample = 10;
+        public const int MaxKingdomRelationEntries = 64;
+        public const int MaxKingdomMissingFields = 16;
+        public const int MaxWorldContextDiagnosticCodes = 16;
+        public const int MaxSettlementIdLength = 128;
+        public const int MaxSettlementNameLength = 128;
+        public const int MaxKingdomIdLength = 128;
+        public const int MaxKingdomNameLength = 128;
+        public const int MaxFactionNameLength = 128;
+        public const int MaxWallLevel = 10;
 
         public const int MaxSessionIdLength = 64;
         public const int MaxNameLength = 80;
@@ -90,10 +141,28 @@ namespace CalradiaAI.Contracts
             schemaVersion == SchemaVersionV2 ||
             schemaVersion == SchemaVersionV3 ||
             schemaVersion == SchemaVersionV4 ||
-            schemaVersion == SchemaVersionV5;
+            schemaVersion == SchemaVersionV5 ||
+            schemaVersion == SchemaVersionV6 ||
+            schemaVersion == SchemaVersionV7 ||
+            schemaVersion == SchemaVersionV8;
 
         public static int GetMaxPayloadBytesForVersion(int schemaVersion)
         {
+            if (schemaVersion == SchemaVersionV8)
+            {
+                return MaxV8PayloadBytes;
+            }
+
+            if (schemaVersion == SchemaVersionV7)
+            {
+                return MaxV7PayloadBytes;
+            }
+
+            if (schemaVersion == SchemaVersionV6)
+            {
+                return MaxV6PayloadBytes;
+            }
+
             if (schemaVersion == SchemaVersionV5)
             {
                 return MaxV5PayloadBytes;
@@ -159,7 +228,7 @@ namespace CalradiaAI.Contracts
             if (!SnapshotConstants.IsSupportedSchemaVersion(snapshot.SchemaVersion))
             {
                 errors.Add(
-                    $"Unsupported schemaVersion value: {snapshot.SchemaVersion}. Supported versions: {SnapshotConstants.SchemaVersionV1}, {SnapshotConstants.SchemaVersionV2}, {SnapshotConstants.SchemaVersionV3}, {SnapshotConstants.SchemaVersionV4}, {SnapshotConstants.SchemaVersionV5}.");
+                    $"Unsupported schemaVersion value: {snapshot.SchemaVersion}. Supported versions: {SnapshotConstants.SchemaVersionV1}, {SnapshotConstants.SchemaVersionV2}, {SnapshotConstants.SchemaVersionV3}, {SnapshotConstants.SchemaVersionV4}, {SnapshotConstants.SchemaVersionV5}, {SnapshotConstants.SchemaVersionV6}, {SnapshotConstants.SchemaVersionV7}, {SnapshotConstants.SchemaVersionV8}.");
             }
 
             ValidateSessionId(snapshot.SessionId, errors);
@@ -200,6 +269,11 @@ namespace CalradiaAI.Contracts
                 {
                     errors.Add("schemaVersion 1 snapshots must not include a prisonerRoster payload.");
                 }
+
+                if (snapshot.WorldContext is not null)
+                {
+                    errors.Add("schemaVersion 1 snapshots must not include a worldContext payload.");
+                }
             }
             else if (snapshot.SchemaVersion == SnapshotConstants.SchemaVersionV2)
             {
@@ -209,6 +283,11 @@ namespace CalradiaAI.Contracts
                 {
                     errors.Add("schemaVersion 2 snapshots must not include a prisonerRoster payload.");
                 }
+
+                if (snapshot.WorldContext is not null)
+                {
+                    errors.Add("schemaVersion 2 snapshots must not include a worldContext payload.");
+                }
             }
             else if (snapshot.SchemaVersion == SnapshotConstants.SchemaVersionV3 ||
                      snapshot.SchemaVersion == SnapshotConstants.SchemaVersionV4 ||
@@ -216,6 +295,34 @@ namespace CalradiaAI.Contracts
             {
                 ValidateRoster(snapshot, errors);
                 ValidatePrisonerRoster(snapshot.PrisonerRoster, snapshot.SchemaVersion, errors);
+
+                if (snapshot.WorldContext is not null)
+                {
+                    errors.Add($"schemaVersion {snapshot.SchemaVersion} snapshots must not include a worldContext payload.");
+                }
+            }
+            else if (snapshot.SchemaVersion == SnapshotConstants.SchemaVersionV6 ||
+                     snapshot.SchemaVersion == SnapshotConstants.SchemaVersionV7)
+            {
+                ValidateRoster(snapshot, errors);
+                ValidatePrisonerRoster(snapshot.PrisonerRoster, snapshot.SchemaVersion, errors);
+                ValidateWorldContext(snapshot.WorldContext, snapshot.SchemaVersion, errors);
+                ValidateNoV8Payloads(snapshot, errors);
+            }
+            else if (snapshot.SchemaVersion == SnapshotConstants.SchemaVersionV8)
+            {
+                ValidateRoster(snapshot, errors);
+                ValidatePrisonerRoster(snapshot.PrisonerRoster, snapshot.SchemaVersion, errors);
+                ValidateWorldContext(snapshot.WorldContext, snapshot.SchemaVersion, errors);
+                ValidatePartyUpgrades(snapshot.PartyUpgrades, errors);
+                ValidatePrisonerRecruitment(snapshot.PrisonerRecruitment, errors);
+                ValidateBattleContext(snapshot.BattleContext, utcNow, errors);
+            }
+
+            if (snapshot.SchemaVersion < SnapshotConstants.SchemaVersionV6 &&
+                SnapshotConstants.IsSupportedSchemaVersion(snapshot.SchemaVersion))
+            {
+                ValidateNoV8Payloads(snapshot, errors);
             }
 
             return new SnapshotValidationResult(errors);
@@ -785,6 +892,373 @@ namespace CalradiaAI.Contracts
             }
         }
 
+        private static void ValidateWorldContext(WorldContextSnapshot? worldContext, int schemaVersion, List<string> errors)
+        {
+            if (worldContext is null)
+            {
+                errors.Add($"schemaVersion {schemaVersion} snapshots require a worldContext object.");
+                return;
+            }
+
+            if (!WorldContextCaptureStatuses.IsDefined(worldContext.CaptureStatus))
+            {
+                errors.Add($"worldContext.captureStatus has an invalid value: {(int)worldContext.CaptureStatus}.");
+            }
+
+            ValidateOptionalIdentifier(worldContext.PlayerFactionId, "worldContext.playerFactionId", SnapshotConstants.MaxSettlementIdLength, errors);
+            ValidateOptionalText(worldContext.PlayerFactionName, "worldContext.playerFactionName", SnapshotConstants.MaxFactionNameLength, errors);
+            ValidateOptionalNonNegativeFloat(worldContext.PlayerPartyStrength, "worldContext.playerPartyStrength", errors);
+            ValidateOptionalIntRange(worldContext.PlayerHealthyTroopCount, "worldContext.playerHealthyTroopCount", 0, SnapshotConstants.MaxTroopCount, errors);
+            ValidateOptionalIdentifier(worldContext.CurrentSettlementId, "worldContext.currentSettlementId", SnapshotConstants.MaxSettlementIdLength, errors);
+            ValidateOptionalText(worldContext.CurrentSettlementName, "worldContext.currentSettlementName", SnapshotConstants.MaxSettlementNameLength, errors);
+
+            if (worldContext.AttachedArmy is not null)
+            {
+                var army = worldContext.AttachedArmy;
+                ValidateOptionalText(army.ArmyName, "worldContext.attachedArmy.armyName", SnapshotConstants.MaxFactionNameLength, errors);
+                ValidateOptionalText(army.LeaderName, "worldContext.attachedArmy.leaderName", SnapshotConstants.MaxFactionNameLength, errors);
+                if (army.PartyCount < 0 || army.PartyCount > 1000)
+                {
+                    errors.Add("worldContext.attachedArmy.partyCount must be between 0 and 1000.");
+                }
+                if (army.TotalManCount < 0 || army.TotalManCount > SnapshotConstants.MaxTroopCount)
+                {
+                    errors.Add($"worldContext.attachedArmy.totalManCount must be between 0 and {SnapshotConstants.MaxTroopCount}.");
+                }
+                if (army.TotalHealthyMembers < 0 || army.TotalHealthyMembers > army.TotalManCount)
+                {
+                    errors.Add("worldContext.attachedArmy.totalHealthyMembers must be between 0 and totalManCount.");
+                }
+                ValidateOptionalNonNegativeFloat(army.TotalStrength, "worldContext.attachedArmy.totalStrength", errors);
+            }
+
+            ValidateDiagnosticCodes(
+                worldContext.DiagnosticCodes,
+                "worldContext.diagnosticCodes",
+                SnapshotConstants.MaxWorldContextDiagnosticCodes,
+                errors);
+
+            var settlements = worldContext.Settlements;
+            if (settlements is null)
+            {
+                errors.Add("worldContext.settlements cannot be null.");
+                return;
+            }
+
+            if (settlements.Count > SnapshotConstants.MaxSettlementEntries)
+            {
+                errors.Add($"worldContext.settlements cannot contain more than {SnapshotConstants.MaxSettlementEntries} entries.");
+                return;
+            }
+
+            var seenSettlementIds = new HashSet<string>(StringComparer.Ordinal);
+            for (var i = 0; i < settlements.Count; i++)
+            {
+                var s = settlements[i];
+                if (s is null)
+                {
+                    errors.Add($"worldContext.settlements[{i}] cannot be null.");
+                    continue;
+                }
+
+                var prefix = $"worldContext.settlements[{i}]";
+                ValidateTroopStringId(s.SettlementId, prefix, seenSettlementIds, errors);
+
+                if (string.IsNullOrWhiteSpace(s.Name) || s.Name.Length > SnapshotConstants.MaxSettlementNameLength)
+                {
+                    errors.Add($"{prefix}.name is required and cannot exceed {SnapshotConstants.MaxSettlementNameLength} characters.");
+                }
+
+                if (!SettlementTypes.IsValid(s.SettlementType))
+                {
+                    errors.Add($"{prefix}.settlementType must be 'town', 'castle', or 'village'.");
+                }
+
+                ValidateOptionalIdentifier(s.CultureId, $"{prefix}.cultureId", SnapshotConstants.MaxRuntimeCultureIdLength, errors);
+                ValidateOptionalText(s.OwnerClanName, $"{prefix}.ownerClanName", SnapshotConstants.MaxFactionNameLength, errors);
+                ValidateOptionalIdentifier(s.OwnerFactionId, $"{prefix}.ownerFactionId", SnapshotConstants.MaxSettlementIdLength, errors);
+                ValidateOptionalText(s.OwnerFactionName, $"{prefix}.ownerFactionName", SnapshotConstants.MaxFactionNameLength, errors);
+                ValidateOptionalIntRange(s.GarrisonCount, $"{prefix}.garrisonCount", 0, SnapshotConstants.MaxTroopCount, errors);
+                ValidateOptionalIntRange(s.GarrisonWoundedCount, $"{prefix}.garrisonWoundedCount", 0, SnapshotConstants.MaxTroopCount, errors);
+                if (s.GarrisonCount.HasValue && s.GarrisonWoundedCount.HasValue && s.GarrisonWoundedCount.Value > s.GarrisonCount.Value)
+                {
+                    errors.Add($"{prefix}.garrisonWoundedCount cannot exceed garrisonCount.");
+                }
+                ValidateOptionalNonNegativeFloat(s.GarrisonStrength, $"{prefix}.garrisonStrength", errors);
+                ValidateOptionalIntRange(s.MilitiaCount, $"{prefix}.militiaCount", 0, SnapshotConstants.MaxTroopCount, errors);
+                ValidateOptionalNonNegativeFloat(s.MilitiaStrength, $"{prefix}.militiaStrength", errors);
+                ValidateOptionalIntRange(s.StationedLordPartyCount, $"{prefix}.stationedLordPartyCount", 0, 500, errors);
+                ValidateOptionalIntRange(s.StationedLordTroopCount, $"{prefix}.stationedLordTroopCount", 0, SnapshotConstants.MaxTroopCount, errors);
+                ValidateOptionalNonNegativeFloat(s.StationedLordStrength, $"{prefix}.stationedLordStrength", errors);
+                ValidateOptionalIntRange(s.WallLevel, $"{prefix}.wallLevel", 0, SnapshotConstants.MaxWallLevel, errors);
+                ValidateOptionalNonNegativeFloat(s.FoodStocks, $"{prefix}.foodStocks", errors);
+                ValidateOptionalIntRange(s.SiegeAttackerCount, $"{prefix}.siegeAttackerCount", 0, SnapshotConstants.MaxTroopCount, errors);
+                ValidateOptionalIntRange(s.SiegeDefenderCount, $"{prefix}.siegeDefenderCount", 0, SnapshotConstants.MaxTroopCount, errors);
+                ValidateOptionalNonNegativeFloat(s.SiegeAttackerStrength, $"{prefix}.siegeAttackerStrength", errors);
+                ValidateOptionalNonNegativeFloat(s.SiegeDefenderStrength, $"{prefix}.siegeDefenderStrength", errors);
+                ValidateOptionalIntRange(s.AttackerSiegeEnginesCount, $"{prefix}.attackerSiegeEnginesCount", 0, 32, errors);
+                ValidateOptionalIntRange(s.DefenderSiegeEnginesCount, $"{prefix}.defenderSiegeEnginesCount", 0, 32, errors);
+            }
+
+            if (worldContext.CaptureStatus == WorldContextCaptureStatus.Unavailable)
+            {
+                if (settlements.Count != 0)
+                {
+                    errors.Add("An Unavailable worldContext must have empty settlements.");
+                }
+
+                if ((worldContext.DiagnosticCodes?.Count ?? 0) == 0)
+                {
+                    errors.Add("An Unavailable worldContext must include at least one diagnosticCode.");
+                }
+            }
+
+            if (schemaVersion < SnapshotConstants.SchemaVersionV7)
+            {
+                if (worldContext.PlayerKingdomId is not null ||
+                    worldContext.PlayerKingdomName is not null ||
+                    worldContext.IsPlayerMercenary.HasValue ||
+                    worldContext.IsPlayerKingdomRuler.HasValue ||
+                    worldContext.PlayerClanStrength.HasValue ||
+                    worldContext.KingdomCaptureStatus.HasValue ||
+                    worldContext.Kingdoms is not null)
+                {
+                    errors.Add($"schemaVersion {schemaVersion} worldContext must not include V7 kingdom intelligence fields.");
+                }
+
+                return;
+            }
+
+            ValidateV7KingdomContext(worldContext, errors);
+        }
+
+        private static void ValidateV7KingdomContext(WorldContextSnapshot worldContext, List<string> errors)
+        {
+            ValidateOptionalIdentifier(worldContext.PlayerKingdomId, "worldContext.playerKingdomId", SnapshotConstants.MaxKingdomIdLength, errors);
+            ValidateOptionalText(worldContext.PlayerKingdomName, "worldContext.playerKingdomName", SnapshotConstants.MaxKingdomNameLength, errors);
+            ValidateOptionalNonNegativeFloat(worldContext.PlayerClanStrength, "worldContext.playerClanStrength", errors);
+
+            if (worldContext.KingdomCaptureStatus.HasValue &&
+                !WorldContextCaptureStatuses.IsDefined(worldContext.KingdomCaptureStatus.Value))
+            {
+                errors.Add($"worldContext.kingdomCaptureStatus has an invalid value: {(int)worldContext.KingdomCaptureStatus.Value}.");
+            }
+
+            var kingdoms = worldContext.Kingdoms;
+            if (kingdoms is null)
+            {
+                if (worldContext.CaptureStatus != WorldContextCaptureStatus.Unavailable)
+                {
+                    errors.Add("schemaVersion 7 worldContext requires a kingdoms array (use empty array when unavailable).");
+                }
+                return;
+            }
+
+            if (kingdoms.Count > SnapshotConstants.MaxKingdomEntries)
+            {
+                errors.Add($"worldContext.kingdoms cannot contain more than {SnapshotConstants.MaxKingdomEntries} entries.");
+                return;
+            }
+
+            if (worldContext.KingdomCaptureStatus == WorldContextCaptureStatus.Unavailable && kingdoms.Count != 0)
+            {
+                errors.Add("An Unavailable kingdomCaptureStatus must have empty kingdoms.");
+            }
+
+            var seenKingdomIds = new HashSet<string>(StringComparer.Ordinal);
+            for (var i = 0; i < kingdoms.Count; i++)
+            {
+                var k = kingdoms[i];
+                if (k is null)
+                {
+                    errors.Add($"worldContext.kingdoms[{i}] cannot be null.");
+                    continue;
+                }
+
+                var prefix = $"worldContext.kingdoms[{i}]";
+                ValidateTroopStringId(k.KingdomId, prefix, seenKingdomIds, errors);
+
+                if (string.IsNullOrWhiteSpace(k.Name) || k.Name.Length > SnapshotConstants.MaxKingdomNameLength)
+                {
+                    errors.Add($"{prefix}.name is required and cannot exceed {SnapshotConstants.MaxKingdomNameLength} characters.");
+                }
+
+                ValidateOptionalText(k.InformalName, $"{prefix}.informalName", SnapshotConstants.MaxKingdomNameLength, errors);
+                ValidateOptionalIdentifier(k.CultureId, $"{prefix}.cultureId", SnapshotConstants.MaxRuntimeCultureIdLength, errors);
+                ValidateOptionalText(k.LeaderName, $"{prefix}.leaderName", SnapshotConstants.MaxFactionNameLength, errors);
+                ValidateOptionalText(k.RulingClanName, $"{prefix}.rulingClanName", SnapshotConstants.MaxFactionNameLength, errors);
+                ValidateOptionalNonNegativeFloat(k.CurrentTotalStrength, $"{prefix}.currentTotalStrength", errors);
+                ValidateOptionalIntRange(k.ClanCount, $"{prefix}.clanCount", 0, 500, errors);
+                ValidateOptionalIntRange(k.ActiveLordPartyCount, $"{prefix}.activeLordPartyCount", 0, 1000, errors);
+                ValidateOptionalIntRange(k.ActiveLordPartyTroopCount, $"{prefix}.activeLordPartyTroopCount", 0, SnapshotConstants.MaxTroopCount * 10, errors);
+                ValidateOptionalIntRange(k.ActiveArmyCount, $"{prefix}.activeArmyCount", 0, 500, errors);
+                ValidateOptionalIntRange(k.ActiveArmyTotalTroopCount, $"{prefix}.activeArmyTotalTroopCount", 0, SnapshotConstants.MaxTroopCount * 10, errors);
+                ValidateOptionalIntRange(k.ActiveArmyTotalHealthyCount, $"{prefix}.activeArmyTotalHealthyCount", 0, SnapshotConstants.MaxTroopCount * 10, errors);
+                if (k.ActiveArmyTotalTroopCount.HasValue && k.ActiveArmyTotalHealthyCount.HasValue &&
+                    k.ActiveArmyTotalHealthyCount.Value > k.ActiveArmyTotalTroopCount.Value)
+                {
+                    errors.Add($"{prefix}.activeArmyTotalHealthyCount cannot exceed activeArmyTotalTroopCount.");
+                }
+                ValidateOptionalNonNegativeFloat(k.ActiveArmyTotalStrength, $"{prefix}.activeArmyTotalStrength", errors);
+                ValidateOptionalIntRange(k.TownCount, $"{prefix}.townCount", 0, 500, errors);
+                ValidateOptionalIntRange(k.CastleCount, $"{prefix}.castleCount", 0, 500, errors);
+                ValidateOptionalIntRange(k.AtWarWithMinorFactionCount, $"{prefix}.atWarWithMinorFactionCount", 0, 500, errors);
+
+                if (k.Armies is null)
+                {
+                    errors.Add($"{prefix}.armies cannot be null.");
+                }
+                else if (k.Armies.Count > SnapshotConstants.MaxKingdomArmiesPerKingdom)
+                {
+                    errors.Add($"{prefix}.armies cannot exceed {SnapshotConstants.MaxKingdomArmiesPerKingdom} entries.");
+                }
+                else
+                {
+                    for (var a = 0; a < k.Armies.Count; a++)
+                    {
+                        var army = k.Armies[a];
+                        if (army is null)
+                        {
+                            errors.Add($"{prefix}.armies[{a}] cannot be null.");
+                            continue;
+                        }
+
+                        var ap = $"{prefix}.armies[{a}]";
+                        ValidateOptionalText(army.ArmyName, $"{ap}.armyName", SnapshotConstants.MaxFactionNameLength, errors);
+                        ValidateOptionalText(army.LeaderName, $"{ap}.leaderName", SnapshotConstants.MaxFactionNameLength, errors);
+                        if (army.PartyCount < 0 || army.PartyCount > 1000)
+                        {
+                            errors.Add($"{ap}.partyCount must be between 0 and 1000.");
+                        }
+                        if (army.TotalManCount < 0 || army.TotalManCount > SnapshotConstants.MaxTroopCount)
+                        {
+                            errors.Add($"{ap}.totalManCount must be between 0 and {SnapshotConstants.MaxTroopCount}.");
+                        }
+                        if (army.TotalHealthyMembers < 0 || army.TotalHealthyMembers > army.TotalManCount)
+                        {
+                            errors.Add($"{ap}.totalHealthyMembers must be between 0 and totalManCount.");
+                        }
+                        ValidateOptionalNonNegativeFloat(army.TotalStrength, $"{ap}.totalStrength", errors);
+                        ValidateOptionalNonNegativeFloat(army.Cohesion, $"{ap}.cohesion", errors);
+                        ValidateOptionalText(army.TargetName, $"{ap}.targetName", SnapshotConstants.MaxSettlementNameLength, errors);
+                    }
+                }
+
+                ValidateTextList(k.SettlementNamesSample, $"{prefix}.settlementNamesSample", SnapshotConstants.MaxKingdomSettlementSample, SnapshotConstants.MaxSettlementNameLength, errors);
+                ValidateIdentifierList(k.AtWarWithKingdomIds, $"{prefix}.atWarWithKingdomIds", SnapshotConstants.MaxKingdomRelationEntries, SnapshotConstants.MaxKingdomIdLength, errors);
+                ValidateTextList(k.AtWarWithKingdomNames, $"{prefix}.atWarWithKingdomNames", SnapshotConstants.MaxKingdomRelationEntries, SnapshotConstants.MaxKingdomNameLength, errors);
+                ValidateIdentifierList(k.AlliedKingdomIds, $"{prefix}.alliedKingdomIds", SnapshotConstants.MaxKingdomRelationEntries, SnapshotConstants.MaxKingdomIdLength, errors);
+                ValidateTextList(k.AlliedKingdomNames, $"{prefix}.alliedKingdomNames", SnapshotConstants.MaxKingdomRelationEntries, SnapshotConstants.MaxKingdomNameLength, errors);
+                ValidateTextList(k.MissingFields, $"{prefix}.missingFields", SnapshotConstants.MaxKingdomMissingFields, SnapshotConstants.MaxDiagnosticCodeLength, errors);
+
+                if (k.PlayerStance is not null)
+                {
+                    var sp = $"{prefix}.playerStance";
+                    ValidateOptionalIntRange(k.PlayerStance.PlayerSideCasualties, $"{sp}.playerSideCasualties", 0, 10_000_000, errors);
+                    ValidateOptionalIntRange(k.PlayerStance.TargetSideCasualties, $"{sp}.targetSideCasualties", 0, 10_000_000, errors);
+                    ValidateOptionalIntRange(k.PlayerStance.PlayerSideSuccessfulSieges, $"{sp}.playerSideSuccessfulSieges", 0, 10_000, errors);
+                    ValidateOptionalIntRange(k.PlayerStance.TargetSideSuccessfulSieges, $"{sp}.targetSideSuccessfulSieges", 0, 10_000, errors);
+                    ValidateOptionalIntRange(k.PlayerStance.DailyTributePaidByPlayer, $"{sp}.dailyTributePaidByPlayer", -10_000_000, 10_000_000, errors);
+                }
+            }
+        }
+
+        private static void ValidateIdentifierList(IReadOnlyList<string>? values, string fieldPath, int maxItems, int maxLength, List<string> errors)
+        {
+            if (values is null)
+            {
+                errors.Add($"{fieldPath} cannot be null.");
+                return;
+            }
+
+            if (values.Count > maxItems)
+            {
+                errors.Add($"{fieldPath} cannot contain more than {maxItems} items.");
+                return;
+            }
+
+            for (var i = 0; i < values.Count; i++)
+            {
+                if (values[i] is null)
+                {
+                    errors.Add($"{fieldPath}[{i}] cannot be null.");
+                    continue;
+                }
+
+                ValidateOptionalIdentifier(values[i], $"{fieldPath}[{i}]", maxLength, errors);
+            }
+        }
+
+        private static void ValidateTextList(IReadOnlyList<string>? values, string fieldPath, int maxItems, int maxLength, List<string> errors)
+        {
+            if (values is null)
+            {
+                errors.Add($"{fieldPath} cannot be null.");
+                return;
+            }
+
+            if (values.Count > maxItems)
+            {
+                errors.Add($"{fieldPath} cannot contain more than {maxItems} items.");
+                return;
+            }
+
+            for (var i = 0; i < values.Count; i++)
+            {
+                if (values[i] is null)
+                {
+                    errors.Add($"{fieldPath}[{i}] cannot be null.");
+                    continue;
+                }
+
+                ValidateOptionalText(values[i], $"{fieldPath}[{i}]", maxLength, errors);
+            }
+        }
+
+        private static void ValidateOptionalIdentifier(string? value, string fieldName, int maxLength, List<string> errors)
+        {
+            if (value is null)
+            {
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(value) || value.Length > maxLength)
+            {
+                errors.Add($"{fieldName} cannot be empty or exceed {maxLength} characters.");
+                return;
+            }
+
+            for (var i = 0; i < value.Length; i++)
+            {
+                var c = value[i];
+                var allowed = (c >= 'a' && c <= 'z') ||
+                              (c >= 'A' && c <= 'Z') ||
+                              (c >= '0' && c <= '9') ||
+                              c == '_' || c == '-' || c == '.';
+                if (!allowed)
+                {
+                    errors.Add($"{fieldName} contains invalid character '{c}'.");
+                    return;
+                }
+            }
+        }
+
+        private static void ValidateOptionalIntRange(int? value, string fieldName, int min, int max, List<string> errors)
+        {
+            if (value.HasValue && (value.Value < min || value.Value > max))
+            {
+                errors.Add($"{fieldName} must be between {min} and {max}.");
+            }
+        }
+
+        private static void ValidateOptionalNonNegativeFloat(float? value, string fieldName, List<string> errors)
+        {
+            if (value.HasValue && (float.IsNaN(value.Value) || float.IsInfinity(value.Value) || value.Value < 0f))
+            {
+                errors.Add($"{fieldName} must be a finite non-negative number.");
+            }
+        }
+
         private static void ValidateOptionalText(string? value, string fieldName, int maxLength, List<string> errors)
         {
             if (value is null)
@@ -811,6 +1285,299 @@ namespace CalradiaAI.Contracts
                     errors.Add($"{fieldName} cannot contain control characters.");
                     return;
                 }
+            }
+        }
+
+        private static void ValidateNoV8Payloads(CampaignSnapshot snapshot, List<string> errors)
+        {
+            if (snapshot.PartyUpgrades is not null)
+            {
+                errors.Add($"schemaVersion {snapshot.SchemaVersion} snapshots must not include a partyUpgrades payload.");
+            }
+
+            if (snapshot.PrisonerRecruitment is not null)
+            {
+                errors.Add($"schemaVersion {snapshot.SchemaVersion} snapshots must not include a prisonerRecruitment payload.");
+            }
+
+            if (snapshot.BattleContext is not null)
+            {
+                errors.Add($"schemaVersion {snapshot.SchemaVersion} snapshots must not include a battleContext payload.");
+            }
+        }
+
+        private static void ValidatePartyUpgrades(PartyUpgradeSnapshot? upgrades, List<string> errors)
+        {
+            if (upgrades is null)
+            {
+                return;
+            }
+
+            if (!WorldContextCaptureStatuses.IsDefined(upgrades.CaptureStatus))
+            {
+                errors.Add($"partyUpgrades.captureStatus has an invalid value: {(int)upgrades.CaptureStatus}.");
+            }
+
+            ValidateOptionalIntRange(upgrades.PlayerGold, "partyUpgrades.playerGold", 0, SnapshotConstants.MaxGold, errors);
+            if (upgrades.TotalUpgradeReadyCount < 0 || upgrades.TotalUpgradeReadyCount > SnapshotConstants.MaxTroopCount)
+            {
+                errors.Add($"partyUpgrades.totalUpgradeReadyCount must be between 0 and {SnapshotConstants.MaxTroopCount}.");
+            }
+
+            ValidateDiagnosticCodes(upgrades.DiagnosticCodes, "partyUpgrades.diagnosticCodes", SnapshotConstants.MaxRosterDiagnosticCodes, errors);
+
+            if (upgrades.Entries is null)
+            {
+                errors.Add("partyUpgrades.entries cannot be null.");
+                return;
+            }
+
+            if (upgrades.Entries.Count > SnapshotConstants.MaxUpgradeEntries)
+            {
+                errors.Add($"partyUpgrades.entries cannot contain more than {SnapshotConstants.MaxUpgradeEntries} entries.");
+                return;
+            }
+
+            var seenIds = new HashSet<string>(StringComparer.Ordinal);
+            for (var i = 0; i < upgrades.Entries.Count; i++)
+            {
+                var e = upgrades.Entries[i];
+                if (e is null)
+                {
+                    errors.Add($"partyUpgrades.entries[{i}] cannot be null.");
+                    continue;
+                }
+
+                var ep = $"partyUpgrades.entries[{i}]";
+                ValidateTroopStringId(e.TroopStringId, ep, seenIds, errors);
+                if (e.Count <= 0 || e.Count > SnapshotConstants.MaxTroopCount)
+                {
+                    errors.Add($"{ep}.count must be between 1 and {SnapshotConstants.MaxTroopCount}.");
+                }
+                if (e.WoundedCount < 0 || e.WoundedCount > e.Count)
+                {
+                    errors.Add($"{ep}.woundedCount must be between 0 and count.");
+                }
+                ValidateOptionalIntRange(e.CurrentXp, $"{ep}.currentXp", 0, int.MaxValue, errors);
+                ValidateOptionalIntRange(e.TotalEligibleCount, $"{ep}.totalEligibleCount", 0, e.Count, errors);
+                if (!PartyUpgradeEligibilityStates.IsValid(e.EligibilityState))
+                {
+                    errors.Add($"{ep}.eligibilityState has an invalid value '{e.EligibilityState}'.");
+                }
+
+                if (e.Targets is null)
+                {
+                    errors.Add($"{ep}.targets cannot be null.");
+                    continue;
+                }
+
+                if (e.Targets.Count > SnapshotConstants.MaxUpgradeTargetsPerTroop)
+                {
+                    errors.Add($"{ep}.targets cannot exceed {SnapshotConstants.MaxUpgradeTargetsPerTroop} entries.");
+                    continue;
+                }
+
+                var seenTargets = new HashSet<string>(StringComparer.Ordinal);
+                for (var t = 0; t < e.Targets.Count; t++)
+                {
+                    var tgt = e.Targets[t];
+                    if (tgt is null)
+                    {
+                        errors.Add($"{ep}.targets[{t}] cannot be null.");
+                        continue;
+                    }
+
+                    var tp = $"{ep}.targets[{t}]";
+                    ValidateTroopStringId(tgt.TargetStringId, tp, seenTargets, errors);
+                    ValidateOptionalText(tgt.TargetDisplayName, $"{tp}.targetDisplayName", SnapshotConstants.MaxRuntimeDisplayNameLength, errors);
+                    ValidateOptionalIntRange(tgt.RequiredXpPerTroop, $"{tp}.requiredXpPerTroop", 0, int.MaxValue, errors);
+                    ValidateOptionalIntRange(tgt.RequiredGoldPerTroop, $"{tp}.requiredGoldPerTroop", 0, SnapshotConstants.MaxGold, errors);
+                    ValidateOptionalIdentifier(tgt.RequiredItemCategoryId, $"{tp}.requiredItemCategoryId", SnapshotConstants.MaxTroopStringIdLength, errors);
+                    ValidateOptionalText(tgt.RequiredItemCategoryName, $"{tp}.requiredItemCategoryName", SnapshotConstants.MaxNameLength, errors);
+                    ValidateOptionalIntRange(tgt.AvailableRequiredItemCount, $"{tp}.availableRequiredItemCount", 0, SnapshotConstants.MaxTroopCount, errors);
+                    ValidateOptionalText(tgt.RequiredPerkName, $"{tp}.requiredPerkName", SnapshotConstants.MaxNameLength, errors);
+                    ValidateOptionalIntRange(tgt.XpReadyCount, $"{tp}.xpReadyCount", 0, e.Count, errors);
+                    ValidateOptionalIntRange(tgt.EligibleCount, $"{tp}.eligibleCount", 0, e.Count, errors);
+                    if (!PartyUpgradeEligibilityStates.IsValid(tgt.EligibilityState))
+                    {
+                        errors.Add($"{tp}.eligibilityState has an invalid value '{tgt.EligibilityState}'.");
+                    }
+                }
+            }
+        }
+
+        private static void ValidatePrisonerRecruitment(PrisonerRecruitmentSnapshot? recruitment, List<string> errors)
+        {
+            if (recruitment is null)
+            {
+                return;
+            }
+
+            if (!WorldContextCaptureStatuses.IsDefined(recruitment.CaptureStatus))
+            {
+                errors.Add($"prisonerRecruitment.captureStatus has an invalid value: {(int)recruitment.CaptureStatus}.");
+            }
+
+            if (recruitment.TotalRecruitableNowCount < 0 || recruitment.TotalRecruitableNowCount > SnapshotConstants.MaxPrisonerCount)
+            {
+                errors.Add($"prisonerRecruitment.totalRecruitableNowCount must be between 0 and {SnapshotConstants.MaxPrisonerCount}.");
+            }
+
+            ValidateDiagnosticCodes(recruitment.DiagnosticCodes, "prisonerRecruitment.diagnosticCodes", SnapshotConstants.MaxPrisonerDiagnosticCodes, errors);
+
+            if (recruitment.Entries is null)
+            {
+                errors.Add("prisonerRecruitment.entries cannot be null.");
+                return;
+            }
+
+            if (recruitment.Entries.Count > SnapshotConstants.MaxPrisonerRecruitmentEntries)
+            {
+                errors.Add($"prisonerRecruitment.entries cannot contain more than {SnapshotConstants.MaxPrisonerRecruitmentEntries} entries.");
+                return;
+            }
+
+            var seenIds = new HashSet<string>(StringComparer.Ordinal);
+            for (var i = 0; i < recruitment.Entries.Count; i++)
+            {
+                var e = recruitment.Entries[i];
+                if (e is null)
+                {
+                    errors.Add($"prisonerRecruitment.entries[{i}] cannot be null.");
+                    continue;
+                }
+
+                var ep = $"prisonerRecruitment.entries[{i}]";
+                ValidateTroopStringId(e.TroopStringId, ep, seenIds, errors);
+                if (e.Count <= 0 || e.Count > SnapshotConstants.MaxPrisonerCount)
+                {
+                    errors.Add($"{ep}.count must be between 1 and {SnapshotConstants.MaxPrisonerCount}.");
+                }
+
+                ValidateRuntimeHeroIdentity(e.IsHero, e.RuntimeDisplayName, e.RuntimeCultureId, ep, SnapshotConstants.SchemaVersionV8, errors);
+
+                if (!PrisonerRecruitmentStates.IsValid(e.RecruitmentState))
+                {
+                    errors.Add($"{ep}.recruitmentState has an invalid value '{e.RecruitmentState}'.");
+                }
+
+                ValidateOptionalIntRange(e.RecruitableNowCount, $"{ep}.recruitableNowCount", 0, e.Count, errors);
+                ValidateOptionalIntRange(e.CurrentConformity, $"{ep}.currentConformity", 0, int.MaxValue, errors);
+                ValidateOptionalIntRange(e.ConformityNeededPerPrisoner, $"{ep}.conformityNeededPerPrisoner", 0, int.MaxValue, errors);
+                ValidateOptionalNonNegativeFloat(e.ConformityGainPerHour, $"{ep}.conformityGainPerHour", errors);
+                ValidateOptionalNonNegativeFloat(e.EstimatedHoursToNextRecruitable, $"{ep}.estimatedHoursToNextRecruitable", errors);
+                ValidateOptionalIntRange(e.MoraleEffectPerRecruit, $"{ep}.moraleEffectPerRecruit", -1000, 1000, errors);
+                ValidateOptionalText(e.RestrictionReason, $"{ep}.restrictionReason", SnapshotConstants.MaxRuntimeDisplayNameLength, errors);
+            }
+        }
+
+        private static void ValidateBattleContext(LiveBattleSnapshot? battle, DateTimeOffset utcNow, List<string> errors)
+        {
+            if (battle is null)
+            {
+                return;
+            }
+
+            if (!WorldContextCaptureStatuses.IsDefined(battle.CaptureStatus))
+            {
+                errors.Add($"battleContext.captureStatus has an invalid value: {(int)battle.CaptureStatus}.");
+            }
+
+            ValidateOptionalIdentifier(battle.BattleId, "battleContext.battleId", SnapshotConstants.MaxSettlementIdLength, errors);
+            if (battle.CapturedAtUtc != default)
+            {
+                ValidateTimestamp(battle.CapturedAtUtc, utcNow, errors);
+            }
+
+            ValidateOptionalText(battle.MissionMode, "battleContext.missionMode", 64, errors);
+            ValidateOptionalText(battle.BattleType, "battleContext.battleType", 64, errors);
+            ValidateOptionalText(battle.SceneName, "battleContext.sceneName", 128, errors);
+            ValidateOptionalText(battle.TerrainType, "battleContext.terrainType", 64, errors);
+            ValidateOptionalText(battle.SettlementName, "battleContext.settlementName", SnapshotConstants.MaxSettlementNameLength, errors);
+
+            if (!BattleSides.IsValid(battle.PlayerSide))
+            {
+                errors.Add($"battleContext.playerSide has an invalid value '{battle.PlayerSide}'.");
+            }
+
+            ValidateOptionalIntRange(battle.BattleSize, "battleContext.battleSize", 0, SnapshotConstants.MaxTroopCount, errors);
+            ValidateOptionalNonNegativeFloat(battle.MissionTimeSeconds, "battleContext.missionTimeSeconds", errors);
+            ValidateDiagnosticCodes(battle.DiagnosticCodes, "battleContext.diagnosticCodes", SnapshotConstants.MaxBattleDiagnosticCodes, errors);
+
+            ValidateBattleSide(battle.FriendlySide, "battleContext.friendlySide", errors);
+            ValidateBattleSide(battle.EnemySide, "battleContext.enemySide", errors);
+        }
+
+        private static void ValidateBattleSide(BattleSideSnapshot? side, string prefix, List<string> errors)
+        {
+            if (side is null)
+            {
+                return;
+            }
+
+            if (!BattleSides.IsValid(side.SideRole))
+            {
+                errors.Add($"{prefix}.sideRole has an invalid value '{side.SideRole}'.");
+            }
+
+            ValidateOptionalText(side.CommanderName, $"{prefix}.commanderName", SnapshotConstants.MaxFactionNameLength, errors);
+            ValidateOptionalText(side.FactionName, $"{prefix}.factionName", SnapshotConstants.MaxFactionNameLength, errors);
+            ValidateOptionalIntRange(side.ParticipatingPartyCount, $"{prefix}.participatingPartyCount", 0, 1000, errors);
+            ValidateOptionalIntRange(side.CampaignStartingHealthyCount, $"{prefix}.campaignStartingHealthyCount", 0, SnapshotConstants.MaxTroopCount, errors);
+            ValidateOptionalIntRange(side.CampaignCurrentTroopCount, $"{prefix}.campaignCurrentTroopCount", 0, SnapshotConstants.MaxTroopCount, errors);
+            ValidateOptionalNonNegativeFloat(side.CampaignStrengthRatio, $"{prefix}.campaignStrengthRatio", errors);
+            ValidateOptionalIntRange(side.DeployedActiveCount, $"{prefix}.deployedActiveCount", 0, SnapshotConstants.MaxTroopCount, errors);
+            ValidateOptionalIntRange(side.RemainingReinforcementsCount, $"{prefix}.remainingReinforcementsCount", 0, SnapshotConstants.MaxTroopCount, errors);
+            ValidateOptionalIntRange(side.DeployedInfantryCount, $"{prefix}.deployedInfantryCount", 0, SnapshotConstants.MaxTroopCount, errors);
+            ValidateOptionalIntRange(side.DeployedRangedCount, $"{prefix}.deployedRangedCount", 0, SnapshotConstants.MaxTroopCount, errors);
+            ValidateOptionalIntRange(side.DeployedCavalryCount, $"{prefix}.deployedCavalryCount", 0, SnapshotConstants.MaxTroopCount, errors);
+            ValidateOptionalIntRange(side.DeployedHorseArcherCount, $"{prefix}.deployedHorseArcherCount", 0, SnapshotConstants.MaxTroopCount, errors);
+            ValidateOptionalIntRange(side.DeployedOtherCount, $"{prefix}.deployedOtherCount", 0, SnapshotConstants.MaxTroopCount, errors);
+            ValidateOptionalIntRange(side.KilledCount, $"{prefix}.killedCount", 0, SnapshotConstants.MaxTroopCount, errors);
+            ValidateOptionalIntRange(side.WoundedCount, $"{prefix}.woundedCount", 0, SnapshotConstants.MaxTroopCount, errors);
+            ValidateOptionalIntRange(side.RoutedCount, $"{prefix}.routedCount", 0, SnapshotConstants.MaxTroopCount, errors);
+            ValidateOptionalIntRange(side.TotalCasualtiesCount, $"{prefix}.totalCasualtiesCount", 0, SnapshotConstants.MaxTroopCount, errors);
+
+            if (side.Formations is null)
+            {
+                errors.Add($"{prefix}.formations cannot be null.");
+                return;
+            }
+
+            if (side.Formations.Count > SnapshotConstants.MaxBattleFormationsPerSide)
+            {
+                errors.Add($"{prefix}.formations cannot exceed {SnapshotConstants.MaxBattleFormationsPerSide} entries.");
+                return;
+            }
+
+            for (var i = 0; i < side.Formations.Count; i++)
+            {
+                var f = side.Formations[i];
+                if (f is null)
+                {
+                    errors.Add($"{prefix}.formations[{i}] cannot be null.");
+                    continue;
+                }
+
+                var fp = $"{prefix}.formations[{i}]";
+                if (string.IsNullOrWhiteSpace(f.FormationClass) || f.FormationClass.Length > 64)
+                {
+                    errors.Add($"{fp}.formationClass is required and cannot exceed 64 characters.");
+                }
+                if (f.UnitCount < 0 || f.UnitCount > SnapshotConstants.MaxTroopCount)
+                {
+                    errors.Add($"{fp}.unitCount must be between 0 and {SnapshotConstants.MaxTroopCount}.");
+                }
+                ValidateOptionalText(f.ArrangementOrder, $"{fp}.arrangementOrder", 64, errors);
+                ValidateOptionalText(f.MovementOrder, $"{fp}.movementOrder", 64, errors);
+                ValidateOptionalText(f.FiringOrder, $"{fp}.firingOrder", 64, errors);
+                ValidateOptionalNonNegativeFloat(f.InfantryRatio, $"{fp}.infantryRatio", errors);
+                ValidateOptionalNonNegativeFloat(f.RangedRatio, $"{fp}.rangedRatio", errors);
+                ValidateOptionalNonNegativeFloat(f.CavalryRatio, $"{fp}.cavalryRatio", errors);
+                ValidateOptionalNonNegativeFloat(f.HorseArcherRatio, $"{fp}.horseArcherRatio", errors);
+                ValidateOptionalNonNegativeFloat(f.ShieldRatio, $"{fp}.shieldRatio", errors);
+                ValidateOptionalNonNegativeFloat(f.FormationPower, $"{fp}.formationPower", errors);
+                ValidateOptionalNonNegativeFloat(f.CasualtyRatio, $"{fp}.casualtyRatio", errors);
             }
         }
     }

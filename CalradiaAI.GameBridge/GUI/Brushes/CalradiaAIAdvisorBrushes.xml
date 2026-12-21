@@ -1,0 +1,167 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Brushes>
+  <Brush Name="CalradiaAI.Header.Title.Text" Font="Galahad" TextHorizontalAlignment="Left" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#E8CB9BFF" TextOutlineColor="#000000FF" TextOutlineAmount="0.01" FontSize="26" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Header.Subtitle.Text" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#9EB0C6FF" FontSize="15" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Header.Pill.Text" Font="FiraSansExtraCondensed-Medium" TextHorizontalAlignment="Center" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#F1D59CFF" FontSize="15" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Status.Text" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#C8D3E1FF" FontSize="15" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Progress.Text" Font="FiraSansExtraCondensed-Medium" TextHorizontalAlignment="Right" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#F0C968FF" FontSize="16" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Toggle.Text" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#DCE3EEFF" FontSize="17" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Response.Text" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left" TextVerticalAlignment="Top">
+    <Styles>
+      <Style Name="Default" FontColor="#D8DFEAFF" FontSize="19" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Chat.Sender.User" Font="FiraSansExtraCondensed-Medium" TextHorizontalAlignment="Left" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#E9C789FF" FontSize="16" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Chat.Sender.Assistant" Font="FiraSansExtraCondensed-Medium" TextHorizontalAlignment="Left" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#A9C8F0FF" FontSize="16" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Chat.Badge.Text" Font="FiraSansExtraCondensed-Medium" TextHorizontalAlignment="Center" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#EBD2A0FF" FontSize="14" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Chat.Timing.Text" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Right" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#8F9FB3FF" FontSize="14" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Chat.Body.User" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left" TextVerticalAlignment="Top">
+    <Styles>
+      <Style Name="Default" FontColor="#F6F2E9FF" FontSize="20" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Chat.Body.Assistant" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left" TextVerticalAlignment="Top">
+    <Styles>
+      <Style Name="Default" FontColor="#ECF0F6FF" FontSize="20" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Chat.Meta.Text" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left" TextVerticalAlignment="Top">
+    <Styles>
+      <Style Name="Default" FontColor="#9EB2C9FF" FontSize="15" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Chat.Warning.Text" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left" TextVerticalAlignment="Top">
+    <Styles>
+      <Style Name="Default" FontColor="#E8A26DFF" FontSize="15" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Input.Text" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left" TextVerticalAlignment="Top">
+    <Styles>
+      <Style Name="Default" FontColor="#FFFFFFFF" FontSize="20" />
+      <Style Name="Disabled" FontColor="#8F98A6FF" FontSize="20" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Privacy.Text" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left" TextVerticalAlignment="Top">
+    <Styles>
+      <Style Name="Default" FontColor="#B6C3D4FF" FontSize="15" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Privacy.Header.Text" Font="FiraSansExtraCondensed-Medium" TextHorizontalAlignment="Left" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#DFC086FF" FontSize="14" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Privacy.Summary.Text" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#94A4BAFF" FontSize="14" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Privacy.InfoIcon.Text" Font="Galahad" TextHorizontalAlignment="Center" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#F0D093FF" FontSize="13" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Privacy.Toggle.Text" Font="FiraSansExtraCondensed-Medium" TextHorizontalAlignment="Center" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#ECD2A2FF" FontSize="14" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Button.Text" Font="Galahad" TextHorizontalAlignment="Center" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#F8E3BEFF" FontSize="19" />
+      <Style Name="Disabled" FontColor="#9A9182FF" FontSize="19" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Button.Compact.Text" Font="FiraSansExtraCondensed-Medium" TextHorizontalAlignment="Center" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#EAD7B3FF" FontSize="15" />
+      <Style Name="Disabled" FontColor="#828B99FF" FontSize="15" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Drawer.Title.Text" Font="Galahad" TextHorizontalAlignment="Left" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#E8CB9BFF" TextOutlineColor="#000000FF" TextOutlineAmount="0.01" FontSize="20" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Drawer.Close.Text" Font="FiraSansExtraCondensed-Medium" TextHorizontalAlignment="Center" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#F3D9A8FF" FontSize="17" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Floating.Badge.Text" Font="Galahad" TextHorizontalAlignment="Center" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#F2D498FF" FontSize="14" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Floating.Label.Text" Font="FiraSansExtraCondensed-Medium" TextHorizontalAlignment="Left" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#EFE4CEFF" FontSize="16" />
+    </Styles>
+  </Brush>
+</Brushes>

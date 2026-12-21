@@ -2,69 +2,74 @@
 
 **Your Kingdom. Your Command.**
 
-Mount & Blade II: Bannerlord için geliştirilen; yerel oyun telemetrisi, yerel ses hattı (`whisper.cpp` + `Piper`), yerel web komuta paneli ve **Google Gemini Helium (`gemini-helium`)** tabanlı Türkçe yapay zekâ danışmanı. Özgün proje kaynak kodu **MIT Lisansı** altındadır.
+Mount & Blade II: Bannerlord (`v1.4.8.119303`) için geliştirilen; **oyun içi doğal Gauntlet arayüzüne**, otomatik başlayan yerel **Companion** servisine, deterministik sefer/savaş zekâsına ve çift modelli Google AI danışmanına (**Gemma 4 26B A4B** + **Gemini 3.5 Flash-Lite**) sahip Türkçe yapay zekâ sefer danışmanı. Özgün proje kaynak kodu **MIT Lisansı** altındadır.
 
-[Proje Yol Haritası (ROADMAP.md)](ROADMAP.md) · [Resmî Proje Sitesi](https://hzflora.github.io/calradia-ai/) · [GitHub Deposu](https://github.com/hzflora/calradia-ai) · [MIT Lisansı](LICENSE) · [Üçüncü Taraf Bildirimleri](THIRD_PARTY_NOTICES.md) · [Web Dashboard (EN)](CalradiaAI.Web/README.en.md) · [GameBridge (EN)](CalradiaAI.GameBridge/README.en.md)
+**Güncel Sürüm:** `v0.5.1.1` · **Desteklenen Bannerlord Sürümü:** `v1.4.8.119303` (`Compile Changeset: 119303`) · **Hedef Platform:** Windows 11 x64
+
+[Proje Yol Haritası (ROADMAP.md)](ROADMAP.md) · [Resmî Proje Sitesi](https://hzflora.github.io/calradia-ai/) · [GitHub Deposu](https://github.com/hzflora/calradia-ai) · [MIT Lisansı](LICENSE) · [Üçüncü Taraf Bildirimleri](THIRD_PARTY_NOTICES.md) · [Dağıtım Raporu](reports/RELEASE-V051-WINDOWS-DISTRIBUTION-REPORT.md)
 
 ---
 
 ## Proje Özeti
 
-CalradiaAI, Mount & Blade II: Bannerlord oynarken klavye ve fare odağını bozmadan Türkçe sorular sorabilmeyi, isteğe bağlı oyun ekranı veya yapısal kampanya verileri üzerinden yerel yapay zekâ desteği alabilmeyi hedefleyen Windows 11 odaklı bir yardımcı projesidir.
+CalradiaAI, Mount & Blade II: Bannerlord oynarken ayrı bir terminal veya harici masaüstü penceresi açmadan doğrudan oyun içinden Türkçe sorular sorabilmenizi ve gerçek kampanya/savaş verilerinize dayalı stratejik tavsiyeler alabilmenizi sağlayan yerel-öncelikli bir yardımcı moddur.
 
-Temel prensipler:
+Temel mimari ve ilkeler:
 
-- **Yerel oyun verisi ve yerel ses hattı:** Mikrofon kayıtları, `whisper.cpp` konuşma tanıma, `Piper` Türkçe seslendirme, Bannerlord `GameBridge`, `GameData`, `Intelligence` ve Web paneli (`127.0.0.1:5187`) yerel olarak çalışır; üçüncü taraf proxy veya telemetri kullanılmaz.
-- **Türkçe sesli etkileşim ve canlı bağlam:** Sistem genelinde `F8` bas-konuş kancası, CPU üzerinde `whisper.cpp` konuşma tanıma ve Markdown temizlemeli `Piper` Türkçe seslendirme ile çalışır. `Canlı kampanya bağlamını kullan` seçeneği hem yazılı hem `F8` sesli sorularda geçerlidir.
-- **Sunum danışman sağlayıcısı — Google Gemini Helium (`gemini-helium`):** Aktif danışman katmanı `IAdvisorProvider` arkasında doğrudan Google Gemini Developer API (`POST https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent`, `x-goog-api-key` üzerinden `GEMINI_API_KEY`, `thinkingLevel: LOW`, `maxOutputTokens: 2048`) kullanır. Başlangıçta ağ isteği atılmaz ve otomatik yeniden deneme yapılmaz. Yerel Ollama geliştirme/eğitimi ileride `IAdvisorProvider` üzerinden yeniden eklenmek üzere ertelenmiştir; aktif çalışma zamanında Ollama bağımlılığı veya sessiz geri dönüş yoktur.
-- **Ücretsiz Gemini API gizlilik bildirimi:** Soru metni, etkinse ilgili kampanya bağlamı ve açıkça seçildiyse ekran görüntüsü doğrudan Google Gemini API'ye iletilir. Ücretsiz katman istem ve yanıtları Google tarafından ürün geliştirme ve insan incelemesi için kullanılabilir; hassas veya gizli bilgi paylaşılmamalıdır.
-- **Bannerlord canlı oyun bağlamı:** `CalradiaAI.GameBridge`, sürüm kontrollü snapshot sözleşmeleri (`CalradiaAI.Contracts` V1–V5), yerel `CalradiaAI.GameData` bilgi tabanı, deterministik `CalradiaAI.Intelligence` analiz motoru ve paylaşılan `CalradiaAI.Advisor` bağlam katmanı üzerinden gerçek kampanya verisini yerel web paneline ve AI danışmanına aktarır.
-- **Salt okunur danışmanlık (`v0.x`):** Mevcut sürümler yalnızca tavsiye ve izleme sunar; oyun kaydına otomatik müdahale, asker hareketi veya tuş enjeksiyonu yapılmaz.
-
----
-
-## Güncel Proje Durumu
-
-Depodaki kod, otomatik testler ve doğrulama kayıtlarına göre güncel durum (ayrıntılı faz geçmişi ve doğrulama sınırları için bkz. **[ROADMAP.md](ROADMAP.md)**):
-
-### Tamamlanan / Mevcut
-
-- **WPF Masaüstü Asistanı (`CalradiaAI`):** Yazılı soru modu (Whisper/Piper olmadan çalışır), iptal/zaman aşımı yönetimi, süre ölçümleri ve F8 tanı günlüğü.
-- **F8 Push-to-Talk & Whisper.cpp STT:** Oyun odağını değiştirmeyen düşük seviyeli klavye kancası (`WH_KEYBOARD_LL`), `NAudio` ile 16 kHz mono PCM kayıt, sessizlik/odak kaybı koruması, `whisper-cli.exe` + `ggml-small.bin` ile yerel Türkçe transkripsiyon.
-- **Google Gemini Helium (`gemini-helium`) & İsteğe Bağlı Ekran Görüntüsü:** `IAdvisorProvider` arkasındaki `GeminiHeliumAdvisor` ile doğrudan Google Gemini Developer API (`x-goog-api-key` ← `GEMINI_API_KEY`, yönlendirme kapalı, sıfır yeniden deneme, başlangıçta sıfır ağ çağrısı, `thinkingLevel: LOW`, `maxOutputTokens: 2048`, dahili düşünce filtreleme, `MAX_TOKENS` kesilme uyarısı, oturum yalıtımı) ve isteğe bağlı ön plan Bannerlord pencere görüntüsü (`TWApplication` + `TaleWorlds.Native.dll` doğrulamalı `image/jpeg`).
-- **Piper TTS:** `piper.exe` ve `tr_TR-dfki-medium` ile yerel Türkçe ses üretimi + `SpeechTextFormatter` Markdown temizliği (sesli girişten bağımsız açılıp kapatılabilir).
-- **Bannerlord GameBridge (`CalradiaAI.GameBridge` · V5 Canlı Yayıncı):** Bannerlord `v1.4.8.119303` için salt okunur modül; ana oyun iş parçacığında oyuncu, klan, altın, düzenli birlik listesi (yaralılar dahil), ayrı esir listesi ve çalışma zamanı Kahraman kimliği + kültür (`Hero.Culture`) verilerini toplayıp 4 saniyede bir arka plan HTTP kuyruğuyla `http://127.0.0.1:5187/api/snapshots` uç noktasına **Şema V5** olarak yayımlar; çift kanallı loglama (`rgl_log_*.txt` + `%LOCALAPPDATA%\CalradiaAI\Logs\GameBridge\`) içerir. **17 Aralık 2026'da gerçek Bannerlord `v1.4.8.119303` kaydıyla kullanıcı tarafından manuel olarak doğrulanmıştır** (Geralt → `Vlandiya`, Bilgiç Arshul → `Kuzait`, Baharat Tüccarı Janab → `Aseray`, rol `Özel`, tür `Kahraman`).
-- **Paylaşılan Snapshot Sözleşmeleri (`CalradiaAI.Contracts` · Şema V1–V5):** Harici NuGet bağımlılığı olmayan `netstandard2.0` DTO, katı doğrulama ve RFC 8259 serileştirici (V1 özet, V2 düzenli birlikler, V3 ayrı esirler, V4 çalışma zamanı Kahraman kimliği/adı, V5 çalışma zamanı Kahraman kültürü; geriye dönük uyumlu).
-- **Yerel Statik Oyun Bilgi Tabanı (`CalradiaAI.GameData`):** Resmî tek oyunculu Bannerlord `v1.4.8.119303` XML dosyalarından yerel JSON çıkarımı (`%LOCALAPPDATA%\CalradiaAI\GameData\`), Türkçe yerelleştirme, indeksli `TroopRepository` ve döngü korumalı `UpgradeTreeService`.
-- **Deterministik Ordu Analiz Motoru (`CalradiaAI.Intelligence` · Faz 6):** `CalradiaAI.GameData` üzerinde çalışan saf, deterministik `PartyCompositionAnalyzer` (rol, seviye, kültür, ekipman yeteneği dağılımı, çalışma zamanı Kahraman kültürü/kimliği desteği, çakışma tanıları ve isteğe bağlı profil kuralları; artık `CalradiaAI.Web` canlı analiz hattına bağlıdır).
-- **ASP.NET Core 10 Dashboard, SignalR, Birlik Görüntüleyici, Canlı Analiz ve Danışman Bağlam API'si (`CalradiaAI.Web` · Faz 6–7):** `http://127.0.0.1:5187` üzerinde V1–V5 alımı, bellek içi `SnapshotStore`, 10 saniyelik güncellik takibi, tekil paylaşılan `ITroopRepository` (`SharedGameDataRepositoryProvider`), `/hubs/game` SignalR canlı yayınları (yerel JS istemcisi, CDN yok), `GET /api/snapshot/latest/roster-details`, `GET /api/snapshot/latest/army-analysis` (**17 Aralık 2026'da gerçek Bannerlord `v1.4.8.119303` kaydıyla kullanıcı tarafından doğrulandı**), `POST /api/advisor/context` (tekil snapshot atomikliği + hedefli `GameData`/`UpgradeTreeService` erişimi) ve **Birlik Üyeleri** kartından açılan 4 sekmeli etkileşimli modal (**Ordum**, **Yaralılar**, **Esirler**, **Analiz**).
-- **Paylaşılan Bağlamlı AI Danışmanı Katmanı (`CalradiaAI.Advisor` + WPF Yazılı ve F8 Sesli Entegrasyon · Faz 7):** Veri-bağımsız `net8.0` kütüphanesi (`AdvisorContextEnvelope`, sınırlandırılmış `AdvisorPromptBuilder`, oturum geçmişi yalıtımı, tazelik/statik-canlı sınırları) ve WPF uygulamasında hem yazılı hem `F8` sesli sorularda `Canlı kampanya bağlamını kullan` seçeneği + sabit `127.0.0.1:5187` `AdvisorContextClient` (isteğe bağlı F8 metin inceleme paneli yakalanan bağlam seçimini korur; Web kapalıyken güvenli genel Gemini geri dönüşü uygulanır).
-- **Çevrimdışı Otomatik Test Paketleri (252/252 Geçti · Gemini Kotası Harcamaz):** 7 C# test projesi (`CalradiaAI.Advisor.Tests` 13, `CalradiaAI.Contracts.Tests` 50, `CalradiaAI.GameBridge.Tests` 80, `CalradiaAI.Web.Tests` 15, `CalradiaAI.GameData.Tests` 19, `CalradiaAI.Intelligence.Tests` 27, `CalradiaAI.Tests` 12) ve Node.js arayüz testi (`roster-viewer.test.cjs` 36).
-- **GitHub Pages Tanıtım Sitesi (`docs/`):** Harici CDN kullanmayan statik proje tanıtım sitesi (`https://hzflora.github.io/calradia-ai/`).
-
-### Sıradaki ve Henüz Tamamlanmayan Çalışmalar
-
-- **Faz 7 — Oyun Bağlamlı AI Advisor / Gemini Helium Sunum Geçişi *(Uygulandı · Kullanıcı Taraflı Canlı Doğrulama Bekliyor)*:** `IAdvisorProvider` / `GeminiHeliumAdvisor` (`gemini-helium`), aktif Ollama çalışma zamanının kaldırılması, `F8` `ContextCheck` bağlantısı, ücretsiz katman veri bildirimi ve `252/252` çevrimdışı otomatik test tamamlandı; gerçek `GEMINI_API_KEY` ile canlı API testi, WPF/Whisper/Piper ve canlı Bannerlord sunum provası kullanıcı tarafından doğrulanmayı bekliyor.
-- **Faz 8 — Stratejik Kampanya Bağlamı Genişletmesi *(Sıradaki Planlanan Faz)*:** Erzak, moral, diplomasi, yerleşimler veya yükseltme hazırlığı gibi ek canlı veriler Bannerlord `v1.4.8.119303` API/IL fizibilite denetimi sonrası adım adım değerlendirilecektir.
-- **Faz 9–12 — Geniş Sesli Deneyim, Gelişmiş Danışmanlık, Sertleştirme ve Paketleme:** Sunum için öne çekilen dar `F8` bağlam anahtarı dışındaki geniş Faz 9 sesli UX özellikleri, gelişmiş danışmanlık (Faz 10), güvenilirlik/güvenlik sertleştirmesi (Faz 11), paketleme/sürüm doğrulaması (Faz 12) ve ileride `IAdvisorProvider` üzerinden yerel Ollama sağlayıcısının yeniden eklenmesi planlanmaktadır.
+- **Oyun içi doğal Gauntlet arayüzü + otomatik yerel Companion:** `CalradiaAI.GameBridge`, sağ üstte yüzen bir düğme ve `F10` ile açılıp kapanan animasyonlu bir yan panel sunar. Modül yüklendiğinde kendi içindeki bağımsız `CalradiaAI.Companion.exe` arka plan servisini (`http://127.0.0.1:5187`) konsol penceresi açmadan otomatik başlatır ve oyun kapandığında yalnızca kendi başlattığı süreci kapatır.
+- **Sıfır terminal ile kurulum (Son kullanıcılar için):** Taşınabilir Windows x64 ZIP paketi (`CalradiaAI-v0.5.1.1-win-x64.zip`) .NET çalışma zamanını kendi içinde barındırır. PowerShell, terminal, Docker, WSL2 veya manuel .NET kurulumu gerekmez.
+- **Güvenli API anahtarı yönetimi (Windows Kimlik Bilgisi Yöneticisi):** İlk kullanımda Gemini API anahtarı doğrudan oyun içindeki **F10 → Ayar** ekranındaki maskeli alandan girilir ve yalnızca **Windows Kimlik Bilgisi Yöneticisi** (`CalradiaAI/GeminiApiKey`) içinde saklanır. Anahtar hiçbir zaman düz metin yapılandırma dosyasına, loga, URL'ye veya API yanıtına yazılmaz. Paketlenmiş son kullanıcı sürümü yalnızca Windows Kimlik Bilgisi Yöneticisi'ni kullanır; geliştirici ortam değişkenine sessiz geri dönüş yapmaz.
+- **Çift modelli deterministik yönlendirme:** `AdvisorModelRouter`, soruyu sıfır LLM çağrısıyla sınıflandırır: karmaşık stratejik sorular (savaş, krallık diplomasisi, yükseltme/esir stratejisi) için **Gemma 4 26B A4B (`gemma-4-26b-a4b-it`)**, hızlı/basit/statik sorular için **Gemini 3.5 Flash-Lite (`gemini-3.5-flash-lite`)** kullanılır. `gemini-helium` pasif miras durumundadır; yerel Ollama desteği ileride `IAdvisorProvider` arkasında yeniden eklenmek üzere `ollama-pre-gemini` dalında arşivlenmiştir.
+- **Ücretsiz Gemini API gizlilik bildirimi:** Oyun telemetrisi, `GameData`, `Intelligence`, yerel panel (`127.0.0.1:5187`) ve isteğe bağlı ses hattı yerel çalışır. Yalnızca sorduğunuz soru ve etkinse ilgili kampanya bağlamı doğrudan Google Gemini Developer API'ye (`generativelanguage.googleapis.com`) gönderilir. Ücretsiz katman istem ve yanıtları Google tarafından ürün geliştirme ve insan incelemesi için kullanılabilir; hassas veya gizli bilgi paylaşılmamalıdır.
+- **Salt okunur danışmanlık (`v0.x`):** Mevcut sürümler yalnızca gözlemler ve tavsiye verir; oyun kaydına otomatik müdahale, asker hareketi veya tuş enjeksiyonu yapılmaz.
 
 ---
 
-## Özellikler
+## Son Kullanıcı Kurulumu (Terminal Gerekmez)
+
+Taşınabilir Windows x64 ZIP paketini (`CalradiaAI-v0.5.1.1-win-x64.zip`, ~43.9 MB) kullanmak için:
+
+1. **ZIP arşivini çıkarın:** Arşivdeki `Modules` klasörünü doğrudan Mount & Blade II: Bannerlord oyun kök dizinine çıkarın (ör. `C:\Program Files (x86)\Steam\steamapps\common\Mount & Blade II Bannerlord\`).
+   Doğru kurulumda şu dosyalar yerinde olmalıdır:
+   - `<Bannerlord>\Modules\CalradiaAI.GameBridge\SubModule.xml`
+   - `<Bannerlord>\Modules\CalradiaAI.GameBridge\bin\Win64_Shipping_Client\CalradiaAI.GameBridge.dll`
+   - `<Bannerlord>\Modules\CalradiaAI.GameBridge\Companion\CalradiaAI.Companion.exe`
+2. **Modu etkinleştirin:** Bannerlord başlatıcısını (Launcher) açın → **Mods** sekmesinde **CalradiaAI — Sefer Danışmanı (`v0.5.1.1`)** modunu işaretleyin → oyunu başlatın.
+   - `CalradiaAI.Companion.exe` arka planda sessizce (konsol penceresi olmadan) otomatik başlar ve `http://127.0.0.1:5187` üzerinde yerel olarak çalışır.
+3. **Gemini API anahtarını ekleyin (İlk kullanım):**
+   - Oyun içinde **`F10`** tuşuna basın (veya sağ üstteki CalradiaAI düğmesine tıklayın).
+   - Paneldeki **`Ayar`** düğmesine tıklayın.
+   - Google AI Studio'dan aldığınız Gemini API anahtarını maskeli alana yapıştırın ve **`Anahtarı Kaydet`** düğmesine basın.
+   - İsteğe bağlı olarak **`Test Et`** düğmesiyle bağlantıyı anında doğrulayabilirsiniz (yeniden başlatma gerekmez).
+   - Anahtarı istediğiniz zaman **`Sil`** düğmesiyle Windows Kimlik Bilgisi Yöneticisi'nden kaldırabilirsiniz.
+
+> **Önemli:** Son kullanıcı kurulumunda PowerShell, terminal, Docker, WSL2 veya `.NET` kurulumu gerekmez.
+
+---
+
+## Mevcut Yetenekler (`v0.5.1.1`)
 
 | Özellik | Açıklama | Durum |
 | :--- | :--- | :--- |
-| **F8 Push-to-Talk & Whisper.cpp STT** | Oyun odağını bozmadan sistem genelinde bas-konuş kaydı ve CPU üzerinde yerel Türkçe transkripsiyon (`ggml-small.bin`). | `Implemented` *(çevrimdışı testler geçiyor)* |
-| **Google Gemini Helium (`gemini-helium`) & Ekran Görüntüsü** | `IAdvisorProvider` arkasında doğrudan Gemini Developer API (`GEMINI_API_KEY`, `thinkingLevel: LOW`, `maxOutputTokens: 2048`), düşünce filtreleme ve isteğe bağlı Bannerlord JPEG analizi. | `Implemented` *(çevrimdışı sözleşme testleri geçiyor; canlı API testi bekliyor)* |
-| **Piper TTS** | Yerel Türkçe seslendirme (`tr_TR-dfki-medium`) ve bağımsız aç/kapa kontrolü. | `Implemented` *(sürüm uyumluluk notu mevcut)* |
-| **Yerel Statik GameData & UpgradeTree** | Bannerlord `v1.4.8.119303` resmî XML çıkarımı, Türkçe yerelleştirme, `TroopRepository` ve `UpgradeTreeService`. | `Completed` *(19/19 test)* |
-| **Deterministik Intelligence Motoru** | `CalradiaAI.Intelligence` (`PartyCompositionAnalyzer` — rol, seviye, kültür, ekipman yetenekleri, çalışma zamanı Kahraman desteği). | `Completed` *(27/27 test; Web'e bağlı)* |
-| **Paylaşılan Snapshot Sözleşmeleri (V1–V5)** | `CalradiaAI.Contracts` (`netstandard2.0`): özet, düzenli birlikler, esirler, çalışma zamanı Kahraman adı ve kültürü. | `Completed` *(50/50 test)* |
-| **Bannerlord GameBridge (V5 Canlı Yayıncı)** | `v1.4.8.119303` canlı 4 sn loopback HTTP yayını, çift kanallı loglama, düzenli/esir/Kahraman kültürü okuma. | `Completed & Manually Verified` *(2026-12-17)* |
-| **Yerel Web Dashboard, SignalR & Birlik Görüntüleyici** | ASP.NET Core 10 paneli (`127.0.0.1:5187`), canlı SignalR, `Ordum`/`Yaralılar`/`Esirler` sekmeleri ve V5 Kahraman kültürü/`Özel` rol gösterimi. | `Completed & Manually Verified` *(2026-12-17)* |
-| **Faz 6: Canlı Kampanya Zekâsı (`Analiz` Sekmesi)** | Tekil `ITroopRepository`, `LiveSnapshotRosterAdapter`, `GET /api/snapshot/latest/army-analysis` ve 4. sekme (`Analiz`). | `Completed & Manually Verified` *(2026-12-17)* |
-| **Faz 7: Oyun Bağlamlı AI Advisor (Gemini Helium · Yazılı & F8)** | `CalradiaAI.Advisor`, `POST /api/advisor/context`, `IAdvisorProvider` / `GeminiHeliumAdvisor`, kültür düzeyinde `GameData`/`UpgradeTreeService`, Piper Markdown temizleyici, F8 `ContextCheck` + inceleme paneli ve ücretsiz katman gizlilik bildirimi. | `Implemented (Offline 252/252)` *(kullanıcı taraflı canlı Gemini API, WPF, Whisper, Piper & Bannerlord provası bekliyor)* |
-| **Faz 8–10: Stratejik Genişletme & Geniş Sesli UX** | API fizibilite kontrollü ek canlı veriler (Faz 8) ve geniş Faz 9 sesli UX özellikleri (dar `F8` bağlam anahtarı sunum için öne çekildi). | `Planned (Next: Phase 8)` |
+| **Oyun İçi Doğal Gauntlet Arayüzü** | Sağ üst yüzen düğme, `F10` ile animasyonlu yan panel, konuşma geçmişi, maskeli API anahtarı ayar ekranı (`F10 → Ayar`) ve `F8` mikrofon durum çubuğu. | `Implemented` |
+| **Otomatik Arka Plan Companion** | Bağımsız `CalradiaAI.Companion.exe` (`win-x64`, `WinExe`); otomatik başlatma, `127.0.0.1:5187` port çakışma algılama ve oyun kapanışında güvenli kapatma. | `Implemented & Smoke-Tested` |
+| **Güvenli API Anahtarı Saklama** | Windows Kimlik Bilgisi Yöneticisi (`CalradiaAI/GeminiApiKey`), düz metin dosyası yok, anlık yeniden yükleme ve kaynak durumu bildirimi (`Windows Credential Manager` / `Not configured`). | `Implemented & Verified` |
+| **Birlik Yükseltme Zekâsı (V8)** | `PartyUpgradeIntelligenceService`: mevcut birliklerin XP, at/savaş atı, yetenek ve altın gereksinimlerine göre yükseltme hazırlığını deterministik analiz eder. | `Implemented` |
+| **Esir Katılım Zekâsı (V8)** | `PrisonerRecruitmentIntelligenceService`: partiye hemen katılabilecek ve henüz hazır olmayan esirleri ayırır, kısıtlı kahramanları dürüstçe raporlar. | `Implemented` |
+| **Canlı Savaş Zekâsı (V8)** | `BattleIntelligenceService`: aktif muharebede dost/düşman sahadaki güçleri, kampanya toplamlarını, formasyonları, takviyeleri ve kayıpları ayrı tutarak taktik bağlam sunar. | `Implemented` |
+| **Krallık, Yerleşim & Ordu Analizi (V5–V7)** | Düzenli birlikler, yaralılar, esirler, çalışma zamanı Kahraman kimliği/kültürü (`Hero.Culture`), yerleşim/saldırı fizibilitesi ve krallık güç/diplomasi özeti. | `Implemented` |
+| **Çift Modelli AI Yönlendirme** | `AdvisorModelRouter`: stratejik sorularda **Gemma 4 26B A4B** (`MINIMAL` varsayılan düşünme, savaş/krallık/kuşatma/görselde `HIGH`), basit/hızlı sorularda **Gemini 3.5 Flash-Lite**. | `Implemented` |
+| **Yerel Web Dashboard (`127.0.0.1:5187`)** | ASP.NET Core 10 + SignalR canlı tarayıcı paneli; **Ordum**, **Yaralılar**, **Esirler** ve **Analiz** sekmeleri (harici CDN yok). | `Completed & Verified` |
+| **F8 Sesli Soru & Piper Sesli Yanıt *(İsteğe Bağlı)*** | Yerel `whisper.cpp` Türkçe konuşma tanıma, fonetik/anlamsal Türkçe kurtarma + F10 onay çubuğu ve `Piper` Türkçe seslendirme. | `Optional Add-on` |
+
+---
+
+## Bilinen Sınırlamalar
+
+- **İsteğe bağlı ses bileşenleri ZIP paketine dahil değildir:** Taşınabilir ZIP (~43.9 MB) yalnızca metin danışmanı ve oyun içi arayüzü içerir. `whisper.cpp` (`ggml-small.bin`, ~488 MB) ve `Piper` (`eSpeak NG` `GPL-3.0-or-later`, `tr_TR-dfki-medium` `CC-BY-NC-SA-4.0`) model boyutu ve üçüncü taraf lisans sınırları nedeniyle pakete dahil edilmemiştir; dileyen kullanıcılar bu bileşenleri ayrıca indirip **F10 → Ayar** ekranından yollarını tanımlayabilir.
+- **Konuşma tanıma sınırları:** Yerel CPU Whisper modeli, nadir Bannerlord özel isimlerinde (örneğin bazı yerleşim veya klan adlarında) bozuk transkripsiyon üretebilir; belirsiz sesli komutlarda F10 onay çubuğu kullanıcı onayı ister.
+- **Canlı oynanış ve harici API sınırları:** Aktif muharebe sırasındaki bazı birlik/takviye sayımlarında oyun içi ince farklar görülebilir; ayrıca Google AI Studio ücretsiz katmanında yoğunluk kaynaklı geçici HTTP 503 / 429 yanıtları yaşanabilir.
+- **Salt okunur `v0.x` sınırı:** CalradiaAI oyun kaydını değiştirmez, komut/tuş enjekte etmez ve yalnızca Bannerlord `v1.4.8.119303` ile doğrulanmıştır.
 
 ---
 
@@ -72,42 +77,33 @@ Depodaki kod, otomatik testler ve doğrulama kayıtlarına göre güncel durum (
 
 ```mermaid
 flowchart LR
-  subgraph Desktop["Masaüstü Ses, Görüntü ve Gemini Helium Danışmanı"]
-    WPF["WPF Desktop Assistant (CalradiaAI · net8.0-windows)"]
-    Whisper["Whisper.cpp (STT · CPU · Yerel)"]
-    Provider["IAdvisorProvider / GeminiHeliumAdvisor"]
-    Gemini["Google Gemini Developer API (gemini-helium · HTTPS)"]
-    Piper["Piper TTS (Yerel Ses)"]
-
-    WPF -->|"WAV kaydı"| Whisper
-    Whisper -->|"Türkçe metin"| WPF
-    WPF -->|"Metin + Bağlam + isteğe bağlı JPEG"| Provider
-    Provider -->|"POST :generateContent (x-goog-api-key)"| Gemini
-    Gemini -->|"Türkçe yanıt"| Provider
-    Provider -->|"Yanıt metni"| WPF
-    WPF -->|"Temizlenmiş metin"| Piper
+  subgraph Bannerlord["Mount & Blade II: Bannerlord (v1.4.8.119303)"]
+    GameBridge["CalradiaAI.GameBridge (netstandard2.0 · V8)"]
+    Gauntlet["Doğal Gauntlet UI (F10 Panel · Ayar · F8 HUD)"]
+    Lifecycle["CompanionProcessManager (Otomatik Başlat/Kapat)"]
+    GameBridge --- Gauntlet
+    GameBridge --- Lifecycle
   end
 
-  subgraph Telemetry["Canlı Oyun Verisi, Bilgi Tabanı ve Web Paneli (Mevcut · V5)"]
-    GameBridge["Bannerlord GameBridge (netstandard2.0 · V5)"]
-    Contracts["CalradiaAI.Contracts (netstandard2.0 · Şema V1–V5)"]
-    GameData["CalradiaAI.GameData (net8.0 · Yerel gamedata.json)"]
-    Intel["CalradiaAI.Intelligence (net8.0 · PartyCompositionAnalyzer)"]
-    WebAPI["ASP.NET Core Dashboard (CalradiaAI.Web · net10.0 · 127.0.0.1:5187)"]
-    SignalR["SignalR Hub (/hubs/game) ve Birlik Görüntüleyici"]
-
-    GameBridge -->|"POST /api/snapshots (V5 · 4 sn)"| WebAPI
-    Contracts -->|"DTO + doğrulama"| GameBridge
-    Contracts -->|"DTO + katı parser"| WebAPI
-    GameData -->|"Singleton ITroopRepository"| WebAPI
-    GameData -->|"ITroopRepository"| Intel
-    WebAPI -->|"Canlı durum, roster-details & army-analysis"| SignalR
-    WebAPI -->|"LiveSnapshotRosterAdapter (Faz 6)"| Intel
-    WebAPI -->|"POST /api/advisor/context (Faz 7 · Yazılı & F8)"| WPF
+  subgraph Companion["Yerel Arka Plan Companion (127.0.0.1:5187 · WinExe)"]
+    WebAPI["CalradiaAI.Companion.exe (ASP.NET Core 10 · Self-Contained)"]
+    CredMgr["Windows Kimlik Bilgisi Yöneticisi (CalradiaAI/GeminiApiKey)"]
+    GameData["CalradiaAI.GameData + CalradiaAI.Intelligence"]
+    Router["CalradiaAI.Advisor (Gemma 4 26B + Flash-Lite)"]
+    Speech["CalradiaAI.Speech (İsteğe Bağlı Whisper / Piper)"]
+    WebAPI --- CredMgr
+    WebAPI --- GameData
+    WebAPI --- Router
+    WebAPI -. "isteğe bağlı" .-> Speech
   end
+
+  Gemini["Google Gemini Developer API (HTTPS · x-goog-api-key)"]
+
+  Lifecycle -->|"Gizli başlatma & /api/health"| WebAPI
+  GameBridge -->|"POST /api/snapshots (V8)"| WebAPI
+  Gauntlet -->|"POST /api/advisor/ask & /api/advisor/api-key"| WebAPI
+  Router -->|"Doğrudan HTTPS (proxy/retry yok)"| Gemini
 ```
-
-> **Mimari notu:** Kesintisiz oklar depoda uygulanmış ve test edilmiş veri akışlarını gösterir (`GameBridge → Contracts V5 → Web Dashboard → Intelligence` 17 Aralık 2026'da gerçek Bannerlord kaydıyla doğrulanmıştır; **Faz 7** Gemini Helium geçişi ve `F8` `ContextCheck` bağlantısı `252/252` çevrimdışı otomatik testle doğrulanmış olup gerçek `GEMINI_API_KEY` ve canlı oyun provası beklemektedir). Ayrıntılar için [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -115,191 +111,96 @@ flowchart LR
 
 ```text
 .
-├── CalradiaAI/                   # .NET 8 WPF masaüstü asistanı (F8, NAudio, Whisper, Gemini Helium / IAdvisorProvider, Piper, ekran yakalama, yazılı & F8 bağlam)
-├── CalradiaAI.Advisor/           # .NET 8 paylaşılan bağlam DTO'ları, JSON serileştirici ve sınırlandırılmış AdvisorPromptBuilder
-├── CalradiaAI.Advisor.Tests/     # Paylaşılan danışman istem/payda/kültür/yükseltme/bütçe/güvenlik/oturum testleri (13 test)
-├── CalradiaAI.Contracts/         # .NET Standard 2.0 paylaşılan snapshot V1–V5 DTO, doğrulama ve JSON serileştirici
-├── CalradiaAI.Contracts.Tests/   # Kontrat V1–V5 doğrulama ve uyumluluk testleri (50 test)
-├── CalradiaAI.GameBridge/        # .NET Standard 2.0 Bannerlord v1.4.8.119303 canlı V5 telemetri modülü
-├── CalradiaAI.GameBridge.Tests/  # Logger, toplayıcı ve canlı loopback HTTP testleri (80 test)
+├── CalradiaAI.GameBridge/        # .NET Standard 2.0 Bannerlord v1.4.8.119303 modülü, V8 toplayıcılar, Gauntlet UI ve CompanionProcessManager
+├── CalradiaAI.GameBridge.Tests/  # Logger, V1–V8 toplayıcılar, CompanionProcessManager ve Gauntlet bağlama testleri
+├── CalradiaAI.Contracts/         # .NET Standard 2.0 sıfır bağımlılıklı V1–V8 snapshot DTO, doğrulama ve serileştirici
+├── CalradiaAI.Contracts.Tests/   # V1–V8 sözleşme ve uyumluluk testleri
+├── CalradiaAI.Advisor/           # .NET 8 WindowsCredentialApiKeyStore, AdvisorPromptBuilder ve çift modelli AdvisorModelRouter
+├── CalradiaAI.Advisor.Tests/     # Yönlendirme, bağlam bütçesi, gizlilik ve Windows Credential Manager testleri
+├── CalradiaAI.Web/               # .NET 10 ASP.NET Core + SignalR Companion arka ucu ve yerel tarayıcı paneli
+├── CalradiaAI.Web.Tests/         # Loopback/Origin güvenlik, API anahtarı uç noktaları, V1–V8 ve analiz testleri
 ├── CalradiaAI.GameData/          # .NET 8 Bannerlord XML çıkarıcı, TroopRepository ve UpgradeTreeService
-├── CalradiaAI.GameData.Tests/    # GameData sentetik ve salt okunur canlı XML testleri (19 test)
-├── CalradiaAI.Intelligence/      # .NET 8 saf deterministik ordu kompozisyon analiz kütüphanesi
-├── CalradiaAI.Intelligence.Tests/# Ordu kompozisyon ve çalışma zamanı Kahraman testleri (27 test)
-├── CalradiaAI.Tests/             # Masaüstü asistanı için otomatik testler (12 çevrimdışı + isteğe bağlı --speech-benchmark / --gemini-live / --local)
-├── CalradiaAI.Web/               # .NET 10 ASP.NET Core + SignalR yerel web paneli, Analiz sekmesi ve /api/advisor/context
-├── CalradiaAI.Web.Tests/         # Web/SignalR/sunum/analiz/bağlam testleri (15 C# + 36 Node.js DOM testi)
-├── docs/                         # GitHub Pages için statik proje tanıtım sitesi
-├── reports/                      # Aşama bazlı teknik uygulama ve doğrulama raporları
-├── AGENTS.md                     # Proje geliştirme ve gizlilik kuralları
-├── LICENSE                       # CalradiaAI özgün kaynak kodu için MIT Lisansı
-├── ROADMAP.md                    # Başlangıçtan nihai sürüme tam proje yol haritası (tek kaynak)
-├── THIRD_PARTY_NOTICES.md        # Üçüncü taraf kütüphane, model, veri kümesi ve API lisans bildirimi
-└── README.md                     # Ana proje dokümantasyonu
+├── CalradiaAI.GameData.Tests/    # GameData sentetik ve salt okunur XML testleri
+├── CalradiaAI.Intelligence/      # .NET 8 deterministik ordu, yükseltme, esir ve savaş analiz motorları
+├── CalradiaAI.Intelligence.Tests/# Deterministik analiz testleri
+├── CalradiaAI.Speech/            # .NET 8 isteğe bağlı Whisper/Piper süreç yönetimi ve Türkçe ses kurtarma
+├── CalradiaAI/                   # .NET 8 WPF masaüstü asistanı (yedek/geliştirici arayüzü)
+├── CalradiaAI.Tests/             # Masaüstü ve konuşma tanıları çevrimdışı testleri
+├── scripts/package-release.ps1   # Taşınabilir Windows x64 ZIP paketleyici (dist/CalradiaAI-v0.5.1.1-win-x64.zip)
+├── docs/                         # GitHub Pages statik proje tanıtım sitesi
+├── reports/                      # Aşama ve sürüm teknik doğrulama raporları
+├── AGENTS.md                     # Geliştirme, gizlilik ve sürümleme kuralları
+├── ROADMAP.md                    # Başlangıçtan nihai sürüme proje yol haritası
+├── LICENSE                       # Özgün kaynak kodu için MIT Lisansı
+└── THIRD_PARTY_NOTICES.md        # Üçüncü taraf kütüphane, model, veri kümesi ve API bildirimleri
 ```
 
 ---
 
-## Teknoloji Yığını
+## Geliştirici ve Derleme Talimatları (Maintainers)
 
-| Teknoloji | Kullanıldığı Proje / Bileşen | Rolü |
-| :--- | :--- | :--- |
-| **C#** | Tüm projeler | Ana uygulama, kontrat, modül ve test dili |
-| **.NET 8 (`net8.0-windows`)** | `CalradiaAI`, `CalradiaAI.Tests` | Windows 11 masaüstü çalışma zamanı |
-| **.NET 10 (`net10.0`)** | `CalradiaAI.Web`, `CalradiaAI.Web.Tests` | Yerel ASP.NET Core web sunucusu ve web testleri |
-| **.NET Standard 2.0 (`netstandard2.0`)** | `CalradiaAI.GameBridge`, `CalradiaAI.Contracts` | Bannerlord modül uyumluluğu ve paylaşılan veri sözleşmesi |
-| **WPF (+ NAudio 2.2.1)** | `CalradiaAI` | Masaüstü arayüzü, mikrofon kaydı ve ses oynatma |
-| **ASP.NET Core** | `CalradiaAI.Web` | Loopback API (`127.0.0.1:5187`) ve statik panel sunumu |
-| **SignalR** | `CalradiaAI.Web` (`/hubs/game`) | Tarayıcıya anlık durum ve snapshot aktarımı (yerel JS istemcisi) |
-| **Whisper.cpp** | `CalradiaAI` (`tools/whisper/`) | CPU üzerinde yerel Türkçe konuşma tanıma (`ggml-small.bin`) |
-| **Google Gemini Helium (`gemini-helium`)** | `CalradiaAI` (`IAdvisorProvider`) | Doğrudan Gemini Developer API üzerinden Türkçe danışman yanıtları ve isteğe bağlı görsel analiz (`GEMINI_API_KEY`) |
-| **Piper TTS** | `CalradiaAI` (`tools/piper/`) | Yerel Türkçe konuşma sentezi (`tr_TR-dfki-medium`) |
-| **Bannerlord Modding API** | `CalradiaAI.GameBridge` | `TaleWorlds.*` DLL referansları ile salt okunur kampanya okuma |
+Aşağıdaki adımlar yalnızca kaynak koddan derleme, test veya yeni sürüm paketi üretmek isteyen geliştiriciler içindir; son kullanıcılar için gerekmez.
 
----
+### Geliştirici Gereksinimleri
+- Windows 11 x64, **.NET 8 SDK** ve **.NET 10 SDK**.
+- `CalradiaAI.GameBridge` derlemesi için kurulu **Mount & Blade II: Bannerlord `v1.4.8.119303`** (`BannerlordGameDir` MSBuild özelliğiyle belirtilebilir).
+- Geliştirici ortamında (`dotnet run --project CalradiaAI.Web` gibi paketlenmemiş çalıştırmalarda) `Windows Credential Manager` boşsa işlem ortam değişkeni `GEMINI_API_KEY` geliştirici yedeği olarak okunur. **Paketlenmiş `CalradiaAI.Companion.exe` (`CALRADIA_PACKAGED_COMPANION`) bu geri dönüşü kapatır ve yalnızca Windows Kimlik Bilgisi Yöneticisi'ni kullanır.**
 
-## Gereksinimler
-
-Her bileşen yalnızca ilgili alt proje için gereklidir:
-
-- **Yerel Web Dashboard (`CalradiaAI.Web` ve `CalradiaAI.Web.Tests`):**
-  - Windows 11 ve **.NET 10 SDK**
-  - **Bannerlord, Gemini API anahtarı, Whisper veya Piper gerekmez.** Panel ve sentetik demo testleri tamamen bağımsız çalışır.
-- **Masaüstü Asistanı (`CalradiaAI` ve `CalradiaAI.Tests`):**
-  - Windows 11 ve **.NET 8 SDK / Desktop Runtime**
-  - Canlı danışman soruları için Google AI Studio API anahtarı (`GEMINI_API_KEY` kullanıcı ortam değişkeni; çevrimdışı otomatik testler API anahtarı gerektirmez ve kota harcamaz)
-  - İsteğe bağlı sesli giriş için **whisper.cpp** Windows x64 (`whisper-cli.exe` + DLL'ler → `CalradiaAI/tools/whisper/`) ve `ggml-small.bin`
-  - İsteğe bağlı sesli yanıt için **Piper** Windows amd64 (`piper.exe` + DLL/data → `CalradiaAI/tools/piper/`) ve `tr_TR-dfki-medium.onnx` + `.onnx.json` *(ticari kullanım izni doğrulanmamıştır; `download-models.ps1` sabitlenmemiş `main` dalından **Piper 1.5+** gerektiren güncel modeli çeker, `2023.11.14-2` / `1.2.0` motoruyla uyumluluk test edilmemiştir — ayrıntılar için [THIRD_PARTY_NOTICES.md](https://github.com/hzflora/calradia-ai/blob/main/THIRD_PARTY_NOTICES.md))*
-- **Bannerlord GameBridge (`CalradiaAI.GameBridge`):**
-  - Kurulu **Mount & Blade II: Bannerlord (`v1.4.8.119303`)** ve oyunun `bin\Win64_Shipping_Client\TaleWorlds.*.dll` dosyaları (`BannerlordGameDir` MSBuild özelliğiyle belirtilir).
-
----
-
-## Hızlı Başlangıç
-
-### 1. Depoyu klonla
+### 1. Çevrimdışı Derleme ve Testler (Gemini Kotası Harcamaz)
 
 ```powershell
-git clone https://github.com/hzflora/calradia-ai.git
-cd calradia-ai
+# Çekirdek test projelerini Release yapılandırmasında derle ve çalıştır
+dotnet build .\CalradiaAI.Contracts.Tests\CalradiaAI.Contracts.Tests.csproj -c Release
+dotnet build .\CalradiaAI.Advisor.Tests\CalradiaAI.Advisor.Tests.csproj -c Release
+dotnet build .\CalradiaAI.GameBridge.Tests\CalradiaAI.GameBridge.Tests.csproj -c Release
+dotnet build .\CalradiaAI.Web.Tests\CalradiaAI.Web.Tests.csproj -c Release
+
+dotnet run --project .\CalradiaAI.Contracts.Tests\CalradiaAI.Contracts.Tests.csproj -c Release --no-build
+dotnet run --project .\CalradiaAI.Advisor.Tests\CalradiaAI.Advisor.Tests.csproj -c Release --no-build
+dotnet run --project .\CalradiaAI.GameBridge.Tests\CalradiaAI.GameBridge.Tests.csproj -c Release --no-build
+dotnet run --project .\CalradiaAI.Web.Tests\CalradiaAI.Web.Tests.csproj -c Release --no-build
 ```
 
-### 2. Yerel Web Dashboard'u çalıştır ve sentetik demo verisi gönder (Bannerlord gerekmez)
+### 2. Taşınabilir Windows x64 Sürüm ZIP'i Oluşturma
 
-**Depo kökünden** yerel sunucuyu başlat:
+```powershell
+# GameBridge (Release) derler, self-contained win-x64 CalradiaAI.Companion.exe (WinExe) yayımlar
+# ve dist\CalradiaAI-v0.5.1.1-win-x64.zip + MANIFEST.json (SHA-256) paketini üretir.
+.\scripts\package-release.ps1
+```
+
+### 3. Yerel Web Dashboard'u Geliştirici Modunda Çalıştırma (Bannerlord Gerekmez)
 
 ```powershell
 dotnet run --project .\CalradiaAI.Web\CalradiaAI.Web.csproj
-```
-
-Tarayıcıda **`http://127.0.0.1:5187`** adresini aç. Ardından ikinci bir PowerShell penceresinde (**depo kökünden**) sentetik `demo` verileri gönder:
-
-```powershell
+# Ardından ikinci pencerede sentetik demo verisi göndermek için:
 .\CalradiaAI.Web\send-demo-snapshots.ps1 -Mode sequence
 ```
-
-Geçersiz veri reddi, 10 sn güncellik geçişi ve oturum temizleme senaryoları için `invalid`, `stale` ve `disconnect` modları mevcuttur. Ayrıntılar için [CalradiaAI.Web/README.md](https://github.com/hzflora/calradia-ai/blob/main/CalradiaAI.Web/README.md) dosyasına bakın.
-
-### 3. Masaüstü WPF Asistanını çalıştır (Gemini Helium)
-
-Önce Google AI Studio API anahtarını Windows kullanıcı ortam değişkeni olarak tanımla (asla `settings.json` veya Git içine yazma) ve **yeni bir PowerShell penceresi aç**:
-
-```powershell
-[Environment]::SetEnvironmentVariable("GEMINI_API_KEY", "<GEMINI_API_ANAHTARINIZ>", "User")
-```
-
-Ardından **`CalradiaAI/` dizinine geçerek** (sesli kullanım için gerekiyorsa) modelleri indir ve uygulamayı başlat:
-
-```powershell
-Set-Location .\CalradiaAI
-.\download-models.ps1
-.\build-and-run.ps1
-```
-
-- Whisper ve Piper ikilileri kurulmamış olsa bile **yazılı soru** modu çalışır; başlangıç kontrolü Gemini API'ye ağ isteği atmaz ve kota harcamaz.
-- `Canlı kampanya bağlamını kullan` açıkken hem yazılı sorular hem `F8` sesli sorular (doğrudan veya inceleme paneliyle) `http://127.0.0.1:5187/api/advisor/context` üzerinden canlı kampanya verisini çeker.
-- Sesli giriş ve yanıt için `whisper-cli.exe` (+ DLL'ler) `CalradiaAI/tools/whisper/` içine, `piper.exe` (+ DLL/data) `CalradiaAI/tools/piper/` içine yerleştirilmelidir.
-- Kişisel ayarlar için `CalradiaAI/settings.example.json` dosyasını `CalradiaAI/settings.json` olarak kopyalayabilirsin (`settings.json` Git'e eklenmez; varsayılanlar: `GeminiModel: "gemini-helium"`, `GeminiThinkingLevel: "LOW"`, `GeminiTimeoutSeconds: 120`, `GeminiMaxOutputTokens: 2048`; API anahtarı asla ayar dosyasına yazılmaz).
-- Oyun ekran görüntüsü yalnızca **Ekran görüntüsünü soruya ekle** seçiliyken ve Bannerlord kenarlıksız pencere modunda öndeyken yakalanır.
-
-### 4. Otomatik testleri çalıştır
-
-**Depo kökünden (tüm varsayılan testler çevrimdışıdır ve Gemini kotası harcamaz):**
-
-```powershell
-# ASP.NET Core 10 Dashboard, şema doğrulama, analiz ve bağlam testleri (Bannerlord gerekmez)
-dotnet run --project .\CalradiaAI.Web.Tests\CalradiaAI.Web.Tests.csproj
-
-# Masaüstü asistanı çevrimdışı birim/sözleşme testleri (12 test, kota harcamaz)
-dotnet run --project .\CalradiaAI.Tests\CalradiaAI.Tests.csproj
-
-# İsteğe bağlı: yerel Whisper, Piper ve varsayılan ses aygıtı testi (kota harcamaz)
-dotnet run --project .\CalradiaAI.Tests\CalradiaAI.Tests.csproj -- --local
-
-# İsteğe bağlı: canlı Gemini Helium duman testi (UYARI: GEMINI_API_KEY gerektirir ve 1 API isteği harcar)
-dotnet run --project .\CalradiaAI.Tests\CalradiaAI.Tests.csproj -- --gemini-live
-```
-
-### 5. Bannerlord GameBridge derlemesi (yalnızca Bannerlord kurulu makinede)
-
-Oyun kurulum yolu bilgisayardan bilgisayara değişir; `<BANNERLORD_OYUN_DIZINI>` yerine kendi kurulum yolunu vererek **depo kökünden** derle:
-
-```powershell
-$game = '<BANNERLORD_OYUN_DIZINI>'
-dotnet restore .\CalradiaAI.GameBridge\CalradiaAI.GameBridge.csproj "-p:BannerlordGameDir=$game"
-dotnet build .\CalradiaAI.GameBridge\CalradiaAI.GameBridge.csproj -c Release --no-restore "-p:BannerlordGameDir=$game"
-```
-
-Kurulum betiği (`install-gamebridge.ps1`) ve oyun içi doğrulama adımları için [CalradiaAI.GameBridge/README.md](https://github.com/hzflora/calradia-ai/blob/main/CalradiaAI.GameBridge/README.md) dosyasına bakın.
 
 ---
 
 ## Güvenlik ve Gizlilik
 
-- **Ağ ve API anahtarı sınırları:** Masaüstü asistanı yalnızca iki sabit hedefe bağlanır: yerel `http://127.0.0.1:5187/api/advisor/context` (`UseProxy = false`, `AllowAutoRedirect = false`) ve doğrudan Google Gemini Developer API `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` (`AllowAutoRedirect = false`, otomatik yeniden deneme yok). `GEMINI_API_KEY` yalnızca işlem ortam değişkeninden okunur ve yalnızca `x-goog-api-key` başlığında gönderilir; asla URL, ayar dosyası, log veya Git içine yazılmaz.
-- **Ücretsiz Gemini API veri bildirimi:** Ücretsiz katman kullanıldığında soru metni, etkin kampanya bağlamı ve seçili ekran görüntüsü Google Gemini API'ye iletilir; Google ücretsiz katman istem ve yanıtlarını ürün geliştirme ve insan incelemesi için kullanabilir. Hassas veya gizli veri paylaşmayın.
-- **Loopback web barındırma:** `CalradiaAI.Web` yalnızca `http://127.0.0.1:5187` adresini dinler; loopback dışı istemci, geçersiz `Host` veya harici `Origin` isteklerini `403` ile reddeder ve izin verici CORS açmaz.
-- **Gövde sınırı ve bellek içi saklama:** `POST /api/snapshots` şema sürümüne göre sınırlandırılmış gövde kabul eder (`V1: 16 KiB`, `V2: 64 KiB`, `V3: 128 KiB`, `V4: 256 KiB`, `V5: 384 KiB`); yalnızca son doğrulanmış anlık görüntü bellek içinde tutulur (veritabanı yoktur) ve geçersiz istekler son geçerli verinin üzerine yazılmaz.
-- **Harici CDN yok:** Web dashboard'un SignalR JavaScript istemcisi (`CalradiaAI.Web/wwwroot/lib/signalr/signalr.min.js`) ve `docs/` tanıtım sitesi harici CDN bağımlılığı olmadan çalışır.
-- **Geçici dosyalar ve pencere doğrulaması:** Mikrofon/TTS için oluşturulan geçici WAV dosyaları Windows Temp dizininde normal akışta silinir; ekran yakalama yalnızca bellek içinde işlenir ve `TWApplication` sınıfı + `TaleWorlds.Native.dll` doğrulaması olmadan yapılmaz.
-- **Salt okunur `v0.x` kapsamı:** Oyun kayıt dosyaları değiştirilmez, oyuna tuş veya komut enjekte edilmez. Yerel çalışma mimarisi veri paylaşımını önlemeyi amaçlar; aynı makinedeki yerel süreçlere karşı tam işletim sistemi yalıtımı sağlamaz.
+- **Yalnızca yerel loopback (`127.0.0.1:5187`):** `CalradiaAI.Companion.exe` / `CalradiaAI.Web` yalnızca `127.0.0.1:5187` adresini dinler; loopback dışı istemci, geçersiz `Host` veya harici `Origin` başlıklarını `HTTP 403` ile reddeder.
+- **API anahtarı güvenliği:** API anahtarı yalnızca Windows Kimlik Bilgisi Yöneticisi'nde (`CalradiaAI/GeminiApiKey`) saklanır (geliştirici modunda isteğe bağlı `GEMINI_API_KEY` ortam değişkeni yedeğiyle). Anahtar hiçbir zaman `settings.json`, `SubModule.xml`, log dosyası, URL sorgusu, `/api/health`, `/api/advisor/status` veya hata mesajı içinde döndürülmez; yalnızca yapılandırılma durumu (`apiKeyConfigured`) ve kaynak etiketi (`apiKeySourceLabel`) gösterilir.
+- **Doğrudan Google API bağlantısı:** Yalnızca `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` uç noktasına `x-goog-api-key` başlığıyla bağlanır (`AllowAutoRedirect = false`, üçüncü taraf proxy veya telemetri yok, başlangıçta sıfır API çağrısı).
+- **Harici CDN yok:** Web paneli SignalR istemcisi (`CalradiaAI.Web/wwwroot/lib/signalr/signalr.min.js`) ve `docs/` tanıtım sitesi tamamen yerel varlıklarla çalışır.
 
 ---
 
-## Yol Haritası
+## Lisans ve Üçüncü Taraf Bildirimleri
 
-Projenin başlangıçtan nihai sürüme kadar tüm tamamlanan fazları, doğrulama kayıtları, bağımlılık grafiği ve sıradaki geliştirme aşamaları **[ROADMAP.md](ROADMAP.md)** dosyasında takip edilir.
+CalradiaAI'ın özgün kaynak kodu [MIT License](LICENSE) (`Copyright (c) 2026 hzflora`) altında yayımlanır. Üçüncü taraf yazılımlar, modeller, veri kümeleri ve oyun API'leri kendi lisansları ve kullanım koşulları kapsamında kalır.
 
-- **Tamamlanan temel (Faz 0–6 · V5 & Canlı Analiz doğrulandı):** WPF masaüstü + ses/görüntü asistanı, yerel `GameData` çıkarıcısı ve `TroopRepository`/`UpgradeTreeService`, deterministik `CalradiaAI.Intelligence` motoru, `Contracts V1–V5`, canlı `GameBridge` V5 yayıncısı, etkileşimli `Ordum`/`Yaralılar`/`Esirler`/`Analiz` Web paneli.
-- **Aktif faz (Faz 7 · Gemini Helium Sunum Geçişi uygulandı, kullanıcı taraflı canlı doğrulama bekliyor):** `IAdvisorProvider` / `GeminiHeliumAdvisor` (`gemini-helium`), `CalradiaAI.Advisor`, `POST /api/advisor/context`, kültür düzeyinde statik `GameData`/`UpgradeTreeService` erişimi, Piper Markdown temizleyici, yazılı + `F8` `ContextCheck` entegrasyonu, isteğe bağlı F8 metin inceleme ve ücretsiz katman veri bildirimi (`252/252` çevrimdışı otomatik test geçti; yerel Ollama ileride yeniden eklenmek üzere ertelenmiştir).
-- **Sonraki fazlar (Faz 8–12):** Bannerlord API fizibilite kontrollü stratejik bağlam genişletmesi (Faz 8), geniş Faz 9 sesli UX özellikleri, gelişmiş danışmanlık (Faz 10), dayanıklılık/güvenlik sertleştirmesi (Faz 11) ve paketleme/sürüm doğrulaması (Faz 12).
-
----
-
-## Lisans
-
-CalradiaAI'ın özgün kaynak kodu [MIT License](https://github.com/hzflora/calradia-ai/blob/main/LICENSE) (`Copyright (c) 2026 hzflora`) altında yayımlanır. Üçüncü taraf yazılımlar, modeller, veri kümeleri ve oyun API'leri kendi lisansları ve kullanım koşulları kapsamında kalır.
-
-- **Üçüncü taraf bileşenler ve çalışma zamanları:** Depoda barındırılan `@microsoft/signalr` `8.0.7` (`MIT`), NuGet paketleri (`NAudio` `2.2.1` ve `.NET` paketleri), indirilen AI modelleri (`Qwen3.5-9B` — `Apache-2.0`; `ggml-small.bin` — `MIT`) ve harici araçlar (`whisper.cpp`, `SDL2` `Zlib`, `Ollama`, `Piper` + `piper-phonemize` `MIT` + `eSpeak NG` `GPL-3.0-or-later`) kendi lisansları altında kalır. Windows `.NET` dağıtımında belirli ikililer (`coreclr.dll`, `Microsoft.DiaSymReader.Native.*.dll`, `PresentationNative_cor3.dll`, `vcruntime140_cor3.dll`, `wpfgfx_cor3.dll`) `.NET Library License`, `D3DCompiler_47_cor3.dll` ise `Windows SDK License`, diğer tüm ikili ve dosyalar `MIT` kapsamındadır (CalradiaAI framework-dependent derlenir, runtime dosyalarını depoda paketlemez ve self-contained dağıtım henüz yapılmamıştır). Tam envanter ve bildirimler için [THIRD_PARTY_NOTICES.md](https://github.com/hzflora/calradia-ai/blob/main/THIRD_PARTY_NOTICES.md).
-- **Piper `tr_TR-dfki-medium` ses modeli ve sürüm uyumluluğu:** Güncel upstream model (`main`, commit `ab3b3128`) `rdh` (`CC0`) temel modelinden `marytts/dfki-ot-data` (`CC BY-NC-SA 4.0`) veri kümesiyle yeniden eğitilmiştir ve **Piper 1.5+** gerektirir (mevcut geliştirme makinesindeki yerel kopya ise eski `1.2.0` ağırlığıdır; `download-models.ps1` sabitlenmemiş `main` dalını kullanır ve `piper.exe` `1.2.0` / `2023.11.14-2` ile yeni modelin uyumluluğu test edilmemiştir). Ticari kullanım izni doğrulanmamıştır; model ağırlıklarının ilgili veri ve temel model lisanslarından nasıl etkilendiği kesinleştirilmediğinden ticari kullanım veya yeniden dağıtım öncesinde hukuki inceleme ve gerektiğinde hak sahibinden yazılı izin gereklidir. Kişisel/akademik geliştirmede de modelin lisans koşulları ve atıf yükümlülükleri dikkate alınmalıdır.
-- **TaleWorlds / `CalradiaAI.GameBridge` sınırı:** `CalradiaAI.GameBridge` içindeki özgün C# kaynak kodu MIT kapsamındadır; ancak MIT lisansı TaleWorlds'un oyun dosyaları, Mod Tools, `TaleWorlds.*.dll` assembly'leri veya marka hakları üzerinde izin vermez. Bu kodun Bannerlord modu olarak derlenmesi, kullanılması ve dağıtılması ayrıca [TaleWorlds Mod Terms (MTLA)](https://www.taleworlds.com/en/static/mtla) (Madde 2.2 ve 3.1: yalnızca oyunun parçası olarak ve ticari olmayan kullanım) ve oyun EULA'sına tabidir; `GameBridge` ticari olarak dağıtılabilecek bir mod olarak sunulmaz (`Legal Review Required`).
+- **Üçüncü taraf kütüphaneler ve çalışma zamanı:** Depoda barındırılan `@microsoft/signalr` `8.0.7` (`MIT`), NuGet paketleri (`NAudio` `2.2.1` ve `.NET` bileşenleri), Google Gemini Developer API ve taşınabilir pakette yer alan self-contained `.NET` Windows çalışma zamanı bileşenleri kendi lisans koşullarına tabidir. Tam envanter için [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) dosyasına bakın.
+- **İsteğe bağlı ses bileşenleri (`Whisper` / `Piper`):** `whisper.cpp` / `ggml-small.bin` (`MIT`) ve `Piper` (`MIT`, ancak birlikte gelen `eSpeak NG` `GPL-3.0-or-later` ve `tr_TR-dfki-medium` modeli `marytts/dfki-ot-data` `CC BY-NC-SA 4.0` tabanlıdır) üçüncü taraf lisans ve boyut sınırları nedeniyle taşınabilir sürüm paketine dahil edilmez (`Legal Review Required` ayrıntıları için [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+- **TaleWorlds / `CalradiaAI.GameBridge` sınırı:** `CalradiaAI.GameBridge` özgün C# kaynak kodu MIT kapsamındadır; ancak MIT lisansı TaleWorlds'un oyun dosyaları, Mod Tools, `TaleWorlds.*.dll` assembly'leri veya marka hakları üzerinde izin vermez. Mod olarak kullanım ve dağıtım ayrıca [TaleWorlds Mod Terms (MTLA)](https://www.taleworlds.com/en/static/mtla) (Madde 2.2 ve 3.1: ticari olmayan kullanım) ve oyun EULA'sına tabidir (`Legal Review Required`).
 
 ---
 
-## Dokümantasyon ve Bağlantılar
+## Dokümantasyon ve Raporlar
 
-- **[ROADMAP.md](ROADMAP.md)** — Başlangıçtan nihai sürüme tam proje yol haritası, durum matrisi ve doğrulama kayıtları
-- [Resmî Proje Sitesi](https://hzflora.github.io/calradia-ai/)
-- [GitHub Repository](https://github.com/hzflora/calradia-ai)
-- [LICENSE](LICENSE) — CalradiaAI özgün kaynak kodu için MIT Lisansı
-- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — Üçüncü taraf kütüphane, model, veri kümesi ve oyun API'si lisans bildirimi
-- [CalradiaAI.Advisor/README.md](CalradiaAI.Advisor/README.md) · [CalradiaAI/README.md](CalradiaAI/README.md) — Paylaşılan bağlamlı danışman kütüphanesi ve WPF masaüstü teknik dokümantasyonu
-- [CalradiaAI.Web/README.en.md](CalradiaAI.Web/README.en.md) · [CalradiaAI.Web/README.md](CalradiaAI.Web/README.md) — Yerel Web Dashboard, V1–V5 API uç noktaları, birlik görüntüleyici ve `/api/advisor/context`
-- [CalradiaAI.GameBridge/README.en.md](CalradiaAI.GameBridge/README.en.md) · [CalradiaAI.GameBridge/README.md](CalradiaAI.GameBridge/README.md) — Bannerlord V5 modülü, derleme ve manuel kurulum
-- [CalradiaAI.GameData/README.md](CalradiaAI.GameData/README.md) · [CalradiaAI.Intelligence/README.md](CalradiaAI.Intelligence/README.md) — Statik oyun veri tabanı ve deterministik ordu analiz motoru
-- [reports/PHASE-7-GEMINI-HELIUM-CUTOVER-REPORT.md](reports/PHASE-7-GEMINI-HELIUM-CUTOVER-REPORT.md) — Faz 7 Google Gemini Helium (`gemini-helium`) geçişi, `IAdvisorProvider`, F8 bağlam bağlantısı ve `252/252` çevrimdışı test raporu
-- [reports/PHASE-7-CONTEXT-AWARE-LOCAL-ADVISOR-REPORT.md](reports/PHASE-7-CONTEXT-AWARE-LOCAL-ADVISOR-REPORT.md) — Tarihsel Faz 7 yerel Ollama danışmanı, ses/TTS/kültür iyileştirmeleri ve A–F raporu
-- [reports/PHASE-6-LIVE-CAMPAIGN-INTELLIGENCE-REPORT.md](reports/PHASE-6-LIVE-CAMPAIGN-INTELLIGENCE-REPORT.md) — Faz 6 canlı ordu analizi, `Analiz` sekmesi ve doğrulama raporu
-- [reports/V5-RUNTIME-HERO-CULTURE-IMPLEMENTATION-REPORT.md](reports/V5-RUNTIME-HERO-CULTURE-IMPLEMENTATION-REPORT.md) — V5 çalışma zamanı Kahraman kültürü uygulama ve test raporu
-
-Üçüncü taraf bileşen kaynakları: [Google Gemini Helium](https://docs.cloud.google.com/gemini/platform/models/gemini/helium) · [Gemini GenerateContent API](https://ai.google.dev/api/generate-content) · [whisper.cpp](https://github.com/ggml-org/whisper.cpp) · [Piper](https://github.com/rhasspy/piper) · [Piper Türkçe dfki](https://huggingface.co/rhasspy/piper-voices/tree/main/tr/tr_TR/dfki/medium)
+- **[ROADMAP.md](ROADMAP.md)** — Başlangıçtan nihai sürüme tam proje yol haritası ve doğrulama kayıtları
+- **[reports/RELEASE-V051-WINDOWS-DISTRIBUTION-REPORT.md](reports/RELEASE-V051-WINDOWS-DISTRIBUTION-REPORT.md)** — `v0.5.1.x` taşınabilir Windows x64 dağıtım ve kurulum raporu
+- **[LICENSE](LICENSE)** · **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)**
+- [CalradiaAI.GameBridge/README.md](CalradiaAI.GameBridge/README.md) · [CalradiaAI.Web/README.md](CalradiaAI.Web/README.md) · [CalradiaAI.Advisor/README.md](CalradiaAI.Advisor/README.md) · [CalradiaAI.GameData/README.md](CalradiaAI.GameData/README.md) · [CalradiaAI.Intelligence/README.md](CalradiaAI.Intelligence/README.md)

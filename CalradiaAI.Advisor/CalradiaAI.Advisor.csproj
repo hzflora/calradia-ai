@@ -5,4 +5,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="CalradiaAI.Tests" />
+    <InternalsVisibleTo Include="CalradiaAI.Advisor.Tests" />
+    <InternalsVisibleTo Include="CalradiaAI.Web.Tests" />
+  </ItemGroup>
 </Project>

@@ -32,7 +32,9 @@ internal static class Program
             ("UpgradeTreeService cycle protection, missing/unresolved IDs, depth limits, and result limits", TestUpgradeTreeSafetyAndLimits),
             ("Live Bannerlord v1.4.8.119303 installation integration verification (read-only)", TestLiveInstallationWhenPresent),
             ("Live Bannerlord v1.4.8.119303 repository, upgrade tree, and timing verification (read-only)", TestLiveRepositoryAndUpgradeTreeWhenPresent)
-        };
+        }
+        .Concat(EntityResolutionAndUpgradeTests.GetTests())
+        .ToArray();
 
         foreach (var (name, run) in tests)
         {

@@ -17,8 +17,11 @@ namespace CalradiaAI.GameBridge
         /// Periodic live snapshot interval (kept well below the Web dashboard's 10-second stale threshold).
         /// </summary>
         internal static readonly TimeSpan PeriodicPublishInterval = TimeSpan.FromSeconds(4);
+        internal static readonly TimeSpan BattlePublishInterval = TimeSpan.FromMilliseconds(2500);
         private static readonly long PeriodicPublishIntervalTicks =
             (long)(PeriodicPublishInterval.TotalSeconds * Stopwatch.Frequency);
+        private static readonly long BattlePublishIntervalTicks =
+            (long)(BattlePublishInterval.TotalSeconds * Stopwatch.Frequency);
 
         private readonly Game _game;
         private readonly Campaign _campaign;
@@ -29,6 +32,7 @@ namespace CalradiaAI.GameBridge
         private bool _logged;
         private bool _isActive = true;
         private bool _isReadyForLivePublish;
+        private volatile bool _immediateRefreshRequested;
         private long _nextPeriodicPublishTick;
         private string _lastRosterWarningSignature;
         private string _lastPrisonerWarningSignature;
@@ -53,6 +57,19 @@ namespace CalradiaAI.GameBridge
         {
             _isActive = false;
             _isReadyForLivePublish = false;
+            _immediateRefreshRequested = false;
+        }
+
+        /// <summary>
+        /// Safely requests an immediate main-thread snapshot capture (e.g., before answering a new tactical battle question).
+        /// Always executed on Bannerlord's main thread during the next OnMainThreadTick.
+        /// </summary>
+        public void RequestImmediateRefresh()
+        {
+            if (_isActive && _isReadyForLivePublish)
+            {
+                _immediateRefreshRequested = true;
+            }
         }
 
         public void OnSessionEnded()
@@ -102,12 +119,15 @@ namespace CalradiaAI.GameBridge
             }
 
             var nowTick = Stopwatch.GetTimestamp();
-            if (nowTick < _nextPeriodicPublishTick)
+            var immediate = _immediateRefreshRequested;
+            if (!immediate && nowTick < _nextPeriodicPublishTick)
             {
                 return;
             }
 
-            _nextPeriodicPublishTick = nowTick + PeriodicPublishIntervalTicks;
+            _immediateRefreshRequested = false;
+            var inBattle = BannerlordBattleAdapter.IsInActiveCombatBattle();
+            _nextPeriodicPublishTick = nowTick + (inBattle ? BattlePublishIntervalTicks : PeriodicPublishIntervalTicks);
 
             try
             {
@@ -301,7 +321,34 @@ namespace CalradiaAI.GameBridge
                 sourceRosterAvailable: rawPrisoners != null && prisonerReadError == null,
                 unavailableReason: prisonerReadError);
 
-            return CampaignSnapshotFactory.CreateActiveV5Snapshot(
+            string worldReadError;
+            var rawWorld = BannerlordWorldContextAdapter.ReadWorldContextOnMainThread(_campaign, out worldReadError);
+            var worldContext = WorldContextCollector.BuildWorldContextSnapshot(
+                raw: rawWorld,
+                sourceAvailable: rawWorld != null && worldReadError == null,
+                unavailableReason: worldReadError,
+                includeV7Kingdoms: true);
+
+            int? upgradePlayerGold;
+            string upgradeReadError;
+            var rawUpgrades = BannerlordPartyUpgradeAdapter.ReadPartyUpgradesOnMainThread(_campaign, out upgradePlayerGold, out upgradeReadError);
+            var partyUpgrades = PartyUpgradeCollector.BuildPartyUpgradeSnapshot(
+                rawElements: rawUpgrades,
+                playerGold: upgradePlayerGold ?? rawGold,
+                sourceAvailable: rawUpgrades != null && upgradeReadError == null);
+
+            string recruitmentReadError;
+            var rawRecruitment = BannerlordPrisonerRecruitmentAdapter.ReadPrisonerRecruitmentOnMainThread(_campaign, out recruitmentReadError);
+            var prisonerRecruitment = PrisonerRecruitmentCollector.BuildPrisonerRecruitmentSnapshot(
+                rawElements: rawRecruitment,
+                sourceAvailable: rawRecruitment != null && recruitmentReadError == null);
+
+            var rawBattle = BannerlordBattleAdapter.ReadActiveBattleOnMainThread(_campaign);
+            var battleContext = rawBattle != null
+                ? BattleSnapshotCollector.BuildLiveBattleSnapshot(rawBattle)
+                : null;
+
+            return CampaignSnapshotFactory.CreateActiveV8Snapshot(
                 sessionId: _sessionId,
                 capturedAtUtc: DateTimeOffset.UtcNow,
                 gameState: SnapshotConstants.GameStateCampaign,
@@ -311,7 +358,11 @@ namespace CalradiaAI.GameBridge
                 gold: rawGold,
                 troopCount: rawTroopCount,
                 roster: rosterResult.Roster,
-                prisonerRoster: prisonerResult.PrisonerRoster);
+                prisonerRoster: prisonerResult.PrisonerRoster,
+                worldContext: worldContext,
+                partyUpgrades: partyUpgrades,
+                prisonerRecruitment: prisonerRecruitment,
+                battleContext: battleContext);
         }
 
         private void LogInitialRosterCaptureState(CampaignSnapshot snapshot, PartyRosterCollectionResult rosterResult)

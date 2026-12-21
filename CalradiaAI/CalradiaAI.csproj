@@ -2,6 +2,10 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
+    <Version>0.5.1.1</Version>
+    <AssemblyVersion>0.5.1.1</AssemblyVersion>
+    <FileVersion>0.5.1.1</FileVersion>
+    <InformationalVersion>0.5.1.1</InformationalVersion>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
@@ -11,7 +15,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="CalradiaAI.Tests" />
     <ProjectReference Include="..\CalradiaAI.Advisor\CalradiaAI.Advisor.csproj" />
-    <PackageReference Include="NAudio" Version="2.2.1" />
+    <ProjectReference Include="..\CalradiaAI.Speech\CalradiaAI.Speech.csproj" />
     <None Update="settings.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="models\**" CopyToOutputDirectory="PreserveNewest" />
     <None Update="tools\**" CopyToOutputDirectory="PreserveNewest" />

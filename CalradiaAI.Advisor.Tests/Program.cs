@@ -18,7 +18,12 @@ var tests = new (string Name, Action Run)[]
     ("Army composition population labels, role/tier combat denominators, and structured rules", CheckArmyCompositionPromptStructure),
     ("Static upgrade path vs live eligibility distinction (absent path + horse vs war_horse)", CheckStaticVsLiveUpgradeSemantics),
     ("Culture-level GameData match rendering and non-single-path guardrail", CheckCultureLevelGameDataPromptSemantics)
-};
+}
+.Concat(DualModelRoutingTests.GetTests())
+.Concat(KingdomRoutingAndContextTests.GetTests())
+.Concat(V050RoutingAndLatencyTests.GetTests())
+.Concat(WindowsCredentialApiKeyStoreTests.GetTests())
+.ToArray();
 
 foreach (var test in tests)
 {

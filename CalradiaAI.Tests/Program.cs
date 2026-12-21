@@ -6,8 +6,10 @@ using System.Text;
 using System.Text.Json;
 using CalradiaAI.Advisor.Models;
 using CalradiaAI.Advisor.Prompting;
+using CalradiaAI.Advisor.Providers;
 using CalradiaAI.Advisor.Serialization;
 using CalradiaAI.Services;
+using CalradiaAI.Speech;
 
 if (args.Contains("--child"))
 {
@@ -63,7 +65,9 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Faz 7 AdvisorContextClient loopback, proxy/redirect, hata, zaman aşımı, iptal ve bozuk JSON testleri", CheckAdvisorContextClient),
     ("Piper TTS Markdown temizleme biçimlendiricisi (SpeechTextFormatter)", CheckSpeechTextFormatter),
     ("Whisper CLI argüman üretimi, CPU varsayılanı, VAD geri dönüşü, SHA256 doğrulama ve WER/CER", CheckWhisperConfigBackendsIntegrityAndMetrics),
-    ("Ses yakalama tanıları, mikrofon kimliği ve F8 bağlam korumalı inceleme akışı", CheckAudioDiagnosticsMicAndReviewWorkflow)
+    ("Bannerlord Türkçe Whisper sözlük sağlayıcısı, uzunluk sınırı, 1583 birlik koruması, ham transkript ve desteklenmeyen --prompt geri dönüşü", CheckBannerlordWhisperVocabularyAndFallback),
+    ("Ses yakalama tanıları, mikrofon kimliği ve F8 bağlam korumalı inceleme akışı", CheckAudioDiagnosticsMicAndReviewWorkflow),
+    ("v0.5.0.0 Konuşma tanıları: PcmSpeechDetector kırpma/sessiz/baş-son kesilme, Whisper -ojf JSON güven ayrıştırma ve 2. geçiş sözlüğü", CheckV050SpeechDiagnosticsAndWhisperJsonParsing)
 };
 foreach (var test in tests)
 {
@@ -80,7 +84,7 @@ if (args.Contains("--local"))
     defaults.WhisperModel = Path.Combine(project, defaults.WhisperModel);
     defaults.PiperExe = Path.Combine(project, defaults.PiperExe);
     defaults.PiperVoice = Path.Combine(project, defaults.PiperVoice);
-    var speech = new SpeechServices(defaults);
+    var speech = new SpeechServices(defaults.ToSpeechSettings());
     await Measure("Piper", async () =>
     {
         await speech.SynthesizeAsync("Merhaba. Bugün hava çok güzel.", wav.Path);
@@ -172,28 +176,28 @@ static async Task CheckGeminiLocalConfigAndStartupZeroCalls()
         throw new InvalidOperationException("CheckAsync sırasında HTTP isteği yapılmamalıdır!");
     }));
 
-    IAdvisorProvider missingKeyAdvisor = new GeminiHeliumAdvisor(new LocalSettings(), http, () => null);
+    IAdvisorProvider missingKeyAdvisor = new GeminiHeliumAdvisor(new LocalSettings().ToGeminiOptions(), http, () => null);
     var missingEx = await ExpectAndReturn<InvalidOperationException>(() => missingKeyAdvisor.CheckAsync());
     Require(missingEx.Message.Contains("GEMINI_API_KEY", StringComparison.Ordinal),
         "Eksik anahtar hatası GEMINI_API_KEY adını belirtmelidir.");
     await Expect<InvalidOperationException>(() => missingKeyAdvisor.AskAsync("Test", null, null));
     Require(httpCalls == 0, "Eksik API anahtarında ağ isteği yapılmamalıdır.");
 
-    IAdvisorProvider presentKeyAdvisor = new GeminiHeliumAdvisor(new LocalSettings(), http, () => "TEST_FAKE_SECRET_KEY_VALUE_12345");
+    IAdvisorProvider presentKeyAdvisor = new GeminiHeliumAdvisor(new LocalSettings().ToGeminiOptions(), http, () => "TEST_FAKE_SECRET_KEY_VALUE_12345");
     await presentKeyAdvisor.CheckAsync();
     Require(httpCalls == 0, "CheckAsync kota harcamamak için ağ isteği atmamalıdır.");
 
     // 4. Allowed thinking levels and invalid config rejection
     foreach (var validLevel in new[] { "MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH", "low", "High" })
     {
-        var okAdvisor = new GeminiHeliumAdvisor(new LocalSettings { GeminiThinkingLevel = validLevel }, http, () => "TEST_KEY");
+        var okAdvisor = new GeminiHeliumAdvisor(new LocalSettings { GeminiThinkingLevel = validLevel }.ToGeminiOptions(), http, () => "TEST_KEY");
         await okAdvisor.CheckAsync();
     }
 
-    var badLevelAdvisor = new GeminiHeliumAdvisor(new LocalSettings { GeminiThinkingLevel = "TURBO" }, http, () => "TEST_KEY");
+    var badLevelAdvisor = new GeminiHeliumAdvisor(new LocalSettings { GeminiThinkingLevel = "TURBO" }.ToGeminiOptions(), http, () => "TEST_KEY");
     await Expect<InvalidOperationException>(() => badLevelAdvisor.CheckAsync());
 
-    var badModelAdvisor = new GeminiHeliumAdvisor(new LocalSettings { GeminiModel = "gemini-helium?key=evil" }, http, () => "TEST_KEY");
+    var badModelAdvisor = new GeminiHeliumAdvisor(new LocalSettings { GeminiModel = "gemini-helium?key=evil" }.ToGeminiOptions(), http, () => "TEST_KEY");
     await Expect<InvalidOperationException>(() => badModelAdvisor.CheckAsync());
     Require(httpCalls == 0, "Geçersiz ayar doğrulaması ağ isteği atmamalıdır.");
 }
@@ -313,7 +317,7 @@ static async Task CheckGeminiPayloadThoughtsAndTruncation()
         };
     }));
 
-    var advisor = new GeminiHeliumAdvisor(new LocalSettings(), http, () => testSecret);
+    var advisor = new GeminiHeliumAdvisor(new LocalSettings().ToGeminiOptions(), http, () => testSecret);
 
     var reply1 = await advisor.AskAsync("Ekranda ne var?", frame, context: null);
     Require(reply1 == "Birinci parça. İkinci parça.", $"Düşünce parçası filtrelenmedi veya metin birleşmedi: {reply1}");
@@ -344,7 +348,7 @@ static async Task CheckGeminiSessionIsolationAndHistoryBounds()
 
     try
     {
-        var advisor = new GeminiHeliumAdvisor(new LocalSettings(), http, () => "TEST_KEY_SESSION");
+        var advisor = new GeminiHeliumAdvisor(new LocalSettings().ToGeminiOptions(), http, () => "TEST_KEY_SESSION");
         var sessionA = BuildSampleAdvisorEnvelope("campaign-A");
         var sessionB = BuildSampleAdvisorEnvelope("campaign-B");
 
@@ -430,7 +434,7 @@ static async Task CheckGeminiErrorsSafetyAndNoRetries()
             });
         }));
 
-        var advisor = new GeminiHeliumAdvisor(new LocalSettings(), http, () => secret);
+        var advisor = new GeminiHeliumAdvisor(new LocalSettings().ToGeminiOptions(), http, () => secret);
         var ex = await ExpectAndReturn<InvalidOperationException>(() => advisor.AskAsync("Test", null, null));
         Require(attempts == 1, $"HTTP {(int)statusCode} için otomatik yeniden deneme yapılmamalıdır (deneme={attempts}).");
         Require(ex.Message.Contains(expectedFragment, StringComparison.OrdinalIgnoreCase),
@@ -459,7 +463,7 @@ static async Task CheckGeminiErrorsSafetyAndNoRetries()
             return Task.FromResult(Json(payload));
         }));
 
-        var advisor = new GeminiHeliumAdvisor(new LocalSettings(), http, () => secret);
+        var advisor = new GeminiHeliumAdvisor(new LocalSettings().ToGeminiOptions(), http, () => secret);
         var ex = await ExpectAndReturn<InvalidDataException>(() => advisor.AskAsync("Test", null, null));
         Require(attempts == 1, "Bozuk veya engellenmiş yanıtta yeniden deneme yapılmamalıdır.");
         Require(!ex.Message.Contains(secret, StringComparison.Ordinal), "Ayrıştırma hatasında API anahtarı sızdı!");
@@ -482,7 +486,7 @@ static async Task CheckGeminiCancellationAndTimeout()
                 : GeminiAnswer("Hazır."));
         }));
         var advisor = new GeminiHeliumAdvisor(
-            new LocalSettings { GeminiTimeoutSeconds = scenario == 0 ? 10 : 1 },
+            new LocalSettings { GeminiTimeoutSeconds = scenario == 0 ? 10 : 1 }.ToGeminiOptions(),
             http,
             () => "TEST_CANCEL_KEY");
         var requestTask = advisor.AskAsync("Yavaş istek", null, null, cancel.Token);
@@ -732,15 +736,22 @@ static Task CheckWhisperConfigBackendsIntegrityAndMetrics()
     Require(!defaults.WhisperCarryInitialPrompt, "Varsayılan WhisperCarryInitialPrompt false olmalıdır.");
     Require(!defaults.ReviewTranscriptionBeforeSend, "Varsayılan ReviewTranscriptionBeforeSend false olmalıdır.");
 
-    // 1. Default CLI arguments: CPU-only (-ng), Turkish (-l tr), no prompt, no VAD
-    var builtDefault = SpeechServices.BuildWhisperArguments(defaults, "sample.wav", "out_prefix");
+    // 1. Default CLI arguments: CPU-only (-ng), Turkish (-l tr), bounded domain prompt by default, no VAD;
+    // disabling WhisperUseDomainVocabulary omits --prompt when WhisperPrompt is empty.
+    var builtDefault = SpeechServices.BuildWhisperArguments(defaults.ToSpeechSettings(), "sample.wav", "out_prefix");
     Require(builtDefault.CpuOnlyMode && builtDefault.Arguments.Contains("-ng"), "CPU-only -ng bayrağı eksik.");
     Require(HasPair(builtDefault.Arguments, "-l", "tr"), "Türkçe -l tr eksik.");
     Require(HasPair(builtDefault.Arguments, "-t", "6"), "Varsayılan 6 iş parçacığı eksik.");
     Require(HasPair(builtDefault.Arguments, "-bs", "5") && HasPair(builtDefault.Arguments, "-bo", "5"), "Varsayılan beam/best-of eksik.");
     Require(HasPair(builtDefault.Arguments, "-nth", "0.60"), "Varsayılan no-speech-thold eksik.");
-    Require(!builtDefault.Arguments.Contains("--prompt"), "Boş prompt ile --prompt eklenmemeli.");
+    Require(builtDefault.PromptApplied && builtDefault.UsedDomainVocabulary && builtDefault.Arguments.Contains("--prompt"),
+        "Varsayılan Türkçe Bannerlord alan sözlüğü --prompt ile eklenmelidir.");
     Require(!builtDefault.Arguments.Contains("--vad"), "Varsayılan olarak --vad eklenmemeli.");
+
+    var noVocabSettings = defaults.ToSpeechSettings();
+    noVocabSettings.WhisperUseDomainVocabulary = false;
+    var builtNoPrompt = SpeechServices.BuildWhisperArguments(noVocabSettings, "sample.wav", "out_prefix");
+    Require(!builtNoPrompt.Arguments.Contains("--prompt"), "Alan sözlüğü kapalı ve prompt boşken --prompt eklenmemeli.");
 
     // 2. Prompt + missing VAD model graceful fallback
     var custom = new LocalSettings
@@ -751,7 +762,7 @@ static Task CheckWhisperConfigBackendsIntegrityAndMetrics()
         WhisperEnableVad = true,
         WhisperVadModel = "models/nonexistent_silero_vad.bin"
     };
-    var builtMissingVad = SpeechServices.BuildWhisperArguments(custom, "sample.wav", "out_prefix");
+    var builtMissingVad = SpeechServices.BuildWhisperArguments(custom.ToSpeechSettings(), "sample.wav", "out_prefix");
     Require(builtMissingVad.Arguments.Any(a => a.EndsWith("ggml-large-v3-turbo-q5_0.bin", StringComparison.OrdinalIgnoreCase)),
         "Aday model yolu argümana yansımadı.");
     Require(HasPair(builtMissingVad.Arguments, "--prompt", WhisperModelCatalog.ShortTurkishDomainPrompt), "Domain prompt eklenmedi.");
@@ -764,7 +775,7 @@ static Task CheckWhisperConfigBackendsIntegrityAndMetrics()
     using var fakeVad = new TemporaryFile("vad", ".bin");
     File.WriteAllBytes(fakeVad.Path, [1, 2, 3, 4]);
     custom.WhisperVadModel = fakeVad.Path;
-    var builtWithVad = SpeechServices.BuildWhisperArguments(custom, "sample.wav", "out_prefix");
+    var builtWithVad = SpeechServices.BuildWhisperArguments(custom.ToSpeechSettings(), "sample.wav", "out_prefix");
     Require(builtWithVad.VadApplied && builtWithVad.Arguments.Contains("--vad") &&
             HasPair(builtWithVad.Arguments, "-vm", fakeVad.Path) &&
             HasPair(builtWithVad.Arguments, "-vt", "0.50") &&
@@ -953,7 +964,7 @@ static async Task RunSpeechBenchmarkCliAsync(string[] cliArgs)
     }
 
     var suite = SpeechBenchmarkRunner.BuildDefaultComparisonSuite(projectDir, vadModel, includeGpu);
-    var results = await SpeechBenchmarkRunner.RunAsync(settings, wavPath, suite, reference);
+    var results = await SpeechBenchmarkRunner.RunAsync(settings.ToSpeechSettings(), wavPath, suite, reference);
 
     foreach (var r in results)
     {
@@ -982,7 +993,7 @@ static async Task RunOptInGeminiLiveSmokeTestAsync()
 {
     Console.WriteLine("=== İsteğe Bağlı Canlı Gemini Helium Duman Testi (1 API isteği harcar) ===");
     var settings = new LocalSettings();
-    var advisor = new GeminiHeliumAdvisor(settings);
+    var advisor = new GeminiHeliumAdvisor(settings.ToGeminiOptions());
     await advisor.CheckAsync();
 
     Console.WriteLine($"Model={settings.GeminiModel} | ThinkingLevel={settings.GeminiThinkingLevel} | MaxOutputTokens={settings.GeminiMaxOutputTokens} | Timeout={settings.GeminiTimeoutSeconds}s");
@@ -1034,9 +1045,179 @@ static async Task<T> ExpectAndReturn<T>(Func<Task> action) where T : Exception
     throw new InvalidOperationException($"Beklenen hata oluşmadı: {typeof(T).Name}");
 }
 
+static async Task CheckBannerlordWhisperVocabularyAndFallback()
+{
+    // 1. Default Turkish Bannerlord domain vocabulary activates automatically when WhisperPrompt is empty.
+    var hugeDynamicTerms = Enumerable.Range(1, 1600).Select(i => $"Birlik_{i}").ToArray();
+    var vocab = new BannerlordTurkishVocabularyProvider(dynamicDomainTerms: hugeDynamicTerms);
+    var prompt = vocab.BuildInitialPrompt(SpeechServices.MaxWhisperPromptLength);
+
+    Require(prompt.Length > 0 && prompt.Length <= SpeechServices.MaxWhisperPromptLength,
+        $"Domain prompt must stay within {SpeechServices.MaxWhisperPromptLength} chars, got {prompt.Length}.");
+    Require(prompt.Contains("Vlandiya", StringComparison.Ordinal) &&
+            prompt.Contains("İmparatorluk", StringComparison.Ordinal) &&
+            prompt.Contains("eşkıya", StringComparison.Ordinal) &&
+            prompt.Contains("öncü", StringComparison.Ordinal) &&
+            prompt.Contains("yükseltme", StringComparison.Ordinal),
+        "Core Turkish Bannerlord terminology or UTF-8 characters missing from prompt.");
+    Require(!prompt.Contains("Birlik_50", StringComparison.Ordinal) && !prompt.Contains("Birlik_1583", StringComparison.Ordinal),
+        "Full 1,583-troop catalog must NEVER leak into Whisper initial prompt.");
+
+    var settings = new SpeechSettings { WhisperPrompt = "", WhisperLanguage = "tr" };
+    var built = SpeechServices.BuildWhisperArguments(settings, "in.wav", "out", vocabularyProvider: vocab);
+    Require(built.PromptApplied && built.UsedDomainVocabulary && built.EffectivePrompt == prompt,
+        "Default empty WhisperPrompt must automatically apply bounded Bannerlord domain vocabulary.");
+    Require(built.Arguments.Contains("-l") && built.Arguments[built.Arguments.ToList().IndexOf("-l") + 1] == "tr",
+        "Turkish language flag (-l tr) must be set explicitly.");
+    Require(built.Arguments.Contains("--prompt") && built.Arguments.Contains(prompt),
+        "Whisper arguments must include --prompt with bounded Turkish Bannerlord vocabulary.");
+
+    // 2. Fake process runner verifying unsupported --prompt safe fallback + raw transcript preservation.
+    var tempDir = Path.Combine(Path.GetTempPath(), "calradia-speech-test-" + Guid.NewGuid().ToString("N")[..8]);
+    Directory.CreateDirectory(tempDir);
+    try
+    {
+        var fakeExe = Path.Combine(tempDir, "whisper-cli.exe");
+        var fakeModel = Path.Combine(tempDir, "ggml-small.bin");
+        var fakeWav = Path.Combine(tempDir, "sample.wav");
+        File.WriteAllText(fakeExe, "fake");
+        File.WriteAllText(fakeModel, "fake");
+        File.WriteAllText(fakeWav, "fake");
+
+        var runner = new FakeWhisperFallbackRunner();
+        var runSettings = new SpeechSettings
+        {
+            BaseDirectory = tempDir,
+            WhisperExe = fakeExe,
+            WhisperModel = fakeModel,
+            WhisperPrompt = ""
+        };
+        var speech = new SpeechServices(runSettings, vocab, runner);
+        var rawTranscript = await speech.TranscribeAsync(fakeWav);
+
+        Require(runner.Invocations.Count == 2, $"Expected 2 invocations (prompt rejected -> safe fallback), got {runner.Invocations.Count}.");
+        Require(runner.Invocations[0].Contains("--prompt"), "First attempt should include --prompt.");
+        Require(!runner.Invocations[1].Contains("--prompt"), "Fallback attempt must omit --prompt.");
+        Require(!string.IsNullOrWhiteSpace(speech.LastPromptFallbackNote), "Fallback note must be recorded.");
+        // Raw transcript MUST NOT be silently autocorrected ("valandiya" and "eşkiya" preserved verbatim!).
+        Require(rawTranscript == "valandiya öncüsü / eşkiya hangi birliklere yükseltilebilir?",
+            $"Raw transcript must be preserved unmodified, got '{rawTranscript}'.");
+    }
+    finally
+    {
+        try { Directory.Delete(tempDir, recursive: true); } catch { }
+    }
+}
+
 static void Require(bool condition, string message)
 {
     if (!condition) throw new InvalidOperationException(message);
+}
+
+static Task CheckV050SpeechDiagnosticsAndWhisperJsonParsing()
+{
+    // 1. PcmSpeechDetector start-truncation, end-truncation, quiet recording, and severe clipping checks
+    var startTrunc = new PcmSpeechDetector();
+    var buf1 = new byte[16000 * 2]; // 1s
+    for (var i = 0; i < 8000; i++) BinaryPrimitives.WriteInt16LittleEndian(buf1.AsSpan(i * 2), 4000);
+    startTrunc.Add(buf1);
+    Require(startTrunc.IsLikelyStartTruncated && !startTrunc.IsLikelyEndTruncated,
+        "Speech beginning immediately at sample 0 must be flagged IsLikelyStartTruncated.");
+
+    var endTrunc = new PcmSpeechDetector();
+    var buf2 = new byte[16000 * 2];
+    for (var i = 8000; i < 16000; i++) BinaryPrimitives.WriteInt16LittleEndian(buf2.AsSpan(i * 2), 4000);
+    endTrunc.Add(buf2);
+    Require(!endTrunc.IsLikelyStartTruncated && endTrunc.IsLikelyEndTruncated,
+        "Speech ending at final sample must be flagged IsLikelyEndTruncated.");
+
+    var clipped = new PcmSpeechDetector();
+    var buf3 = new byte[16000 * 2];
+    for (var i = 2000; i < 12000; i++) BinaryPrimitives.WriteInt16LittleEndian(buf3.AsSpan(i * 2), short.MaxValue);
+    clipped.Add(buf3);
+    Require(clipped.IsSeverelyClipped && clipped.ClippingPercentage > 1.5,
+        "Hard-clipped PCM must be flagged IsSeverelyClipped.");
+
+    var quiet = new PcmSpeechDetector();
+    var buf4 = new byte[16000 * 2];
+    for (var i = 2000; i < 12000; i++) BinaryPrimitives.WriteInt16LittleEndian(buf4.AsSpan(i * 2), 250);
+    quiet.Add(buf4);
+    Require(quiet.IsQuietRecording && !quiet.IsSeverelyClipped,
+        "Very low-amplitude audible speech must be flagged IsQuietRecording.");
+
+    // 2. Whisper -ojf full JSON parsing (token probabilities + no_speech_prob + low-confidence token count)
+    const string sampleOjf = """
+    {
+      "transcription": [
+        {
+          "text": " Legeda şeyhini salalım mı?",
+          "no_speech_prob": 0.08,
+          "tokens": [
+            { "text": " Leg", "p": 0.41 },
+            { "text": "eda", "p": 0.38 },
+            { "text": " şeyhini", "p": 0.44 },
+            { "text": " salalım", "p": 0.52 },
+            { "text": " mı?", "p": 0.89 },
+            { "text": "[_BEG_]", "p": 0.99 }
+          ]
+        }
+      ]
+    }
+    """;
+
+    var parsed = SpeechServices.ParseWhisperJsonFull(sampleOjf);
+    Require(parsed is not null, "Valid -ojf JSON must parse cleanly.");
+    Require(parsed!.RawTranscript == "Legeda şeyhini salalım mı?", $"Transcript mismatch: '{parsed.RawTranscript}'");
+    Require(parsed.UsedJsonOutput && parsed.SegmentCount == 1, "Expected UsedJsonOutput=true and SegmentCount=1.");
+    Require(parsed.AverageTokenProbability.HasValue && parsed.AverageTokenProbability.Value > 0.40 && parsed.AverageTokenProbability.Value < 0.65,
+        $"Unexpected avg token prob: {parsed.AverageTokenProbability}");
+    Require(parsed.MinTokenProbability.HasValue && parsed.MinTokenProbability.Value <= 0.40,
+        $"Unexpected min token prob: {parsed.MinTokenProbability}");
+    Require(parsed.NoSpeechProbability.HasValue && Math.Abs(parsed.NoSpeechProbability.Value - 0.08) < 0.001,
+        $"NoSpeechProbability mismatch: {parsed.NoSpeechProbability}");
+
+    // Malformed JSON never throws
+    var bad = SpeechServices.ParseWhisperJsonFull("{broken json");
+    Require(bad is null, "Malformed JSON must degrade safely to null.");
+
+    // 3. Targeted second-pass prompt is bounded <= 400 chars and includes candidates
+    var secondPassPrompt = BannerlordTurkishVocabularyProvider.BuildTargetedSecondPassPrompt(
+        ["Lageta", "Poros", "Vlandiya Öncüsü", "Eşkıya"],
+        maxLength: 400);
+    Require(secondPassPrompt.Length <= 400 &&
+            secondPassPrompt.Contains("Lageta", StringComparison.Ordinal) &&
+            secondPassPrompt.Contains("Poros", StringComparison.Ordinal),
+        "Targeted second-pass prompt must be bounded and contain candidate terms.");
+
+    return Task.CompletedTask;
+}
+
+sealed class FakeWhisperFallbackRunner : ISpeechProcessRunner
+{
+    public List<IReadOnlyList<string>> Invocations { get; } = new();
+
+    public Task<ProcessRunResult> RunAsync(ProcessStartInfo start, string? stdin = null, CancellationToken cancellationToken = default)
+    {
+        var args = start.ArgumentList.ToArray();
+        Invocations.Add(args);
+
+        if (args.Contains("--prompt"))
+        {
+            throw new SpeechProcessException(
+                "Whisper başarısız",
+                exitCode: 1,
+                elapsedMilliseconds: 15,
+                stderrSummary: "error: unknown argument: --prompt");
+        }
+
+        var ofIndex = Array.IndexOf(args, "-of");
+        if (ofIndex >= 0 && ofIndex + 1 < args.Length)
+        {
+            File.WriteAllText(args[ofIndex + 1] + ".txt", "valandiya öncüsü / eşkiya hangi birliklere yükseltilebilir?", Encoding.UTF8);
+        }
+
+        return Task.FromResult(new ProcessRunResult(0, 22, string.Empty));
+    }
 }
 
 sealed class StubHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
