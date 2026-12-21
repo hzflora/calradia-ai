@@ -14,6 +14,7 @@ public sealed record AdvisorModelRoutingOptions
     public ModelRateLimitBudget FlashLiteBudget { get; init; } = ModelRateLimitBudget.CreateDefaultFlashLiteBudget();
     public bool AllowFallback { get; init; } = true;
     public bool UseMinimalThinkingOnSimpleGemmaFallback { get; init; } = true;
+    public GemmaThinkingPolicy GemmaThinkingPolicy { get; init; } = GemmaThinkingPolicy.AutoMinimalDefault;
 }
 
 /// <summary>
@@ -176,6 +177,9 @@ public sealed class AdvisorModelRouter : IMultiModelAdvisorProvider, IDisposable
             previousIntent = _lastTurnIntent;
         }
 
+        var totalSw = Stopwatch.StartNew();
+        var ctxSw = Stopwatch.StartNew();
+
         // Classify FIRST so prompt construction and history selection are strictly minimized for the intent!
         var classification = AdvisorIntentClassifier.Classify(
             trimmed,
@@ -186,26 +190,39 @@ public sealed class AdvisorModelRouter : IMultiModelAdvisorProvider, IDisposable
         var promptResult = AdvisorPromptBuilder.BuildForIntent(context, classification, hasScreenshot);
         var historySnapshot = BuildBoundedHistoryForIntent(rawHistorySnapshot, classification, promptResult.Breakdown?.ContextProfile);
         var contextDiagnostics = BuildContextSizeDiagnostics(promptResult, historySnapshot, trimmed);
+        ctxSw.Stop();
 
         var mode = _routingMode;
         var (primary, alternate, routingReason, primaryIsStrategic) = SelectRoute(mode, classification, hasScreenshot);
+        var primaryThinkingOverride = ResolvePrimaryThinkingOverride(primary, classification, hasScreenshot);
 
         // Attempt 1: Selected primary provider.
         try
         {
-            var primaryResult = await InvokeWithBudgetAsync(
+            var (primaryResult, queueWaitMs, providerMs) = await InvokeWithBudgetAsync(
                 provider: primary,
                 systemPrompt: promptResult.SystemPrompt,
                 historySnapshot: historySnapshot,
                 currentQuestion: trimmed,
                 screenshot: screenshot,
-                thinkingOverride: null,
+                thinkingOverride: primaryThinkingOverride,
                 maxOutputTokensOverride: null,
                 isFallbackInvocation: false,
                 contextSizeDiagnostics: contextDiagnostics,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
+            totalSw.Stop();
             CommitTurnToHistory(sessionPartitionKey, trimmed, primaryResult, classification);
+
+            var latency = new AdvisorLatencyTelemetry(
+                ContextBuildMilliseconds: ctxSw.ElapsedMilliseconds,
+                QueueWaitMilliseconds: queueWaitMs,
+                ProviderRequestMilliseconds: providerMs,
+                TotalElapsedMilliseconds: totalSw.ElapsedMilliseconds,
+                PromptTokens: primaryResult.Usage?.PromptTokenCount,
+                OutputTokens: primaryResult.Usage?.CandidatesTokenCount,
+                ThinkingTokens: primaryResult.Usage?.ThoughtsTokenCount,
+                UsedFallback: false);
 
             return new AdvisorExecutionResult(
                 Answer: primaryResult.AnswerText,
@@ -221,7 +238,8 @@ public sealed class AdvisorModelRouter : IMultiModelAdvisorProvider, IDisposable
                 Usage: primaryResult.Usage,
                 IntentClassification: classification,
                 RoutingReason: routingReason,
-                ContextSizeDiagnostics: contextDiagnostics);
+                ContextSizeDiagnostics: contextDiagnostics,
+                LatencyTelemetry: latency);
         }
         catch (AdvisorProviderException ex) when (CanFallback(ex, alternate))
         {
@@ -230,9 +248,10 @@ public sealed class AdvisorModelRouter : IMultiModelAdvisorProvider, IDisposable
             var fallbackThinkingOverride = ResolveFallbackThinkingOverride(
                 alternateProvider: alternate!,
                 primaryWasStrategic: primaryIsStrategic,
-                classification: classification);
+                classification: classification,
+                hasScreenshot: hasScreenshot);
 
-            var fallbackResult = await InvokeWithBudgetAsync(
+            var (fallbackResult, queueWaitMs, providerMs) = await InvokeWithBudgetAsync(
                 provider: alternate!,
                 systemPrompt: promptResult.SystemPrompt,
                 historySnapshot: historySnapshot,
@@ -244,7 +263,18 @@ public sealed class AdvisorModelRouter : IMultiModelAdvisorProvider, IDisposable
                 contextSizeDiagnostics: contextDiagnostics,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
+            totalSw.Stop();
             CommitTurnToHistory(sessionPartitionKey, trimmed, fallbackResult, classification);
+
+            var latency = new AdvisorLatencyTelemetry(
+                ContextBuildMilliseconds: ctxSw.ElapsedMilliseconds,
+                QueueWaitMilliseconds: queueWaitMs,
+                ProviderRequestMilliseconds: providerMs,
+                TotalElapsedMilliseconds: totalSw.ElapsedMilliseconds,
+                PromptTokens: fallbackResult.Usage?.PromptTokenCount,
+                OutputTokens: fallbackResult.Usage?.CandidatesTokenCount,
+                ThinkingTokens: fallbackResult.Usage?.ThoughtsTokenCount,
+                UsedFallback: true);
 
             return new AdvisorExecutionResult(
                 Answer: fallbackResult.AnswerText,
@@ -260,7 +290,8 @@ public sealed class AdvisorModelRouter : IMultiModelAdvisorProvider, IDisposable
                 Usage: fallbackResult.Usage,
                 IntentClassification: classification,
                 RoutingReason: $"{routingReason} -> Bounded capacity fallback to {alternate.ModelId}.",
-                ContextSizeDiagnostics: contextDiagnostics);
+                ContextSizeDiagnostics: contextDiagnostics,
+                LatencyTelemetry: latency);
         }
     }
 
@@ -324,21 +355,47 @@ public sealed class AdvisorModelRouter : IMultiModelAdvisorProvider, IDisposable
         return ex.IsRetryableCapacityError;
     }
 
+    private string? ResolvePrimaryThinkingOverride(
+        IModelInvocationProvider primaryProvider,
+        AdvisorIntentClassification classification,
+        bool hasScreenshot)
+    {
+        if (!string.Equals(primaryProvider.ModelId, _gemmaProvider.ModelId, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        // Gemma MINIMAL by default; HIGH strictly reserved for complex battlefield tactics, kingdom wars, and multi-factor sieges.
+        var useHigh = AdvisorIntentClassifier.ShouldUseHighGemmaThinking(
+            classification,
+            _options.GemmaThinkingPolicy,
+            hasScreenshot);
+
+        return useHigh
+            ? Gemma26BOptions.DefaultStrategicThinkingLevel
+            : Gemma26BOptions.DefaultMinimalThinkingLevel;
+    }
+
     private string? ResolveFallbackThinkingOverride(
         IModelInvocationProvider alternateProvider,
         bool primaryWasStrategic,
-        AdvisorIntentClassification classification)
+        AdvisorIntentClassification classification,
+        bool hasScreenshot)
     {
-        // When Flash-Lite falls back to Gemma 4 26B for a simple query, use MINIMAL thinking to keep latency and TPM low.
-        if (!primaryWasStrategic &&
-            _options.UseMinimalThinkingOnSimpleGemmaFallback &&
-            string.Equals(alternateProvider.ModelId, _gemmaProvider.ModelId, StringComparison.OrdinalIgnoreCase) &&
-            classification.ConversationComplexity == AdvisorConversationComplexity.Low)
+        if (!string.Equals(alternateProvider.ModelId, _gemmaProvider.ModelId, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        // When Flash-Lite falls back to Gemma 4 26B for a simple query, always use MINIMAL thinking.
+        if (!primaryWasStrategic && _options.UseMinimalThinkingOnSimpleGemmaFallback)
         {
             return Gemma26BOptions.FallbackSimpleThinkingLevel;
         }
 
-        return null;
+        return AdvisorIntentClassifier.ShouldUseHighGemmaThinking(classification, _options.GemmaThinkingPolicy, hasScreenshot)
+            ? Gemma26BOptions.DefaultStrategicThinkingLevel
+            : Gemma26BOptions.DefaultMinimalThinkingLevel;
     }
 
     private static IReadOnlyList<AdvisorConversationTurn> BuildBoundedHistoryForIntent(
@@ -358,9 +415,12 @@ public sealed class AdvisorModelRouter : IMultiModelAdvisorProvider, IDisposable
             return Array.Empty<AdvisorConversationTurn>();
         }
 
-        // Simple single-fact lookups keep at most the most recent turn (2 messages) with compact bounds.
+        // Simple single-fact / factual list lookups keep at most the most recent turn (2 messages) with compact bounds.
         var maxMessages = string.Equals(contextProfile, "TroopUpgradeMinimal", StringComparison.Ordinal) ||
-                          string.Equals(contextProfile, "LiveFactMinimal", StringComparison.Ordinal)
+                          string.Equals(contextProfile, "LiveFactMinimal", StringComparison.Ordinal) ||
+                          string.Equals(contextProfile, "PartyUpgradeMinimal", StringComparison.Ordinal) ||
+                          string.Equals(contextProfile, "PrisonerRecruitmentMinimal", StringComparison.Ordinal) ||
+                          string.Equals(contextProfile, "BattleFactMinimal", StringComparison.Ordinal)
             ? 2
             : MaxHistoryTurns * 2;
 
@@ -402,6 +462,9 @@ public sealed class AdvisorModelRouter : IMultiModelAdvisorProvider, IDisposable
         var gameDataChars = breakdown?.GameDataChars ?? 0;
         var settleChars = breakdown?.SettlementChars ?? 0;
         var kingdomChars = breakdown?.KingdomChars ?? 0;
+        var partyUpgradeChars = breakdown?.PartyUpgradeChars ?? 0;
+        var prisonerRecruitChars = breakdown?.PrisonerRecruitmentChars ?? 0;
+        var battleChars = breakdown?.BattleChars ?? 0;
         var questionChars = currentQuestion?.Length ?? 0;
         var totalEstimated = promptResult.SystemPrompt.Length + historyChars + questionChars;
 
@@ -417,10 +480,13 @@ public sealed class AdvisorModelRouter : IMultiModelAdvisorProvider, IDisposable
             TotalEstimatedPromptChars: totalEstimated,
             HistoryTurnCount: history.Count / 2,
             IsLocalSizeEstimate: true,
-            KingdomChars: kingdomChars);
+            KingdomChars: kingdomChars,
+            PartyUpgradeChars: partyUpgradeChars,
+            PrisonerRecruitmentChars: prisonerRecruitChars,
+            BattleChars: battleChars);
     }
 
-    private async Task<ModelInvocationResult> InvokeWithBudgetAsync(
+    private async Task<(ModelInvocationResult Result, long QueueWaitMs, long ProviderRequestMs)> InvokeWithBudgetAsync(
         IModelInvocationProvider provider,
         string systemPrompt,
         IReadOnlyList<AdvisorConversationTurn> historySnapshot,
@@ -444,13 +510,15 @@ public sealed class AdvisorModelRouter : IMultiModelAdvisorProvider, IDisposable
             screenshot is { Length: > 0 },
             maxOutputTokens);
 
-        var sw = Stopwatch.StartNew();
+        var queueSw = Stopwatch.StartNew();
         using var permit = await _usageTracker.AcquirePermitAsync(
             provider.ModelId,
             provider.DisplayLabelTr,
             estimatedTokens,
             cancellationToken).ConfigureAwait(false);
+        queueSw.Stop();
 
+        var sw = Stopwatch.StartNew();
         try
         {
             var request = new ModelInvocationRequest(
@@ -463,17 +531,18 @@ public sealed class AdvisorModelRouter : IMultiModelAdvisorProvider, IDisposable
 
             var result = await provider.GenerateAsync(request, cancellationToken).ConfigureAwait(false);
             sw.Stop();
+            var providerElapsed = result.ElapsedMilliseconds > 0 ? result.ElapsedMilliseconds : sw.ElapsedMilliseconds;
 
             _usageTracker.RecordSuccess(
                 provider.ModelId,
                 provider.DisplayLabelTr,
                 result.Usage,
                 estimatedTokens,
-                result.ElapsedMilliseconds > 0 ? result.ElapsedMilliseconds : sw.ElapsedMilliseconds,
+                providerElapsed,
                 isFallbackInvocation,
                 contextSizeDiagnostics);
 
-            return result;
+            return (result, queueSw.ElapsedMilliseconds, providerElapsed);
         }
         catch (AdvisorProviderException ex)
         {

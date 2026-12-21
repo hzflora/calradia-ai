@@ -23,6 +23,170 @@ public static class AdvisorIntentClassifier
         @"(?:/|\\|\bveya\b|\bya da\b|\bvs\.?\b|\bile\b.*\bkarşılaştır|\bve\b.*\bkarşılaştır)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static readonly string[] PartyUpgradeAvailabilityPhrases =
+    [
+        "yükseltmeye hazır",
+        "yukseltmeye hazir",
+        "terfiye hazır",
+        "terfiye hazir",
+        "yükseltebilirim",
+        "yukseltebilirim",
+        "yükseltebileceğim",
+        "yukseltebilecegim",
+        "terfi ettirebilirim",
+        "yükseltme seçeneklerim",
+        "yukseltme seceneklerim",
+        "yükseltme önceli",
+        "yukseltme onceli",
+        "yükseltmeye öncelik",
+        "yukseltmeye oncelik"
+    ];
+
+    private static readonly string[] PrisonerRecruitmentPhrases =
+    [
+        "esirlerim",
+        "esirlerden",
+        "esirleri",
+        "esirler",
+        "esir ",
+        "tutsağım",
+        "tutsaklar",
+        "tutsak "
+    ];
+
+    private static readonly string[] PrisonerRecruitActionPhrases =
+    [
+        "katabilirim",
+        "katılabilir",
+        "katilabilir",
+        "katılmaya hazır",
+        "katilmaya hazir",
+        "alabilirim",
+        "alınabilir",
+        "alinabilir",
+        "almalıyım",
+        "almaliyim",
+        "katmalıyım",
+        "katmaliyim",
+        "bekletmeliyim",
+        "hangi askerler var",
+        "hangileri hazır",
+        "hangileri hazir"
+    ];
+
+    private static readonly string[] BattleContextPhrases =
+    [
+        "içinde bulunduğum savaş",
+        "icinde bulundugum savas",
+        "bu savaşı",
+        "bu savasi",
+        "bu savaşta",
+        "bu savasta",
+        "savaşı nasıl kazan",
+        "savasi nasil kazan",
+        "savaş meydan",
+        "savas meydan",
+        "muharebe",
+        "düşman ordusu",
+        "dusman ordusu",
+        "düşman tarafında",
+        "dusman tarafinda",
+        "düşmanın süvari",
+        "dusmanin suvari",
+        "düşman süvari",
+        "dusman suvari",
+        "süvarilerini nasıl durdur",
+        "suvarilerini nasil durdur",
+        "süvarisini nasıl",
+        "suvarisini nasil",
+        "okçularımı nereye",
+        "okcularimi nereye",
+        "piyadelerimi nereye",
+        "piyadelerimi hangi formasyon",
+        "formasyonda tutmalıyım",
+        "formasyonda tutmaliyim",
+        "savaştaki kayıplar",
+        "savastaki kayiplar",
+        "kayıplarımız",
+        "kayiplarimiz",
+        "düşman takviye",
+        "dusman takviye",
+        "takviyeleri ne durumda",
+        "konuşlanmış",
+        "konuslanmis",
+        "sahada kaç",
+        "sahada kac",
+        "kaç askeri kaldı",
+        "kac askeri kaldi",
+        "düşman atlı",
+        "dusman atli",
+        "hücum mu",
+        "hucum mu",
+        "savunmada mı",
+        "savunmada mi"
+    ];
+
+    private static readonly string[] BattleStrategicPhrases =
+    [
+        "nasıl kazanırım",
+        "nasil kazanirim",
+        "nasıl kazanabiliriz",
+        "nasil kazanabiliriz",
+        "savaşı nasıl kazan",
+        "savasi nasil kazan",
+        "nasıl durdur",
+        "nasil durdur",
+        "etkisiz hale",
+        "nereye yerleştir",
+        "nereye yerlestir",
+        "pozisyon almalıyım",
+        "pozisyon almaliyim",
+        "hücum mu",
+        "hucum mu",
+        "savunmada mı",
+        "savunmada mi",
+        "hangi formasyon",
+        "en güçlü taraf",
+        "en guclu taraf",
+        "en güçlü birlik",
+        "en guclu birlik",
+        "taktik",
+        "strateji",
+        "nasıl yen",
+        "nasil yen",
+        "kanat",
+        "saldırı planı",
+        "savunma planı"
+    ];
+
+    private static readonly string[] StrategicPrioritizationPhrases =
+    [
+        "öncelik",
+        "oncelik",
+        "önceliğ",
+        "oncelig",
+        "güçlendirmek için",
+        "guclendirmek icin",
+        "güçlendir",
+        "guclendir",
+        "daha dengeli",
+        "dengeli olur",
+        "dengelemek için",
+        "dengelemek icin",
+        "kompozisyonumu",
+        "kompozisyonunu",
+        "nasıl geliştirmeliyim",
+        "nasil gelistirmeliyim",
+        "bekletmeliyim",
+        "tercih etmeliyim",
+        "seçmeliyim",
+        "secmeliyim",
+        "almalıyım",
+        "almaliyim",
+        "yükseltmeliyim",
+        "yukseltmeliyim"
+    ];
+
     private static readonly string[] KingdomWarDecisionPhrases =
     [
         "savaş açmalı",
@@ -131,8 +295,10 @@ public static class AdvisorIntentClassifier
         "strateji",
         "taktik",
         "tavsiye",
-        "öneri",
-        "oneri",
+        " öneri",
+        " oneri",
+        "önerin",
+        "onerin",
         "önerir",
         "onerir",
         "ne yapmalıyım",
@@ -308,6 +474,8 @@ public static class AdvisorIntentClassifier
         "mekanigi",
         "kuralı",
         "kurali",
+        "kalkan duvarı",
+        "kalkan duvari",
         "kuşatma kulesi",
         "kusatma kulesi",
         "koçbaşı",
@@ -388,18 +556,24 @@ public static class AdvisorIntentClassifier
                 ContainsMultipleEntities: false,
                 ContainsAmbiguousEntities: false,
                 RequiresStrategicRecommendation: false,
-                ConversationComplexity: hasScreenshot ? AdvisorConversationComplexity.High : AdvisorConversationComplexity.Medium,
+                ConversationComplexity: hasScreenshot ? AdvisorConversationComplexity.High : AdvisorConversationComplexity.Low,
                 ClassificationConfidence: 0.25,
-                RoutingReason: "Empty or unrecognized question; defaulting to strategic model.");
+                RoutingReason: "Empty or unrecognized question; defaulting to fast advisor unless visual context exists.",
+                EntityCount: 0,
+                IsContextualFollowUp: false,
+                RequiredDataSources: hasScreenshot ? "Screenshot" : "None");
         }
 
         var normalized = NormalizeForMatch(raw);
         var wordCount = CountWords(normalized);
 
-        // Inspect deterministic context signals already retrieved by CalradiaAI.Web / GameData / Settlement / Kingdom services.
+        // Inspect deterministic context signals already retrieved by CalradiaAI.Web / GameData / Settlement / Kingdom / V8 services.
         var gameData = context?.GameData;
         var settlement = context?.Settlement;
         var kingdom = context?.Kingdom;
+        var partyUpgrades = context?.PartyUpgrades;
+        var prisonerRecruitment = context?.PrisonerRecruitment;
+        var battle = context?.Battle;
         var hasActiveCampaign = context?.Campaign?.HasActiveCampaign == true;
 
         var hasMatchedTroops = gameData is { MatchedTroops.Count: > 0 };
@@ -420,6 +594,9 @@ public static class AdvisorIntentClassifier
 
         var distinctResolvedTroopCount = gameData?.MatchedTroops.Count ?? 0;
         var entityResolutionCount = gameData?.EntityResolutions?.Count ?? 0;
+        var entityCount = Math.Max(distinctResolvedTroopCount, entityResolutionCount) +
+                          (settlement is { CanonicalSettlementId: not null } ? 1 : 0) +
+                          (kingdom is { TargetKingdom: not null } ? 1 : 0);
         var hasTreeWideKeyword = normalized.Contains("birlik ağac", StringComparison.Ordinal) ||
                                  normalized.Contains("birlik agac", StringComparison.Ordinal) ||
                                  normalized.Contains("tüm birlik", StringComparison.Ordinal) ||
@@ -436,8 +613,19 @@ public static class AdvisorIntentClassifier
         var mentionsKingdom = (kingdom?.HasKingdomIntent == true) || ContainsAny(normalized, KingdomTerms);
         var mentionsSiegeFeasibility = ContainsAny(normalized, SiegeFeasibilityPhrases);
         var mentionsStrategicRecommendation = ContainsAny(normalized, StrategicRecommendationPhrases);
+        var mentionsStrategicPrioritization = ContainsAny(normalized, StrategicPrioritizationPhrases);
         var mentionsArmyContext = ContainsAny(normalized, ArmyContextPhrases);
         var mentionsUpgradeIntent = ContainsAny(normalized, UpgradeIntentPhrases) || (gameData?.HasUpgradeIntent == true);
+        var mentionsPartyUpgradeAvailability = ContainsAny(normalized, PartyUpgradeAvailabilityPhrases) ||
+                                               (partyUpgrades?.HasPartyUpgradeIntent == true) ||
+                                               (mentionsArmyContext && mentionsUpgradeIntent && !hasTreeWideKeyword);
+        var mentionsPrisoner = ContainsAny(normalized, PrisonerRecruitmentPhrases) ||
+                               (prisonerRecruitment?.HasPrisonerRecruitmentIntent == true);
+        var mentionsPrisonerRecruitAction = ContainsAny(normalized, PrisonerRecruitActionPhrases);
+        var mentionsBattle = ContainsAny(normalized, BattleContextPhrases) ||
+                             (battle?.HasBattleIntent == true);
+        var mentionsBattleStrategy = ContainsAny(normalized, BattleStrategicPhrases) ||
+                                     (battle?.IsStrategicBattleQuestion == true);
         var mentionsDirectLiveFact = ContainsAny(normalized, DirectLiveFactPhrases);
         var mentionsSettlement = (settlement?.HasSettlementIntent == true) || ContainsAny(normalized, SettlementTerms);
         var mentionsGameMechanic = ContainsAny(normalized, GameMechanicPhrases);
@@ -446,8 +634,42 @@ public static class AdvisorIntentClassifier
         var isShortFollowUp = previousTurnIntent is not null &&
                               (mentionsSimpleFollowUp || (startsWithContextualFollowUp && wordCount <= 8));
 
+        // 0. Pure simple definition / terminology / mechanic question ALWAYS overrides prior strategic turn
+        // and any passive background telemetry sections (e.g., asking "Kalkan Duvarı nedir?" during an active battle -> Flash-Lite!).
+        var questionMentionsPartyUpgrade = ContainsAny(normalized, PartyUpgradeAvailabilityPhrases);
+        var questionMentionsPrisoner = ContainsAny(normalized, PrisonerRecruitmentPhrases);
+        var questionMentionsBattleStrategy = ContainsAny(normalized, BattleStrategicPhrases);
+        var questionMentionsKingdomWar = ContainsAny(normalized, KingdomWarDecisionPhrases);
+        if (mentionsGameMechanic &&
+            !questionMentionsKingdomWar &&
+            !mentionsSiegeFeasibility &&
+            !questionMentionsBattleStrategy &&
+            !mentionsArmyContext &&
+            !mentionsStrategicRecommendation &&
+            !mentionsStrategicPrioritization &&
+            !questionMentionsPartyUpgrade &&
+            !questionMentionsPrisoner &&
+            !mentionsUpgradeIntent &&
+            !hasScreenshot)
+        {
+            return new AdvisorIntentClassification(
+                IntentType: AdvisorIntentType.GameMechanic,
+                RequiresStaticGameData: false,
+                RequiresLiveCampaignData: false,
+                RequiresMultiSourceReasoning: false,
+                ContainsMultipleEntities: false,
+                ContainsAmbiguousEntities: false,
+                RequiresStrategicRecommendation: false,
+                ConversationComplexity: AdvisorConversationComplexity.Low,
+                ClassificationConfidence: 0.94,
+                RoutingReason: "Direct Bannerlord terminology or game-mechanic explanation routed to Flash-Lite.",
+                EntityCount: 0,
+                IsContextualFollowUp: false,
+                RequiredDataSources: "None");
+        }
+
         // 1. Simple formatting/summary follow-up stays fast even after a strategic turn.
-        if (previousTurnIntent is not null && mentionsSimpleFollowUp && wordCount <= 10 && !mentionsSiegeFeasibility && !mentionsStrategicRecommendation)
+        if (previousTurnIntent is not null && mentionsSimpleFollowUp && wordCount <= 10 && !mentionsSiegeFeasibility && !mentionsStrategicRecommendation && !mentionsBattleStrategy)
         {
             return new AdvisorIntentClassification(
                 IntentType: AdvisorIntentType.FollowUp,
@@ -458,13 +680,159 @@ public static class AdvisorIntentClassifier
                 ContainsAmbiguousEntities: false,
                 RequiresStrategicRecommendation: false,
                 ConversationComplexity: AdvisorConversationComplexity.Low,
-                ClassificationConfidence: 0.90,
-                RoutingReason: "Concise summary or reformat follow-up routed to fast advisor.");
+                ClassificationConfidence: 0.91,
+                RoutingReason: "Concise summary or reformat follow-up routed to Flash-Lite.",
+                EntityCount: entityCount,
+                IsContextualFollowUp: true,
+                RequiredDataSources: "History");
         }
 
-        // 1b. Contextual short follow-up after a strategic/complex turn (e.g. "Peki ya milisler?" after siege feasibility)
-        // must inherit strategic context before falling into a generic settlement-status lookup,
-        // unless it is a brand-new self-contained direct question.
+        // 2a. Live Battle Tactical Analysis vs Simple Battle Fact.
+        if (mentionsBattle || (battle is { IsActiveBattle: true } && mentionsBattleStrategy))
+        {
+            var isBattleFactOnly = !mentionsBattleStrategy &&
+                                   !mentionsStrategicRecommendation &&
+                                   !mentionsStrategicPrioritization &&
+                                   !hasScreenshot &&
+                                   (mentionsDirectLiveFact ||
+                                    normalized.Contains("kayıp", StringComparison.Ordinal) ||
+                                    normalized.Contains("kayip", StringComparison.Ordinal) ||
+                                    normalized.Contains("takviye", StringComparison.Ordinal) ||
+                                    normalized.Contains("konuşlan", StringComparison.Ordinal) ||
+                                    normalized.Contains("konuslan", StringComparison.Ordinal));
+
+            if (isBattleFactOnly)
+            {
+                return new AdvisorIntentClassification(
+                    IntentType: AdvisorIntentType.BattleTacticalAnalysis,
+                    RequiresStaticGameData: false,
+                    RequiresLiveCampaignData: true,
+                    RequiresMultiSourceReasoning: false,
+                    ContainsMultipleEntities: false,
+                    ContainsAmbiguousEntities: false,
+                    RequiresStrategicRecommendation: false,
+                    ConversationComplexity: AdvisorConversationComplexity.Low,
+                    ClassificationConfidence: 0.92,
+                    RoutingReason: "Direct live battle count, casualty, or reinforcement lookup routed to Flash-Lite.",
+                    EntityCount: entityCount,
+                    IsContextualFollowUp: startsWithContextualFollowUp && previousTurnIntent is not null,
+                    RequiredDataSources: "LiveBattle");
+            }
+
+            return new AdvisorIntentClassification(
+                IntentType: AdvisorIntentType.BattleTacticalAnalysis,
+                RequiresStaticGameData: false,
+                RequiresLiveCampaignData: true,
+                RequiresMultiSourceReasoning: true,
+                ContainsMultipleEntities: containsMultipleEntities,
+                ContainsAmbiguousEntities: containsAmbiguousEntities,
+                RequiresStrategicRecommendation: true,
+                ConversationComplexity: AdvisorConversationComplexity.High,
+                ClassificationConfidence: 0.96,
+                RoutingReason: "Active battle tactical strategy routed to Gemma 4 26B (HIGH thinking).",
+                EntityCount: entityCount,
+                IsContextualFollowUp: startsWithContextualFollowUp && previousTurnIntent is not null,
+                RequiredDataSources: "LiveBattle+LiveCampaign");
+        }
+
+        // 2b. Current Party Upgrade Availability (factual list -> Flash-Lite; composition prioritization -> Gemma).
+        if (mentionsPartyUpgradeAvailability)
+        {
+            var isStrategicUpgrade = mentionsStrategicPrioritization ||
+                                     (partyUpgrades?.IsStrategicUpgradeRecommendation == true) ||
+                                     normalized.Contains("kompozisyon", StringComparison.Ordinal) ||
+                                     normalized.Contains("piyade hatt", StringComparison.Ordinal) ||
+                                     normalized.Contains("okçu deste", StringComparison.Ordinal) ||
+                                     normalized.Contains("okcu deste", StringComparison.Ordinal) ||
+                                     normalized.Contains("zayıflık", StringComparison.Ordinal) ||
+                                     normalized.Contains("zayiflik", StringComparison.Ordinal) ||
+                                     hasScreenshot;
+
+            if (!isStrategicUpgrade)
+            {
+                return new AdvisorIntentClassification(
+                    IntentType: AdvisorIntentType.PartyUpgradeAvailability,
+                    RequiresStaticGameData: true,
+                    RequiresLiveCampaignData: true,
+                    RequiresMultiSourceReasoning: false,
+                    ContainsMultipleEntities: containsMultipleEntities,
+                    ContainsAmbiguousEntities: containsAmbiguousEntities,
+                    RequiresStrategicRecommendation: false,
+                    ConversationComplexity: AdvisorConversationComplexity.Low,
+                    ClassificationConfidence: 0.93,
+                    RoutingReason: "Deterministic current-party upgrade availability list routed to Flash-Lite.",
+                    EntityCount: entityCount,
+                    IsContextualFollowUp: false,
+                    RequiredDataSources: "PartyUpgrades+GameData");
+            }
+
+            return new AdvisorIntentClassification(
+                IntentType: AdvisorIntentType.PartyUpgradeAvailability,
+                RequiresStaticGameData: true,
+                RequiresLiveCampaignData: true,
+                RequiresMultiSourceReasoning: true,
+                ContainsMultipleEntities: containsMultipleEntities,
+                ContainsAmbiguousEntities: containsAmbiguousEntities,
+                RequiresStrategicRecommendation: true,
+                ConversationComplexity: AdvisorConversationComplexity.High,
+                ClassificationConfidence: 0.94,
+                RoutingReason: "Composition-aware party upgrade prioritization routed to Gemma 4 26B.",
+                EntityCount: entityCount,
+                IsContextualFollowUp: false,
+                RequiredDataSources: "PartyUpgrades+ArmyAnalysis+GameData");
+        }
+
+        // 2c. Prisoner Recruitment Availability (factual list -> Flash-Lite; composition-aware choice -> Gemma).
+        if (mentionsPrisoner && (mentionsPrisonerRecruitAction || mentionsStrategicPrioritization || mentionsDirectLiveFact || prisonerRecruitment?.HasPrisonerRecruitmentIntent == true))
+        {
+            var isStrategicPrisoner = mentionsStrategicPrioritization ||
+                                      (prisonerRecruitment?.IsStrategicRecruitmentRecommendation == true) ||
+                                      normalized.Contains("piyade", StringComparison.Ordinal) ||
+                                      normalized.Contains("okçu", StringComparison.Ordinal) ||
+                                      normalized.Contains("okcu", StringComparison.Ordinal) ||
+                                      normalized.Contains("süvari", StringComparison.Ordinal) ||
+                                      normalized.Contains("suvari", StringComparison.Ordinal) ||
+                                      normalized.Contains("dengeli", StringComparison.Ordinal) ||
+                                      normalized.Contains("kompozisyon", StringComparison.Ordinal) ||
+                                      normalized.Contains("bekletmeliyim", StringComparison.Ordinal) ||
+                                      hasScreenshot;
+
+            if (!isStrategicPrisoner)
+            {
+                return new AdvisorIntentClassification(
+                    IntentType: AdvisorIntentType.PrisonerRecruitment,
+                    RequiresStaticGameData: true,
+                    RequiresLiveCampaignData: true,
+                    RequiresMultiSourceReasoning: false,
+                    ContainsMultipleEntities: containsMultipleEntities,
+                    ContainsAmbiguousEntities: containsAmbiguousEntities,
+                    RequiresStrategicRecommendation: false,
+                    ConversationComplexity: AdvisorConversationComplexity.Low,
+                    ClassificationConfidence: 0.93,
+                    RoutingReason: "Deterministic prisoner recruitment availability list routed to Flash-Lite.",
+                    EntityCount: entityCount,
+                    IsContextualFollowUp: false,
+                    RequiredDataSources: "PrisonerRecruitment+GameData");
+            }
+
+            return new AdvisorIntentClassification(
+                IntentType: AdvisorIntentType.PrisonerRecruitment,
+                RequiresStaticGameData: true,
+                RequiresLiveCampaignData: true,
+                RequiresMultiSourceReasoning: true,
+                ContainsMultipleEntities: containsMultipleEntities,
+                ContainsAmbiguousEntities: containsAmbiguousEntities,
+                RequiresStrategicRecommendation: true,
+                ConversationComplexity: AdvisorConversationComplexity.High,
+                ClassificationConfidence: 0.94,
+                RoutingReason: "Composition-aware prisoner recruitment recommendation routed to Gemma 4 26B.",
+                EntityCount: entityCount,
+                IsContextualFollowUp: false,
+                RequiredDataSources: "PrisonerRecruitment+ArmyAnalysis+GameData");
+        }
+
+        // 2d. Contextual short follow-up after a strategic/complex turn (e.g. "Peki ya milisler?" after siege feasibility)
+        // inherits strategic routing ONLY if it lacks a standalone simple factual/mechanic pattern.
         if (previousTurnIntent is not null &&
             startsWithContextualFollowUp &&
             wordCount <= 8 &&
@@ -483,33 +851,11 @@ public static class AdvisorIntentClassifier
                 ContainsAmbiguousEntities: containsAmbiguousEntities,
                 RequiresStrategicRecommendation: previousTurnIntent.RequiresStrategicRecommendation,
                 ConversationComplexity: AdvisorConversationComplexity.High,
-                ClassificationConfidence: 0.85,
-                RoutingReason: "Contextual follow-up to a strategic turn routed to strategic model.");
-        }
-
-        // 2. General game mechanic question (e.g., "Bannerlord'da kuşatma kulesi nasıl yapılır?")
-        // Must take precedence before settlement term matching so "kuşatma kulesi" is not misread as live siege feasibility.
-        if (mentionsGameMechanic &&
-            !mentionsKingdomWarDecision &&
-            !mentionsSiegeFeasibility &&
-            !mentionsArmyContext &&
-            !mentionsStrategicRecommendation &&
-            settlement?.HasSettlementIntent != true &&
-            kingdom?.IsStrategicWarDecision != true &&
-            !mentionsUpgradeIntent &&
-            !hasScreenshot)
-        {
-            return new AdvisorIntentClassification(
-                IntentType: AdvisorIntentType.GameMechanic,
-                RequiresStaticGameData: false,
-                RequiresLiveCampaignData: false,
-                RequiresMultiSourceReasoning: false,
-                ContainsMultipleEntities: false,
-                ContainsAmbiguousEntities: false,
-                RequiresStrategicRecommendation: false,
-                ConversationComplexity: AdvisorConversationComplexity.Low,
-                ClassificationConfidence: 0.92,
-                RoutingReason: "Direct Bannerlord game-mechanic explanation without campaign reasoning.");
+                ClassificationConfidence: 0.86,
+                RoutingReason: "Contextual follow-up to a strategic turn routed to Gemma 4 26B.",
+                EntityCount: entityCount,
+                IsContextualFollowUp: true,
+                RequiredDataSources: previousTurnIntent.RequiredDataSources ?? "History+Campaign");
         }
 
         // 2b. Kingdom-level war declaration, diplomacy, and strategic military balance decision.
@@ -581,24 +927,23 @@ public static class AdvisorIntentClassifier
         }
 
         // 4. Multi-entity or cross-source static + army strategic planning
-        // (e.g., "Vlandiya birlik ağacını incele ve hangi askerleri orduma katmam gerektiğini söyle.")
+        // IMPORTANT (v0.5.0.0): Multiple static entities or ambiguous entity lookups WITHOUT strategic recommendation
+        // stay on Flash-Lite because deterministic retrieval already resolved candidates/paths!
         if ((mentionsUpgradeIntent || hasMatchedTroops || hasMatchedCultures || hasTreeWideKeyword) &&
-            (mentionsStrategicRecommendation || mentionsArmyContext || containsMultipleEntities || containsAmbiguousEntities))
+            (mentionsStrategicRecommendation || mentionsStrategicPrioritization || mentionsArmyContext || hasScreenshot))
         {
-            var requiresLive = mentionsArmyContext || mentionsStrategicRecommendation;
+            var requiresLive = mentionsArmyContext || mentionsStrategicRecommendation || mentionsStrategicPrioritization;
             var requiresMultiSource = (requiresLive && (mentionsUpgradeIntent || hasMatchedTroops || hasMatchedCultures || hasTreeWideKeyword)) ||
                                       hasScreenshot;
             var intent = containsMultipleEntities || hasTreeWideKeyword
                 ? AdvisorIntentType.MultiEntityAnalysis
-                : mentionsStrategicRecommendation
+                : mentionsStrategicRecommendation || mentionsStrategicPrioritization
                     ? AdvisorIntentType.TacticalRecommendation
                     : AdvisorIntentType.TroopUpgrade;
 
-            var reason = containsAmbiguousEntities
-                ? "Ambiguous troop/entity resolution requires careful strategic clarification."
-                : requiresMultiSource
-                    ? "Combines static troop/upgrade tree analysis with live army recommendation."
-                    : "Multi-entity or culture-group troop analysis routed to strategic model.";
+            var reason = requiresMultiSource
+                ? "Combines static troop/upgrade tree analysis with live army recommendation."
+                : "Strategic troop comparison or recommendation routed to Gemma 4 26B.";
 
             return new AdvisorIntentClassification(
                 IntentType: intent,
@@ -607,27 +952,32 @@ public static class AdvisorIntentClassifier
                 RequiresMultiSourceReasoning: requiresMultiSource,
                 ContainsMultipleEntities: containsMultipleEntities,
                 ContainsAmbiguousEntities: containsAmbiguousEntities,
-                RequiresStrategicRecommendation: mentionsStrategicRecommendation,
+                RequiresStrategicRecommendation: true,
                 ConversationComplexity: AdvisorConversationComplexity.High,
-                ClassificationConfidence: 0.91,
-                RoutingReason: reason);
+                ClassificationConfidence: 0.92,
+                RoutingReason: reason,
+                EntityCount: entityCount,
+                IsContextualFollowUp: false,
+                RequiredDataSources: requiresLive ? "GameData+LiveCampaign" : "GameData");
         }
 
-        // 5. Simple single-entity static troop upgrade lookup
-        // (e.g., "Vlandiya Acemisi hangi birliklere yükselir?")
-        if (mentionsUpgradeIntent && !containsMultipleEntities && !containsAmbiguousEntities && !mentionsStrategicRecommendation && !hasScreenshot)
+        // 5. Direct static troop upgrade lookup (single OR multi-entity OR ambiguous deterministic candidates without strategic synthesis) -> Flash-Lite!
+        if (mentionsUpgradeIntent && !mentionsStrategicRecommendation && !mentionsStrategicPrioritization && !hasScreenshot)
         {
             return new AdvisorIntentClassification(
                 IntentType: AdvisorIntentType.TroopUpgrade,
                 RequiresStaticGameData: true,
                 RequiresLiveCampaignData: false,
                 RequiresMultiSourceReasoning: false,
-                ContainsMultipleEntities: false,
-                ContainsAmbiguousEntities: false,
+                ContainsMultipleEntities: containsMultipleEntities,
+                ContainsAmbiguousEntities: containsAmbiguousEntities,
                 RequiresStrategicRecommendation: false,
                 ConversationComplexity: AdvisorConversationComplexity.Low,
-                ClassificationConfidence: 0.90,
-                RoutingReason: "Single-entity deterministic static troop upgrade lookup.");
+                ClassificationConfidence: 0.91,
+                RoutingReason: "Deterministic static troop upgrade lookup routed to Flash-Lite.",
+                EntityCount: entityCount,
+                IsContextualFollowUp: false,
+                RequiredDataSources: "GameData");
         }
 
         // 6. Direct single-fact settlement or live campaign lookup
@@ -655,7 +1005,7 @@ public static class AdvisorIntentClassifier
 
         if (mentionsSettlement || settlement?.HasSettlementIntent == true)
         {
-            var isComplexSettlement = mentionsStrategicRecommendation || containsAmbiguousEntities || containsMultipleEntities || hasScreenshot || wordCount > 10;
+            var isComplexSettlement = mentionsStrategicRecommendation || mentionsStrategicPrioritization || hasScreenshot;
             return new AdvisorIntentClassification(
                 IntentType: AdvisorIntentType.SettlementStatus,
                 RequiresStaticGameData: false,
@@ -663,12 +1013,15 @@ public static class AdvisorIntentClassifier
                 RequiresMultiSourceReasoning: mentionsArmyContext || hasScreenshot,
                 ContainsMultipleEntities: containsMultipleEntities,
                 ContainsAmbiguousEntities: containsAmbiguousEntities,
-                RequiresStrategicRecommendation: mentionsStrategicRecommendation,
+                RequiresStrategicRecommendation: mentionsStrategicRecommendation || mentionsStrategicPrioritization,
                 ConversationComplexity: isComplexSettlement ? AdvisorConversationComplexity.High : AdvisorConversationComplexity.Low,
-                ClassificationConfidence: 0.84,
+                ClassificationConfidence: 0.87,
                 RoutingReason: isComplexSettlement
-                    ? "Settlement assessment with ambiguity, strategy, or multi-factor evaluation."
-                    : "Direct settlement status summary from live campaign snapshot.");
+                    ? "Settlement strategic assessment routed to Gemma 4 26B."
+                    : "Direct settlement status lookup routed to Flash-Lite.",
+                EntityCount: entityCount,
+                IsContextualFollowUp: false,
+                RequiredDataSources: "Settlement");
         }
 
         // 7. Army weakness / composition analysis / tactical recommendation
@@ -734,8 +1087,8 @@ public static class AdvisorIntentClassifier
                 RoutingReason: "Short direct live campaign fact query.");
         }
 
-        // 9. Explicit tactical / strategic recommendation without explicit army/settlement keyword
-        if (mentionsStrategicRecommendation || containsMultipleEntities || containsAmbiguousEntities || hasScreenshot)
+        // 9. Explicit tactical / strategic recommendation or screenshot without explicit army/settlement keyword
+        if (mentionsStrategicRecommendation || mentionsStrategicPrioritization || hasScreenshot)
         {
             return new AdvisorIntentClassification(
                 IntentType: containsMultipleEntities ? AdvisorIntentType.MultiEntityAnalysis : AdvisorIntentType.TacticalRecommendation,
@@ -744,12 +1097,15 @@ public static class AdvisorIntentClassifier
                 RequiresMultiSourceReasoning: hasScreenshot || (hasActiveCampaign && (hasMatchedTroops || hasMatchedCultures)),
                 ContainsMultipleEntities: containsMultipleEntities,
                 ContainsAmbiguousEntities: containsAmbiguousEntities,
-                RequiresStrategicRecommendation: mentionsStrategicRecommendation,
+                RequiresStrategicRecommendation: true,
                 ConversationComplexity: AdvisorConversationComplexity.High,
-                ClassificationConfidence: 0.86,
+                ClassificationConfidence: 0.88,
                 RoutingReason: hasScreenshot
-                    ? "Visual screenshot analysis routed to strategic model."
-                    : "Strategic recommendation or multi-entity comparison routed to strategic model.");
+                    ? "Visual screenshot analysis routed to Gemma 4 26B."
+                    : "Explicit strategic recommendation routed to Gemma 4 26B.",
+                EntityCount: entityCount,
+                IsContextualFollowUp: false,
+                RequiredDataSources: hasScreenshot ? "Screenshot+Campaign" : "Campaign+GameData");
         }
 
         // 10. Short contextual follow-up inherits complexity only when genuinely contextual (not a fresh simple query).
@@ -767,29 +1123,35 @@ public static class AdvisorIntentClassifier
                 ContainsAmbiguousEntities: containsAmbiguousEntities,
                 RequiresStrategicRecommendation: previousTurnIntent.RequiresStrategicRecommendation,
                 ConversationComplexity: inheritHigh ? AdvisorConversationComplexity.High : AdvisorConversationComplexity.Low,
-                ClassificationConfidence: 0.78,
+                ClassificationConfidence: 0.80,
                 RoutingReason: inheritHigh
-                    ? "Contextual follow-up to a strategic turn routed to strategic model."
-                    : "Contextual follow-up to a simple lookup routed to fast advisor.");
+                    ? "Contextual follow-up to a strategic turn routed to Gemma 4 26B."
+                    : "Contextual follow-up to a simple lookup routed to Flash-Lite.",
+                EntityCount: entityCount,
+                IsContextualFollowUp: true,
+                RequiredDataSources: previousTurnIntent.RequiredDataSources ?? "History");
         }
 
-        // 11. Single static troop fact lookup (e.g., "İmparatorluk Lejyoneri hangi rolde?")
-        if (hasMatchedTroops && !containsMultipleEntities && !containsAmbiguousEntities && !hasScreenshot)
+        // 11. Static troop fact lookup (even with multiple/ambiguous entities when no strategy is requested) -> Flash-Lite.
+        if ((hasMatchedTroops || containsAmbiguousEntities) && !hasScreenshot)
         {
             return new AdvisorIntentClassification(
                 IntentType: AdvisorIntentType.StaticGameFact,
                 RequiresStaticGameData: true,
                 RequiresLiveCampaignData: false,
                 RequiresMultiSourceReasoning: false,
-                ContainsMultipleEntities: false,
-                ContainsAmbiguousEntities: false,
+                ContainsMultipleEntities: containsMultipleEntities,
+                ContainsAmbiguousEntities: containsAmbiguousEntities,
                 RequiresStrategicRecommendation: false,
                 ConversationComplexity: AdvisorConversationComplexity.Low,
-                ClassificationConfidence: 0.84,
-                RoutingReason: "Single resolved static troop fact lookup.");
+                ClassificationConfidence: 0.86,
+                RoutingReason: "Deterministic static troop lookup or candidate clarification routed to Flash-Lite.",
+                EntityCount: entityCount,
+                IsContextualFollowUp: false,
+                RequiredDataSources: "GameData");
         }
 
-        // 12. Unknown or low-confidence question safely defaults to Gemma 4 26B.
+        // 12. Conservative default (v0.5.0.0): Unknown question without positive strategic signals routes to Flash-Lite!
         return new AdvisorIntentClassification(
             IntentType: AdvisorIntentType.Unknown,
             RequiresStaticGameData: hasMatchedTroops,
@@ -798,20 +1160,25 @@ public static class AdvisorIntentClassifier
             ContainsMultipleEntities: containsMultipleEntities,
             ContainsAmbiguousEntities: containsAmbiguousEntities,
             RequiresStrategicRecommendation: false,
-            ConversationComplexity: AdvisorConversationComplexity.Medium,
-            ClassificationConfidence: 0.45,
-            RoutingReason: "Low-confidence or open-ended question; defaulting safely to strategic model.");
+            ConversationComplexity: AdvisorConversationComplexity.Low,
+            ClassificationConfidence: 0.65,
+            RoutingReason: "Direct or unfamiliar question without strategic reasoning signals routed conservatively to Flash-Lite.",
+            EntityCount: entityCount,
+            IsContextualFollowUp: false,
+            RequiredDataSources: hasActiveCampaign ? "LiveCampaign" : "None");
     }
 
     /// <summary>
     /// Deterministic policy deciding whether <see cref="Gemma26BAdvisor"/> (true) or
     /// <see cref="GeminiFlashLiteAdvisor"/> (false) should handle the classified request in Auto mode.
+    /// Reserves Gemma 4 26B strictly for genuine strategic, multi-factor, or visual reasoning—never
+    /// merely because multiple entities, ambiguity, or live campaign data are present.
     /// </summary>
     public static bool ShouldRouteToStrategicModel(AdvisorIntentClassification classification, bool hasScreenshot = false)
     {
         if (classification is null)
         {
-            return true;
+            return false;
         }
 
         if (hasScreenshot)
@@ -819,15 +1186,8 @@ public static class AdvisorIntentClassifier
             return true;
         }
 
-        if (classification.ClassificationConfidence < StrategicConfidenceThreshold)
-        {
-            return true;
-        }
-
         if (classification.RequiresMultiSourceReasoning ||
             classification.RequiresStrategicRecommendation ||
-            classification.ContainsMultipleEntities ||
-            classification.ContainsAmbiguousEntities ||
             classification.ConversationComplexity == AdvisorConversationComplexity.High)
         {
             return true;
@@ -840,14 +1200,55 @@ public static class AdvisorIntentClassifier
             AdvisorIntentType.ArmyAnalysis => true,
             AdvisorIntentType.TacticalRecommendation => true,
             AdvisorIntentType.MultiEntityAnalysis => true,
-            AdvisorIntentType.Unknown => true,
+            AdvisorIntentType.BattleTacticalAnalysis => classification.ConversationComplexity != AdvisorConversationComplexity.Low,
+            AdvisorIntentType.PartyUpgradeAvailability => classification.ConversationComplexity != AdvisorConversationComplexity.Low,
+            AdvisorIntentType.PrisonerRecruitment => classification.ConversationComplexity != AdvisorConversationComplexity.Low,
             AdvisorIntentType.FollowUp => classification.ConversationComplexity != AdvisorConversationComplexity.Low,
             AdvisorIntentType.SettlementStatus => classification.ConversationComplexity != AdvisorConversationComplexity.Low,
             AdvisorIntentType.GameMechanic => false,
             AdvisorIntentType.StaticGameFact => false,
             AdvisorIntentType.TroopUpgrade => false,
             AdvisorIntentType.LiveCampaignFact => false,
-            _ => true
+            AdvisorIntentType.Unknown => false,
+            _ => false
+        };
+    }
+
+    /// <summary>
+    /// Determines whether a Gemma 4 26B request justifies HIGH thinking or should run with fast MINIMAL thinking.
+    /// HIGH is strictly reserved for active battlefield tactics, complex kingdom war decisions, and multi-factor siege feasibility.
+    /// </summary>
+    public static bool ShouldUseHighGemmaThinking(
+        AdvisorIntentClassification classification,
+        GemmaThinkingPolicy policy = GemmaThinkingPolicy.AutoMinimalDefault,
+        bool hasScreenshot = false)
+    {
+        if (policy == GemmaThinkingPolicy.AlwaysMinimal)
+        {
+            return false;
+        }
+
+        if (policy == GemmaThinkingPolicy.AlwaysHigh)
+        {
+            return true;
+        }
+
+        if (classification is null)
+        {
+            return false;
+        }
+
+        if (hasScreenshot)
+        {
+            return true;
+        }
+
+        return classification.IntentType switch
+        {
+            AdvisorIntentType.BattleTacticalAnalysis => classification.ConversationComplexity == AdvisorConversationComplexity.High,
+            AdvisorIntentType.KingdomWarDecision => true,
+            AdvisorIntentType.SiegeFeasibility => true,
+            _ => false
         };
     }
 

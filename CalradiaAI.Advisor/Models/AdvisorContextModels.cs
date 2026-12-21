@@ -41,7 +41,10 @@ public sealed record AdvisorContextEnvelope(
     bool IsTruncated,
     IReadOnlyList<string> TruncationNotes,
     AdvisorSettlementContext? Settlement = null,
-    AdvisorKingdomContext? Kingdom = null);
+    AdvisorKingdomContext? Kingdom = null,
+    AdvisorPartyUpgradeContext? PartyUpgrades = null,
+    AdvisorPrisonerRecruitmentContext? PrisonerRecruitment = null,
+    AdvisorBattleContext? Battle = null);
 
 public sealed record AdvisorCampaignContext(
     bool HasActiveCampaign,
@@ -375,6 +378,143 @@ public sealed record AdvisorKingdomContext(
     AdvisorKingdomSummary? TargetKingdom,
     IReadOnlyList<AdvisorKingdomSummary> RelevantKingdoms,
     IReadOnlyList<string> AmbiguousCandidateNamesTr,
+    IReadOnlyList<string> MissingFieldsTr,
+    string StatusMessageTr,
+    string? TransparencySummaryTr = null);
+
+public sealed record AdvisorPartyUpgradeTargetItem(
+    string TargetStringId,
+    string TargetNameTr,
+    string TargetRoleLabelTr,
+    int? TargetTier,
+    int? RequiredXpPerTroop,
+    int? RequiredGoldPerTroop,
+    string? RequiredItemCategoryId,
+    string? RequiredItemCategoryNameTr,
+    int? AvailableRequiredItemCount,
+    bool? HasRequiredItems,
+    bool? HasRequiredPerks,
+    string? RequiredPerkName,
+    int? XpReadyCount,
+    int? EligibleCount,
+    string EligibilityState);
+
+public sealed record AdvisorPartyUpgradeEntryItem(
+    string TroopStringId,
+    string TroopNameTr,
+    string? CultureDisplayNameTr,
+    int? Tier,
+    string RoleLabelTr,
+    int Count,
+    int WoundedCount,
+    int? CurrentXp,
+    string EligibilityState,
+    int? TotalEligibleCount,
+    IReadOnlyList<AdvisorPartyUpgradeTargetItem> Targets);
+
+public sealed record AdvisorPartyUpgradeContext(
+    bool HasPartyUpgradeIntent,
+    bool IsStrategicUpgradeRecommendation,
+    bool IsAvailable,
+    string CaptureStatus,
+    int? PlayerGold,
+    int TotalUpgradeReadyCount,
+    IReadOnlyList<AdvisorPartyUpgradeEntryItem> EligibleEntries,
+    IReadOnlyList<AdvisorPartyUpgradeEntryItem> IneligibleEntries,
+    IReadOnlyList<string> CompositionPriorityHintsTr,
+    IReadOnlyList<string> MissingFieldsTr,
+    string StatusMessageTr,
+    string? TransparencySummaryTr = null);
+
+public sealed record AdvisorPrisonerRecruitmentItem(
+    string TroopStringId,
+    string DisplayNameTr,
+    string? CultureDisplayNameTr,
+    int? Tier,
+    string RoleLabelTr,
+    int Count,
+    bool IsHero,
+    string RecruitmentState,
+    int? RecruitableNowCount,
+    int? CurrentConformity,
+    int? ConformityNeededPerPrisoner,
+    float? ConformityGainPerHour,
+    float? EstimatedHoursToNextRecruitable,
+    int? MoraleEffectPerRecruit,
+    string? RestrictionReasonTr);
+
+public sealed record AdvisorPrisonerRecruitmentContext(
+    bool HasPrisonerRecruitmentIntent,
+    bool IsStrategicRecruitmentRecommendation,
+    bool IsAvailable,
+    string CaptureStatus,
+    int? TotalPrisonerCount,
+    int TotalRecruitableNowCount,
+    IReadOnlyList<AdvisorPrisonerRecruitmentItem> RecruitableNowEntries,
+    IReadOnlyList<AdvisorPrisonerRecruitmentItem> NotYetRecruitableEntries,
+    IReadOnlyList<AdvisorPrisonerRecruitmentItem> RestrictedEntries,
+    IReadOnlyList<AdvisorPrisonerRecruitmentItem> UnknownEntries,
+    IReadOnlyList<string> CompositionRecommendationHintsTr,
+    IReadOnlyList<string> MissingFieldsTr,
+    string StatusMessageTr,
+    string? TransparencySummaryTr = null);
+
+public sealed record AdvisorBattleFormationSummary(
+    string FormationClass,
+    string FormationClassTr,
+    int UnitCount,
+    string? ArrangementOrder,
+    string? MovementOrder,
+    string? FiringOrder,
+    float? ShieldRatio,
+    float? FormationPower,
+    float? CasualtyRatio,
+    bool? IsUnderRangedAttack,
+    bool? IsUnderCavalryCharge);
+
+public sealed record AdvisorBattleSideSummary(
+    string SideRole,
+    string? CommanderName,
+    string? FactionName,
+    int? ParticipatingPartyCount,
+    int? CampaignStartingHealthyCount,
+    int? CampaignCurrentTroopCount,
+    float? CampaignStrengthRatio,
+    int? DeployedActiveCount,
+    int? RemainingReinforcementsCount,
+    bool? IsReinforcementEnabled,
+    bool? IsSideDepleted,
+    int? DeployedInfantryCount,
+    int? DeployedRangedCount,
+    int? DeployedCavalryCount,
+    int? DeployedHorseArcherCount,
+    int? DeployedOtherCount,
+    int? KilledCount,
+    int? WoundedCount,
+    int? RoutedCount,
+    int? TotalCasualtiesCount,
+    IReadOnlyList<AdvisorBattleFormationSummary> Formations);
+
+public sealed record AdvisorBattleContext(
+    bool HasBattleIntent,
+    bool IsStrategicBattleQuestion,
+    bool IsActiveBattle,
+    string CaptureStatus,
+    string? BattleId,
+    DateTimeOffset? SnapshotCapturedAtUtc,
+    double? SnapshotAgeSeconds,
+    bool IsSnapshotStale,
+    string? MissionMode,
+    string? BattleType,
+    string? SceneName,
+    string? TerrainType,
+    string? SettlementName,
+    string PlayerSide,
+    int? BattleSize,
+    bool? IsDeploymentOver,
+    float? MissionTimeSeconds,
+    AdvisorBattleSideSummary? FriendlySide,
+    AdvisorBattleSideSummary? EnemySide,
     IReadOnlyList<string> MissingFieldsTr,
     string StatusMessageTr,
     string? TransparencySummaryTr = null);

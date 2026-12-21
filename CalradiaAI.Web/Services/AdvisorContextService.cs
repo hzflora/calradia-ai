@@ -26,6 +26,9 @@ public sealed class AdvisorContextService : IAdvisorContextService
     private readonly IStaticGameDataRetriever _staticRetriever;
     private readonly ISettlementIntelligenceService _settlementService;
     private readonly IKingdomIntelligenceService _kingdomService;
+    private readonly IPartyUpgradeIntelligenceService _partyUpgradeService;
+    private readonly IPrisonerRecruitmentIntelligenceService _prisonerRecruitmentService;
+    private readonly IBattleIntelligenceService _battleService;
     private readonly TimeProvider _timeProvider;
 
     public AdvisorContextService(
@@ -35,7 +38,10 @@ public sealed class AdvisorContextService : IAdvisorContextService
         IStaticGameDataRetriever staticRetriever,
         TimeProvider timeProvider,
         ISettlementIntelligenceService? settlementService = null,
-        IKingdomIntelligenceService? kingdomService = null)
+        IKingdomIntelligenceService? kingdomService = null,
+        IPartyUpgradeIntelligenceService? partyUpgradeService = null,
+        IPrisonerRecruitmentIntelligenceService? prisonerRecruitmentService = null,
+        IBattleIntelligenceService? battleService = null)
     {
         _snapshotStore = snapshotStore ?? throw new ArgumentNullException(nameof(snapshotStore));
         _armyAnalysisService = armyAnalysisService ?? throw new ArgumentNullException(nameof(armyAnalysisService));
@@ -44,6 +50,9 @@ public sealed class AdvisorContextService : IAdvisorContextService
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _settlementService = settlementService ?? new SettlementIntelligenceService();
         _kingdomService = kingdomService ?? new KingdomIntelligenceService();
+        _partyUpgradeService = partyUpgradeService ?? new PartyUpgradeIntelligenceService(metadataProvider);
+        _prisonerRecruitmentService = prisonerRecruitmentService ?? new PrisonerRecruitmentIntelligenceService(metadataProvider);
+        _battleService = battleService ?? new BattleIntelligenceService();
     }
 
     public AdvisorContextEnvelope BuildContext(string question)
@@ -61,6 +70,9 @@ public sealed class AdvisorContextService : IAdvisorContextService
         var gameDataContext = _staticRetriever.RetrieveForQuestion(question, snapshot?.Roster);
         var settlementContext = _settlementService.AnalyzeForQuestion(question, state, now);
         var kingdomContext = _kingdomService.AnalyzeForQuestion(question, state, now);
+        var partyUpgradeContext = _partyUpgradeService.AnalyzeForQuestion(question, state, analysisResponse);
+        var prisonerRecruitmentContext = _prisonerRecruitmentService.AnalyzeForQuestion(question, state, analysisResponse);
+        var battleContext = _battleService.AnalyzeForQuestion(question, state, now);
 
         var diagnostics = new List<AdvisorContextDiagnostic>();
         var truncationNotes = new List<string>();
@@ -125,7 +137,10 @@ public sealed class AdvisorContextService : IAdvisorContextService
             IsTruncated: isTruncated,
             TruncationNotes: Array.AsReadOnly(truncationNotes.ToArray()),
             Settlement: settlementContext,
-            Kingdom: kingdomContext);
+            Kingdom: kingdomContext,
+            PartyUpgrades: partyUpgradeContext,
+            PrisonerRecruitment: prisonerRecruitmentContext,
+            Battle: battleContext);
     }
 
     private AdvisorCampaignContext BuildCampaignContext(

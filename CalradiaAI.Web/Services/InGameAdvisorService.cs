@@ -229,8 +229,9 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
                 routingReason = execution.RoutingReason;
 
                 var ctxDiag = execution.ContextSizeDiagnostics;
+                var lat = execution.LatencyTelemetry;
                 _logger.LogInformation(
-                    "[Interaction:{InteractionId}] Advisor completed | Succeeded=true | Model={ModelId} | Label={ModelLabelTr} | Thinking={ThinkingLevel} | Intent={IntentType} | Profile={ContextProfile} | Sources=Static:{ReqStatic}/Live:{ReqLive}/Multi:{ReqMulti} | Complexity={Complexity} | Confidence={Confidence:F2} | Fallback={UsedFallback} | FallbackFrom={FallbackFrom} | InitialFailure={InitialFailure} | CtxChars=Sys:{SysChars}/Hist:{HistChars}/Live:{LiveChars}/GD:{GameDataChars}/Settle:{SettleChars}/King:{KingdomChars}/Q:{QChars}/Total:{TotalCtxChars} | PromptTokens={PromptTokens} | OutputTokens={OutputTokens} | ThoughtTokens={ThoughtTokens} | TotalTokens={TotalTokens} | ElapsedMs={ElapsedMs} | ResponseChars={ResponseChars} | Reason={RoutingReason}",
+                    "[Interaction:{InteractionId}] Advisor completed | Succeeded=true | Model={ModelId} | Label={ModelLabelTr} | Thinking={ThinkingLevel} | Intent={IntentType} | Profile={ContextProfile} | Sources=Static:{ReqStatic}/Live:{ReqLive}/Multi:{ReqMulti} | Complexity={Complexity} | Confidence={Confidence:F2} | Fallback={UsedFallback} | FallbackFrom={FallbackFrom} | InitialFailure={InitialFailure} | CtxChars=Sys:{SysChars}/Hist:{HistChars}/Live:{LiveChars}/GD:{GameDataChars}/Settle:{SettleChars}/King:{KingdomChars}/Upg:{UpgradeChars}/Pris:{PrisonerChars}/Bat:{BattleChars}/Q:{QChars}/Total:{TotalCtxChars} | LatencyMs=Ctx:{CtxMs}/Queue:{QueueMs}/Provider:{ProviderMs}/Total:{TotalMs} | PromptTokens={PromptTokens} | OutputTokens={OutputTokens} | ThoughtTokens={ThoughtTokens} | TotalTokens={TotalTokens} | ResponseChars={ResponseChars} | Reason={RoutingReason}",
                     effectiveId,
                     execution.ModelId,
                     execution.ModelDisplayLabelTr,
@@ -251,13 +252,19 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
                     ctxDiag?.GameDataChars ?? 0,
                     ctxDiag?.SettlementChars ?? 0,
                     ctxDiag?.KingdomChars ?? 0,
+                    ctxDiag?.PartyUpgradeChars ?? 0,
+                    ctxDiag?.PrisonerRecruitmentChars ?? 0,
+                    ctxDiag?.BattleChars ?? 0,
                     ctxDiag?.CurrentQuestionChars ?? 0,
                     ctxDiag?.TotalEstimatedPromptChars ?? 0,
+                    lat?.ContextBuildMilliseconds ?? 0,
+                    lat?.QueueWaitMilliseconds ?? 0,
+                    lat?.ProviderRequestMilliseconds ?? execution.ElapsedMilliseconds,
+                    watch.ElapsedMilliseconds,
                     execution.Usage?.PromptTokenCount?.ToString() ?? "unknown",
                     execution.Usage?.CandidatesTokenCount?.ToString() ?? "unknown",
                     execution.Usage?.ThoughtsTokenCount?.ToString() ?? "unknown",
                     execution.Usage?.TotalTokenCount?.ToString() ?? "unknown",
-                    watch.ElapsedMilliseconds,
                     answer?.Length ?? 0,
                     execution.RoutingReason);
             }
@@ -477,6 +484,24 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
         if (k is { HasKingdomIntent: true } && !string.IsNullOrWhiteSpace(k.TransparencySummaryTr))
         {
             parts.Add(k.TransparencySummaryTr);
+        }
+
+        var b = envelope.Battle;
+        if (b is { HasBattleIntent: true } && !string.IsNullOrWhiteSpace(b.TransparencySummaryTr))
+        {
+            parts.Add(b.TransparencySummaryTr);
+        }
+
+        var u = envelope.PartyUpgrades;
+        if (u is { HasPartyUpgradeIntent: true } && !string.IsNullOrWhiteSpace(u.TransparencySummaryTr))
+        {
+            parts.Add(u.TransparencySummaryTr);
+        }
+
+        var pr = envelope.PrisonerRecruitment;
+        if (pr is { HasPrisonerRecruitmentIntent: true } && !string.IsNullOrWhiteSpace(pr.TransparencySummaryTr))
+        {
+            parts.Add(pr.TransparencySummaryTr);
         }
 
         var g = envelope.GameData;

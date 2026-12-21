@@ -6,13 +6,14 @@ namespace CalradiaAI.Advisor.Providers;
 public sealed record Gemma26BOptions
 {
     public const string DefaultModelId = "gemma-4-26b-a4b-it";
+    public const string DefaultMinimalThinkingLevel = "MINIMAL";
     public const string DefaultStrategicThinkingLevel = "HIGH";
     public const string FallbackSimpleThinkingLevel = "MINIMAL";
     public const int DefaultTimeoutSeconds = 120;
     public const int DefaultMaxOutputTokens = 2048;
 
     public string ModelId { get; init; } = DefaultModelId;
-    public string ThinkingLevel { get; init; } = DefaultStrategicThinkingLevel;
+    public string ThinkingLevel { get; init; } = DefaultMinimalThinkingLevel;
     public int TimeoutSeconds { get; init; } = DefaultTimeoutSeconds;
     public int MaxOutputTokens { get; init; } = DefaultMaxOutputTokens;
 }
@@ -133,7 +134,7 @@ public sealed class Gemma26BAdvisor : IAdvisorProvider, IModelInvocationProvider
     public static string ValidateThinkingLevel(string? thinkingLevel)
     {
         var trimmed = string.IsNullOrWhiteSpace(thinkingLevel)
-            ? Gemma26BOptions.DefaultStrategicThinkingLevel
+            ? Gemma26BOptions.DefaultMinimalThinkingLevel
             : thinkingLevel.Trim();
 
         if (!AllowedGemmaThinkingLevels.Contains(trimmed))

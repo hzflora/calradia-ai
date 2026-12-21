@@ -140,7 +140,17 @@ public enum AdvisorIntentType
     TacticalRecommendation = 8,
     MultiEntityAnalysis = 9,
     FollowUp = 10,
-    KingdomWarDecision = 11
+    KingdomWarDecision = 11,
+    PartyUpgradeAvailability = 12,
+    PrisonerRecruitment = 13,
+    BattleTacticalAnalysis = 14
+}
+
+public enum GemmaThinkingPolicy
+{
+    AutoMinimalDefault = 0,
+    AlwaysMinimal = 1,
+    AlwaysHigh = 2
 }
 
 public enum AdvisorConversationComplexity
@@ -160,7 +170,10 @@ public sealed record AdvisorIntentClassification(
     bool RequiresStrategicRecommendation,
     AdvisorConversationComplexity ConversationComplexity,
     double ClassificationConfidence,
-    string RoutingReason);
+    string RoutingReason,
+    int EntityCount = 0,
+    bool IsContextualFollowUp = false,
+    string? RequiredDataSources = null);
 
 public sealed record AdvisorContextSizeDiagnostics(
     string ContextProfile,
@@ -174,7 +187,20 @@ public sealed record AdvisorContextSizeDiagnostics(
     int TotalEstimatedPromptChars,
     int HistoryTurnCount,
     bool IsLocalSizeEstimate = true,
-    int KingdomChars = 0);
+    int KingdomChars = 0,
+    int PartyUpgradeChars = 0,
+    int PrisonerRecruitmentChars = 0,
+    int BattleChars = 0);
+
+public sealed record AdvisorLatencyTelemetry(
+    long ContextBuildMilliseconds,
+    long QueueWaitMilliseconds,
+    long ProviderRequestMilliseconds,
+    long TotalElapsedMilliseconds,
+    int? PromptTokens,
+    int? OutputTokens,
+    int? ThinkingTokens,
+    bool UsedFallback);
 
 public sealed record AdvisorExecutionResult(
     string Answer,
@@ -190,7 +216,8 @@ public sealed record AdvisorExecutionResult(
     AdvisorUsageMetadata? Usage,
     AdvisorIntentClassification IntentClassification,
     string RoutingReason,
-    AdvisorContextSizeDiagnostics? ContextSizeDiagnostics = null);
+    AdvisorContextSizeDiagnostics? ContextSizeDiagnostics = null,
+    AdvisorLatencyTelemetry? LatencyTelemetry = null);
 
 public sealed record ModelUsageCounterSnapshot(
     string ModelId,
