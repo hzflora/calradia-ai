@@ -31,12 +31,20 @@ public static class WebDashboardApp
         IGameDataMetadataProvider? metadataProviderOverride = null,
         IGameDataRepositoryProvider? repositoryProviderOverride = null,
         IAdvisorProvider? advisorProviderOverride = null,
-        IVoiceSessionService? voiceSessionServiceOverride = null)
+        IVoiceSessionService? voiceSessionServiceOverride = null,
+        IGeminiApiKeyStore? apiKeyStoreOverride = null)
     {
+        var effectiveContentRoot = contentRootOverride;
+        if (string.IsNullOrWhiteSpace(effectiveContentRoot) &&
+            Directory.Exists(Path.Combine(AppContext.BaseDirectory, "wwwroot")))
+        {
+            effectiveContentRoot = AppContext.BaseDirectory;
+        }
+
         var webOptions = new WebApplicationOptions
         {
             Args = args ?? Array.Empty<string>(),
-            ContentRootPath = contentRootOverride
+            ContentRootPath = effectiveContentRoot
         };
 
         var builder = WebApplication.CreateBuilder(webOptions);
@@ -98,13 +106,21 @@ public static class WebDashboardApp
         builder.Services.AddSingleton<IPrisonerRecruitmentIntelligenceService, PrisonerRecruitmentIntelligenceService>();
         builder.Services.AddSingleton<IBattleIntelligenceService, BattleIntelligenceService>();
         builder.Services.AddSingleton<IAdvisorContextService, AdvisorContextService>();
+        var effectiveApiKeyStore = apiKeyStoreOverride ?? WindowsCredentialApiKeyStore.Default;
+        builder.Services.AddSingleton<IGeminiApiKeyStore>(effectiveApiKeyStore);
+
         if (advisorProviderOverride is not null)
         {
             builder.Services.AddSingleton(advisorProviderOverride);
         }
         else
         {
-            builder.Services.AddSingleton<IAdvisorProvider>(_ => new AdvisorModelRouter());
+            builder.Services.AddSingleton<IAdvisorProvider>(sp =>
+            {
+                var keyStore = sp.GetRequiredService<IGeminiApiKeyStore>();
+                var sharedClient = new GeminiGenerateContentClient(() => keyStore.GetApiKey());
+                return new AdvisorModelRouter(sharedClient: sharedClient);
+            });
         }
         builder.Services.AddSingleton<IConversationHistoryStore, ConversationHistoryStore>();
         builder.Services.AddSingleton<IInGameAdvisorService, InGameAdvisorService>();
@@ -218,14 +234,14 @@ public static class WebDashboardApp
             }
         });
 
-        app.MapGet("/api/health", (SnapshotStore store, TimeProvider clock) =>
+        app.MapGet("/api/health", (SnapshotStore store, TimeProvider clock, IGeminiApiKeyStore apiKeyStore) =>
         {
             var state = store.GetCurrentState();
             return Results.Ok(new
             {
                 status = "ok",
                 service = "CalradiaAI.Web",
-                version = typeof(WebDashboardApp).Assembly.GetName().Version?.ToString() ?? "0.5.0.0",
+                version = typeof(WebDashboardApp).Assembly.GetName().Version?.ToString() ?? "0.5.1.0",
                 utcNow = clock.GetUtcNow(),
                 supportedSchemaVersion = SnapshotConstants.SupportedSchemaVersion,
                 latestSchemaVersion = SnapshotConstants.LatestSchemaVersion,
@@ -240,7 +256,9 @@ public static class WebDashboardApp
                 maxV8PayloadBytes = SnapshotConstants.MaxV8PayloadBytes,
                 connectionStatus = state.ConnectionStatus,
                 hasSnapshot = state.HasSnapshot,
-                isStale = state.IsStale
+                isStale = state.IsStale,
+                apiKeyConfigured = apiKeyStore.HasApiKey(),
+                apiKeySource = apiKeyStore.GetKeySource()
             });
         });
 
@@ -372,6 +390,114 @@ public static class WebDashboardApp
             httpContext.Response.Headers.CacheControl = "no-store";
             var status = await inGameAdvisorService.GetStatusAsync(cancellationToken);
             return Results.Ok(status);
+        });
+
+        app.MapPost("/api/advisor/api-key", async (
+            HttpContext httpContext,
+            IGeminiApiKeyStore apiKeyStore,
+            CancellationToken cancellationToken) =>
+        {
+            httpContext.Response.Headers.CacheControl = "no-store";
+            var (payload, tooLarge) = await ReadBoundedBodyAsync(httpContext.Request.Body, 2048, cancellationToken);
+            if (tooLarge)
+            {
+                return Results.Json(
+                    new { saved = false, apiKeyConfigured = apiKeyStore.HasApiKey(), apiKeySource = apiKeyStore.GetKeySource(), messageTr = "API anahtarı isteği çok büyük." },
+                    statusCode: StatusCodes.Status413PayloadTooLarge);
+            }
+
+            if (payload.Length == 0)
+            {
+                return Results.BadRequest(new { saved = false, apiKeyConfigured = apiKeyStore.HasApiKey(), apiKeySource = apiKeyStore.GetKeySource(), messageTr = "API anahtarı boş olamaz." });
+            }
+
+            string? rawKey;
+            try
+            {
+                var strictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+                var jsonText = strictUtf8.GetString(payload);
+                using var doc = JsonDocument.Parse(jsonText);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+                    !doc.RootElement.TryGetProperty("apiKey", out var keyProp) ||
+                    keyProp.ValueKind != JsonValueKind.String)
+                {
+                    return Results.BadRequest(new { saved = false, apiKeyConfigured = apiKeyStore.HasApiKey(), apiKeySource = apiKeyStore.GetKeySource(), messageTr = "Geçerli bir apiKey alanı gereklidir." });
+                }
+
+                rawKey = keyProp.GetString()?.Trim();
+            }
+            catch (Exception)
+            {
+                return Results.BadRequest(new { saved = false, apiKeyConfigured = apiKeyStore.HasApiKey(), apiKeySource = apiKeyStore.GetKeySource(), messageTr = "API anahtarı JSON isteği okunamadı." });
+            }
+
+            if (string.IsNullOrWhiteSpace(rawKey) || rawKey.Length > 512 || rawKey.Any(char.IsControl))
+            {
+                return Results.BadRequest(new { saved = false, apiKeyConfigured = apiKeyStore.HasApiKey(), apiKeySource = apiKeyStore.GetKeySource(), messageTr = "Geçerli bir Gemini API anahtarı gir." });
+            }
+
+            try
+            {
+                var saved = apiKeyStore.SaveApiKey(rawKey);
+                if (!saved)
+                {
+                    return Results.Json(
+                        new { saved = false, apiKeyConfigured = apiKeyStore.HasApiKey(), apiKeySource = apiKeyStore.GetKeySource(), messageTr = "API anahtarı Windows Kimlik Bilgisi Yöneticisi'ne kaydedilemedi." },
+                        statusCode: StatusCodes.Status500InternalServerError);
+                }
+
+                return Results.Ok(new
+                {
+                    saved = true,
+                    apiKeyConfigured = apiKeyStore.HasApiKey(),
+                    apiKeySource = apiKeyStore.GetKeySource(),
+                    messageTr = "Gemini API anahtarı Windows Kimlik Bilgisi Yöneticisi'ne güvenle kaydedildi."
+                });
+            }
+            catch (Exception)
+            {
+                return Results.Json(
+                    new { saved = false, apiKeyConfigured = apiKeyStore.HasApiKey(), apiKeySource = apiKeyStore.GetKeySource(), messageTr = "API anahtarı kaydedilirken bir hata oluştu." },
+                    statusCode: StatusCodes.Status500InternalServerError);
+            }
+        });
+
+        app.MapDelete("/api/advisor/api-key", (
+            HttpContext httpContext,
+            IGeminiApiKeyStore apiKeyStore) =>
+        {
+            httpContext.Response.Headers.CacheControl = "no-store";
+            var deleted = apiKeyStore.DeleteApiKey();
+            var stillConfigured = apiKeyStore.HasApiKey();
+            var source = apiKeyStore.GetKeySource();
+            var message = stillConfigured && string.Equals(source, WindowsCredentialApiKeyStore.SourceEnvironmentVariable, StringComparison.Ordinal)
+                ? "Kayıtlı anahtar silindi; ancak ortam değişkeni (GEMINI_API_KEY) hâlâ etkin."
+                : "Kayıtlı Gemini API anahtarı Windows Kimlik Bilgisi Yöneticisi'nden silindi.";
+
+            return Results.Ok(new
+            {
+                deleted,
+                apiKeyConfigured = stillConfigured,
+                apiKeySource = source,
+                messageTr = message
+            });
+        });
+
+        app.MapPost("/api/advisor/api-key/test", async (
+            HttpContext httpContext,
+            IGeminiApiKeyStore apiKeyStore,
+            IInGameAdvisorService inGameAdvisorService,
+            CancellationToken cancellationToken) =>
+        {
+            httpContext.Response.Headers.CacheControl = "no-store";
+            var (succeeded, messageTr) = await inGameAdvisorService.TestApiKeyAsync(cancellationToken);
+            return Results.Ok(new
+            {
+                succeeded,
+                apiKeyConfigured = apiKeyStore.HasApiKey(),
+                apiKeySource = apiKeyStore.GetKeySource(),
+                messageTr
+            });
         });
 
         app.MapPost("/api/advisor/ask", async (

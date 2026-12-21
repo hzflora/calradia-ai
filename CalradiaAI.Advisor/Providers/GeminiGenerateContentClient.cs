@@ -51,14 +51,19 @@ public sealed class GeminiGenerateContentClient
     private readonly Func<string?> _apiKeyProvider;
 
     public GeminiGenerateContentClient()
-        : this(SharedHttp, () => Environment.GetEnvironmentVariable(ApiKeyEnvironmentVariable))
+        : this(SharedHttp, () => WindowsCredentialApiKeyStore.Default.GetApiKey())
     {
     }
 
     public GeminiGenerateContentClient(HttpClient http, Func<string?>? apiKeyProvider = null)
     {
         _http = http ?? throw new ArgumentNullException(nameof(http));
-        _apiKeyProvider = apiKeyProvider ?? (() => Environment.GetEnvironmentVariable(ApiKeyEnvironmentVariable));
+        _apiKeyProvider = apiKeyProvider ?? (() => WindowsCredentialApiKeyStore.Default.GetApiKey());
+    }
+
+    public GeminiGenerateContentClient(Func<string?> apiKeyProvider)
+        : this(SharedHttp, apiKeyProvider)
+    {
     }
 
     public string ValidateApiKey()
@@ -68,7 +73,7 @@ public sealed class GeminiGenerateContentClient
         if (string.IsNullOrEmpty(trimmed))
         {
             throw new AdvisorProviderException(
-                $"GEMINI_API_KEY ortam değişkeni tanımlı değil. Windows ortam değişkenlerine {ApiKeyEnvironmentVariable} ekleyip uygulamayı yeniden başlat.",
+                $"Gemini API anahtarı yapılandırılmamış. F10 panelindeki 'Ayar' düğmesinden anahtarını güvenli biçimde kaydet (veya geliştirici ortamında {ApiKeyEnvironmentVariable} tanımla).",
                 modelId: "none",
                 statusCode: null,
                 isRetryableCapacityError: false);

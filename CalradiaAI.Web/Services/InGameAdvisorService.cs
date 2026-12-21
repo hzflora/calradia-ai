@@ -21,7 +21,9 @@ public sealed record InGameAdvisorStatusResponse(
     string PrivacyNoticeTr,
     long HistoryVersion = 0,
     string RoutingMode = AdvisorRoutingModes.Auto,
-    string RoutingModeLabelTr = "Otomatik");
+    string RoutingModeLabelTr = "Otomatik",
+    bool ApiKeyConfigured = false,
+    string ApiKeySource = WindowsCredentialApiKeyStore.SourceNone);
 
 public sealed record InGameAdvisorAskResponse(
     bool Succeeded,
@@ -59,6 +61,8 @@ public interface IInGameAdvisorService
 
     AdvisorUsageReport? GetUsageReport();
 
+    Task<(bool Succeeded, string MessageTr)> TestApiKeyAsync(CancellationToken cancellationToken = default);
+
     void ClearHistory();
 }
 
@@ -74,6 +78,7 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
     private readonly IAdvisorContextService _contextService;
     private readonly IAdvisorProvider _provider;
     private readonly IConversationHistoryStore? _historyStore;
+    private readonly IGeminiApiKeyStore _apiKeyStore;
     private readonly ILogger<InGameAdvisorService> _logger;
     private readonly SemaphoreSlim _requestGate = new(1, 1);
 
@@ -81,12 +86,14 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
         IAdvisorContextService contextService,
         IAdvisorProvider provider,
         IConversationHistoryStore? historyStore = null,
-        ILogger<InGameAdvisorService>? logger = null)
+        ILogger<InGameAdvisorService>? logger = null,
+        IGeminiApiKeyStore? apiKeyStore = null)
     {
         _contextService = contextService ?? throw new ArgumentNullException(nameof(contextService));
         _provider = provider ?? throw new ArgumentNullException(nameof(provider));
         _historyStore = historyStore;
         _logger = logger ?? NullLogger<InGameAdvisorService>.Instance;
+        _apiKeyStore = apiKeyStore ?? WindowsCredentialApiKeyStore.Default;
     }
 
     public async Task<InGameAdvisorStatusResponse> GetStatusAsync(CancellationToken cancellationToken = default)
@@ -122,6 +129,9 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
             webUnreachable: false,
             envelope: envelope);
 
+        var apiKeyConfigured = _apiKeyStore.HasApiKey();
+        var apiKeySource = _apiKeyStore.GetKeySource();
+
         return new InGameAdvisorStatusResponse(
             IsReady: isReady,
             ProviderName: _provider.ProviderDisplayName,
@@ -136,7 +146,51 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
             PrivacyNoticeTr: GeminiAdvisorOptions.FreeTierPrivacyDisclosureTr,
             HistoryVersion: _historyStore?.Version ?? 0,
             RoutingMode: activeMode.ToString(),
-            RoutingModeLabelTr: activeModeLabelTr);
+            RoutingModeLabelTr: activeModeLabelTr,
+            ApiKeyConfigured: apiKeyConfigured,
+            ApiKeySource: apiKeySource);
+    }
+
+    public async Task<(bool Succeeded, string MessageTr)> TestApiKeyAsync(CancellationToken cancellationToken = default)
+    {
+        if (!_apiKeyStore.HasApiKey())
+        {
+            return (false, "Önce bir Gemini API anahtarı kaydet.");
+        }
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(20));
+
+        try
+        {
+            var answerText = await _provider.AskAsync(
+                question: "Bağlantı testi. Sadece 'Tamam' yaz.",
+                screenshot: null,
+                context: null,
+                cancellationToken: timeoutCts.Token).ConfigureAwait(false);
+
+            if (!string.IsNullOrWhiteSpace(answerText))
+            {
+                return (true, "Gemini API anahtarı doğrulandı — bağlantı başarılı.");
+            }
+
+            return (false, "Gemini API boş yanıt döndürdü.");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return (false, "API anahtarı testi iptal edildi.");
+        }
+        catch (OperationCanceledException)
+        {
+            return (false, "API anahtarı testi zaman aşımına uğradı. İnternet bağlantını kontrol et.");
+        }
+        catch (Exception ex)
+        {
+            var safeMessage = string.IsNullOrWhiteSpace(ex.Message)
+                ? "Gemini API anahtarı doğrulanamadı."
+                : ex.Message;
+            return (false, safeMessage);
+        }
     }
 
     public async Task<InGameAdvisorAskResponse> AskAsync(

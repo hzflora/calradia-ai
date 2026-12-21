@@ -32,6 +32,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Faz 10 çift model: Gemma 4 26B + Flash-Lite varsayılan bağlantı, /api/advisor/config, /api/advisor/usage, yedek geçişi ve F10 geçmişi", () => DualModelCompanionTests.RunAllAsync(webContentRoot)),
     ("Faz 10 V7 krallık stratejik istihbaratı: hedef/oyuncu çözümleme, null vs 0, belirsizlik, V6 uyumluluk, Gemma & Flash-Lite yönlendirme", () => KingdomIntelligenceV7Tests.RunAllAsync(webContentRoot)),
     ("v0.5.0.0 Birlik yükseltme, esir katılım, canlı savaş istihbaratı ve Türkçe ses kurtarma/onay uçtan uca testleri", () => V050IntelligenceAndSpeechTests.RunAllAsync(webContentRoot)),
+    ("v0.5.1.0 Dağıtım API anahtarı uç noktaları (kaydet/test/sil/sıfır sızıntı/Origin koruması)", () => DistributionApiKeyEndpointsTests.RunAllAsync(webContentRoot)),
     ("Sunucu yeniden başlatmada SignalR kopma ve yeniden bağlanma", () => CheckSignalRDisconnectAndReconnect(webContentRoot)),
     ("Yerel olmayan Host ve Origin başlıklarının reddedilmesi", () => CheckLoopbackHostAndOriginGuards(webContentRoot))
 };
@@ -71,7 +72,7 @@ static async Task CheckHealthAndDashboardAssets(string contentRoot)
     Require(health.StatusCode == HttpStatusCode.OK, "Sağlık uç noktası 200 döndürmedi.");
     using var healthDoc = JsonDocument.Parse(await health.Content.ReadAsStringAsync());
     Require(healthDoc.RootElement.GetProperty("status").GetString() == "ok", "Health status ok değil.");
-    Require(healthDoc.RootElement.GetProperty("version").GetString() == "0.5.0.0", "Web sürümü 0.5.0.0 değil.");
+    Require(healthDoc.RootElement.GetProperty("version").GetString() == "0.5.1.0", "Web sürümü 0.5.1.0 değil.");
     Require(healthDoc.RootElement.GetProperty("supportedSchemaVersion").GetInt32() == 1, "Şema sürümü yanlış.");
     Require(healthDoc.RootElement.GetProperty("latestSchemaVersion").GetInt32() == 8, "Latest şema sürümü 8 değil.");
     Require(healthDoc.RootElement.GetProperty("maxV1PayloadBytes").GetInt32() == 16 * 1024, "maxV1PayloadBytes yanlış.");
