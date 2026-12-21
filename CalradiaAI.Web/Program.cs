@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using CalradiaAI.Advisor.Models;
@@ -58,6 +59,7 @@ public static class WebDashboardApp
         {
             json.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
             json.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.Never;
+            json.SerializerOptions.Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
             json.SerializerOptions.Converters.Add(new CampaignSnapshotJsonConverter());
         });
 
@@ -137,6 +139,7 @@ public static class WebDashboardApp
         {
             protocol.PayloadSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
             protocol.PayloadSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.Never;
+            protocol.PayloadSerializerOptions.Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
             protocol.PayloadSerializerOptions.Converters.Add(new CampaignSnapshotJsonConverter());
         });
 

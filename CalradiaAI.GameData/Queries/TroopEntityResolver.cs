@@ -198,6 +198,18 @@ public sealed class TroopEntityResolver
             return stemmedMatch;
         }
 
+        // Stage 4b: Narrowly bounded intra-word corrupted-character recovery (e.g. "Vlandiya ?ncüsü",
+        // "Vlandiya \uFFFDncüsü", or "E?kıya") ONLY when '?' or U+FFFD appears adjacent to a letter.
+        // Never modifies raw user text and never maps arbitrary question marks to arbitrary entities.
+        if (ContainsIntraWordCorruption(raw))
+        {
+            var recovered = TryResolveIntraWordCorruptedCandidate(raw);
+            if (recovered is not null)
+            {
+                return recovered;
+            }
+        }
+
         // Stage 5: Bounded token-based & Damerau-Levenshtein fuzzy match with strict confidence thresholds.
         return TryResolveFuzzy(raw, candidateBasis, appliedAlias);
     }
@@ -460,6 +472,164 @@ public sealed class TroopEntityResolver
 
         return null;
     }
+
+    internal static bool ContainsIntraWordCorruption(string raw)
+    {
+        if (string.IsNullOrEmpty(raw))
+        {
+            return false;
+        }
+
+        for (var i = 0; i < raw.Length; i++)
+        {
+            var ch = raw[i];
+            if (ch == '\uFFFD')
+            {
+                return true;
+            }
+
+            if (ch == '?')
+            {
+                var nextIsLetter = i + 1 < raw.Length && char.IsLetter(raw[i + 1]);
+                if (nextIsLetter)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private TroopEntityResolutionItem? TryResolveIntraWordCorruptedCandidate(string raw)
+    {
+        const char Wildcard = '\u001A';
+        var lower = raw.ToLower(TurkishTextNormalizer.TurkishCulture);
+        var sb = new System.Text.StringBuilder(lower.Length);
+        var prevSpace = false;
+        var totalWildcards = 0;
+
+        for (var i = 0; i < lower.Length; i++)
+        {
+            var ch = lower[i];
+            if (ch == '\uFFFD' || (ch == '?' && i + 1 < lower.Length && char.IsLetter(lower[i + 1])))
+            {
+                sb.Append(Wildcard);
+                prevSpace = false;
+                totalWildcards++;
+            }
+            else if (char.IsLetterOrDigit(ch))
+            {
+                sb.Append(FoldSingleTurkishChar(ch));
+                prevSpace = false;
+            }
+            else if (!prevSpace && sb.Length > 0)
+            {
+                sb.Append(' ');
+                prevSpace = true;
+            }
+        }
+
+        if (totalWildcards == 0 || totalWildcards > 2)
+        {
+            return null;
+        }
+
+        var patternTokens = sb.ToString().Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (patternTokens.Length == 0)
+        {
+            return null;
+        }
+
+        // Guard: every token containing a wildcard must have at least 3 non-wildcard characters
+        // so short arbitrary wildcards like "??" or "a?" can never match arbitrarily.
+        foreach (var pt in patternTokens)
+        {
+            var wc = 0;
+            foreach (var c in pt)
+            {
+                if (c == Wildcard) wc++;
+            }
+
+            if (wc > 0 && (pt.Length - wc) < 3)
+            {
+                return null;
+            }
+        }
+
+        var matchingEntries = new List<IndexedTroopNameEntry>();
+        foreach (var entry in _foldedEntries)
+        {
+            if (entry.Tokens.Length != patternTokens.Length)
+            {
+                continue;
+            }
+
+            var allTokensMatch = true;
+            for (var t = 0; t < patternTokens.Length; t++)
+            {
+                var pt = patternTokens[t];
+                var et = entry.Tokens[t];
+                if (pt.Length != et.Length)
+                {
+                    allTokensMatch = false;
+                    break;
+                }
+
+                for (var c = 0; c < pt.Length; c++)
+                {
+                    if (pt[c] != Wildcard && pt[c] != et[c])
+                    {
+                        allTokensMatch = false;
+                        break;
+                    }
+                }
+
+                if (!allTokensMatch)
+                {
+                    break;
+                }
+            }
+
+            if (allTokensMatch)
+            {
+                matchingEntries.Add(entry);
+            }
+        }
+
+        if (matchingEntries.Count == 0)
+        {
+            return null;
+        }
+
+        // Require a single canonical folded name match (e.g., "vlandiya oncusu" -> 1 troop,
+        // or "eskiya" -> exact ambiguous Eşkıya group). Never pick arbitrarily across different troop names!
+        if (matchingEntries.Count > 1)
+        {
+            return null;
+        }
+
+        var matched = matchingEntries[0];
+        return BuildTroopMatchResult(
+            raw,
+            matched.FoldedName,
+            EntityMatchKind.ProbableFuzzy,
+            confidence: 0.90,
+            matched.Troops);
+    }
+
+    private static char FoldSingleTurkishChar(char ch) => ch switch
+    {
+        'ı' or 'î' or 'ï' or 'í' or 'ì' => 'i',
+        'ş' => 's',
+        'ğ' => 'g',
+        'ü' or 'û' or 'ú' or 'ù' => 'u',
+        'ö' or 'ô' or 'ó' or 'ò' => 'o',
+        'ç' => 'c',
+        'â' or 'á' or 'à' or 'ä' => 'a',
+        'ê' or 'é' or 'è' or 'ë' => 'e',
+        _ => ch
+    };
 
     private TroopEntityResolutionItem TryResolveFuzzy(string raw, string queryFolded, bool appliedAlias)
     {

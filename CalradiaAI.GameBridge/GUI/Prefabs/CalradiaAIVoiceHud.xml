@@ -1,3 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
 <Prefab>
   <Window>
     <!-- Compact non-interactive upper-right microphone HUD indicator (never captures input or steals focus) -->

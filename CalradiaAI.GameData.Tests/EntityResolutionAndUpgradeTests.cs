@@ -12,7 +12,8 @@ internal static class EntityResolutionAndUpgradeTests
         ("TroopEntityResolver explicit ambiguity for multi-match Eşkıya without arbitrary selection", TestAmbiguousEskiyaHandling),
         ("TroopEntityResolver multi-entity questions (/, comma, ve) and partial resolution preservation", TestMultiEntityAndPartialResolution),
         ("UpgradeTreeService direct targets vs descendants separation, duplicate edge deduplication, zero upgrades, and cycle safety", TestUpgradeGraphSemanticsAndDuplicateEdges),
-        ("Live Bannerlord v1.4.8.119303 catalog resolution of 'valandiya öncüsü / eşkiya hangi birliklere yükseltilebilir?'", TestLiveCatalogRealWhisperFailureQuery)
+        ("Live Bannerlord v1.4.8.119303 catalog resolution of 'valandiya öncüsü / eşkiya hangi birliklere yükseltilebilir?'", TestLiveCatalogRealWhisperFailureQuery),
+        ("Turkish Unicode preservation & bounded intra-word '?' / U+FFFD recovery (Vlandiya Öncüsü, Eşkıya, ÇÖĞÜŞ, İmparatorluk)", TestTurkishUnicodeAndBoundedCorruptionRecovery)
     ];
 
     private static TroopRepository CreateSyntheticCatalog()
@@ -285,6 +286,61 @@ internal static class EntityResolutionAndUpgradeTests
         var highwaymanDirect = tree.GetDirectUpgrades("mountain_bandits_chief", "tr");
         Require(highwaymanDirect.SourceExists && highwaymanDirect.Targets.Any(t => t.TargetStringId == "vlandian_champion"),
             "mountain_bandits_chief (Eşkıya) must directly upgrade to vlandian_champion in live catalog.");
+    }
+
+    private static void TestTurkishUnicodeAndBoundedCorruptionRecovery()
+    {
+        // Verify TurkishTextNormalizer preserves all 12 Turkish letters cleanly without introducing '?'.
+        var normAll = TurkishTextNormalizer.NormalizeTurkish("Vlandiya Öncüsü Eşkıya İmparatorluk Kuzait Aseray ÇÖĞÜŞ çöğüş ıİ");
+        Require(normAll == "vlandiya öncüsü eşkıya imparatorluk kuzait aseray çöğüş çöğüş ıi",
+            "TurkishTextNormalizer corrupted Turkish characters: " + normAll);
+        Require(!normAll.Contains('?') && !normAll.Contains('\uFFFD'), "Unexpected corruption char in normalized text.");
+
+        var syntheticRepo = CreateSyntheticCatalog();
+        var resolver = new TroopEntityResolver(syntheticRepo);
+
+        // Intact Unicode exact & case-insensitive resolution
+        var exact = resolver.ResolveQuestion("Vlandiya Öncüsü hangi birliklere yükseltilebilir?");
+        Require(exact.Items.Count == 1 && exact.Items[0].MatchKind == EntityMatchKind.Exact &&
+                exact.Items[0].ResolvedTroop?.StringId == "vlandian_vanguard",
+            "Intact 'Vlandiya Öncüsü' must resolve via Exact match.");
+
+        var lower = resolver.ResolveQuestion("Vlandiya öncüsü hangi birliklere yükseltilebilir?");
+        Require(lower.Items.Count == 1 && lower.Items[0].ResolvedTroop?.StringId == "vlandian_vanguard",
+            "Lowercase 'Vlandiya öncüsü' must resolve to vlandian_vanguard.");
+
+        // Narrowly bounded intra-word corruption recovery (preserves raw question untouched)
+        var qCorrupt = resolver.ResolveQuestion("Vlandiya ?ncüsü hangi birliklere yükseltilebilir?");
+        Require(qCorrupt.RawQuestion == "Vlandiya ?ncüsü hangi birliklere yükseltilebilir?", "RawQuestion must never be rewritten.");
+        Require(qCorrupt.Items.Count == 1 && qCorrupt.Items[0].ResolvedTroop?.StringId == "vlandian_vanguard",
+            $"Intra-word '?' recovery failed for 'Vlandiya ?ncüsü': {qCorrupt.Items.FirstOrDefault()?.MatchKind}");
+
+        var repCorrupt = resolver.ResolveQuestion("Vlandiya \uFFFDncüsü hangi birliklere yükseltilebilir?");
+        Require(repCorrupt.Items.Count == 1 && repCorrupt.Items[0].ResolvedTroop?.StringId == "vlandian_vanguard",
+            "Intra-word U+FFFD recovery failed for 'Vlandiya \\uFFFDncüsü'.");
+
+        // Ambiguous corrupted token ('E?kıya') must return Ambiguous (NEVER pick a single troop arbitrarily!)
+        var ambCorrupt = resolver.ResolveExpression("E?kıya");
+        Require(ambCorrupt.MatchKind == EntityMatchKind.Ambiguous && ambCorrupt.AmbiguousCandidates.Count >= 2,
+            "Corrupted 'E?kıya' must resolve as Ambiguous, never arbitrarily picked.");
+
+        // Arbitrary wildcards must NEVER match any troop.
+        var arbitrary = resolver.ResolveExpression("??");
+        Require(arbitrary.MatchKind == EntityMatchKind.NoMatch, "Arbitrary '??' must remain NoMatch.");
+
+        // Real v1.4.8.119303 catalog check when installed
+        var datasetPath = GameDataStore.GetDatasetFilePath("v1.4.8.119303");
+        if (File.Exists(datasetPath))
+        {
+            var liveRepo = new TroopRepository(GameDataStore.Load(datasetPath));
+            var liveResolver = new TroopEntityResolver(liveRepo);
+            var liveExact = liveResolver.ResolveQuestion("Vlandiya Öncüsü hangi birliklere yükseltilebilir?");
+            Require(liveExact.Items.Count == 1 && liveExact.Items[0].ResolvedTroop?.StringId == "vlandian_vanguard",
+                "Live catalog exact match for 'Vlandiya Öncüsü' failed.");
+            var liveRecovered = liveResolver.ResolveQuestion("Vlandiya ?ncüsü hangi birliklere yükseltilebilir?");
+            Require(liveRecovered.Items.Count == 1 && liveRecovered.Items[0].ResolvedTroop?.StringId == "vlandian_vanguard",
+                "Live catalog bounded recovery for 'Vlandiya ?ncüsü' failed.");
+        }
     }
 
     private static void Require(bool condition, string message)

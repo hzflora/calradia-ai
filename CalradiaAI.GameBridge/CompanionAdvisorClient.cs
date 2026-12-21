@@ -408,6 +408,7 @@ namespace CalradiaAI.GameBridge
 
         private static readonly TimeSpan DefaultStatusTimeout = TimeSpan.FromSeconds(3);
         private static readonly TimeSpan DefaultAskTimeout = TimeSpan.FromSeconds(130);
+        private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
         private static readonly HttpClient SharedHttp = CreateLoopbackHttpClient();
 
@@ -463,7 +464,7 @@ namespace CalradiaAI.GameBridge
                                 "Yerel CalradiaAI.Web sunucusu durum döndürmedi (HTTP " + (int)response.StatusCode + ").");
                         }
 
-                        var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        var json = await ReadUtf8StringAsync(response.Content).ConfigureAwait(false);
                         var fields = SimpleJsonObjectParser.ParseFlatObject(json);
 
                         return new CompanionAdvisorStatusResult(
@@ -526,10 +527,10 @@ namespace CalradiaAI.GameBridge
                 {
                     using (var request = new HttpRequestMessage(HttpMethod.Post, uri))
                     {
-                        request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+                        request.Content = new StringContent(payload, Utf8NoBom, "application/json");
                         using (var response = await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, linked.Token).ConfigureAwait(false))
                         {
-                            var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            var json = await ReadUtf8StringAsync(response.Content).ConfigureAwait(false);
                             var fields = SimpleJsonObjectParser.ParseFlatObject(json);
 
                             var succeeded = response.IsSuccessStatusCode && GetBool(fields, "succeeded", false);
@@ -616,7 +617,7 @@ namespace CalradiaAI.GameBridge
                             return new CompanionConversationHistoryResult(false, 0, Array.Empty<CompanionConversationEntry>());
                         }
 
-                        var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        var json = await ReadUtf8StringAsync(response.Content).ConfigureAwait(false);
                         var root = SimpleJsonObjectParser.ParseFlatObject(json);
                         var version = GetLong(root, "version", 0);
                         var rawItems = SimpleJsonObjectParser.ParseArrayObjects(json, "entries");
@@ -665,7 +666,7 @@ namespace CalradiaAI.GameBridge
                 {
                     using (var request = new HttpRequestMessage(HttpMethod.Post, uri))
                     {
-                        request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+                        request.Content = new StringContent("{}", Utf8NoBom, "application/json");
                         using (var response = await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, linked.Token).ConfigureAwait(false))
                         {
                             return response.IsSuccessStatusCode;
@@ -700,7 +701,7 @@ namespace CalradiaAI.GameBridge
                 {
                     using (var request = new HttpRequestMessage(HttpMethod.Post, uri))
                     {
-                        request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+                        request.Content = new StringContent(payload, Utf8NoBom, "application/json");
                         using (var response = await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, linked.Token).ConfigureAwait(false))
                         {
                             return response.IsSuccessStatusCode;
@@ -734,7 +735,7 @@ namespace CalradiaAI.GameBridge
                             return CreateUnreachableVoiceStatus();
                         }
 
-                        var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        var json = await ReadUtf8StringAsync(response.Content).ConfigureAwait(false);
                         var fields = SimpleJsonObjectParser.ParseFlatObject(json);
                         var micNames = SimpleJsonObjectParser.ParseArrayObjectStringProperty(json, "availableMicrophones", "name");
 
@@ -837,10 +838,10 @@ namespace CalradiaAI.GameBridge
                 {
                     using (var request = new HttpRequestMessage(HttpMethod.Post, uri))
                     {
-                        request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+                        request.Content = new StringContent(payload, Utf8NoBom, "application/json");
                         using (var response = await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, linked.Token).ConfigureAwait(false))
                         {
-                            var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            var json = await ReadUtf8StringAsync(response.Content).ConfigureAwait(false);
                             var fields = SimpleJsonObjectParser.ParseFlatObject(json);
                             return new CompanionVoiceConfigApplyResult(
                                 backendReachable: true,
@@ -871,7 +872,7 @@ namespace CalradiaAI.GameBridge
                 {
                     using (var request = new HttpRequestMessage(HttpMethod.Post, uri))
                     {
-                        request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+                        request.Content = new StringContent("{}", Utf8NoBom, "application/json");
                         using (var response = await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, linked.Token).ConfigureAwait(false))
                         {
                             var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
@@ -939,10 +940,10 @@ namespace CalradiaAI.GameBridge
                 {
                     using (var request = new HttpRequestMessage(HttpMethod.Post, uri))
                     {
-                        request.Content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
+                        request.Content = new StringContent(jsonPayload, Utf8NoBom, "application/json");
                         using (var response = await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, linked.Token).ConfigureAwait(false))
                         {
-                            var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            var json = await ReadUtf8StringAsync(response.Content).ConfigureAwait(false);
                             var fields = SimpleJsonObjectParser.ParseFlatObject(json);
                             var accepted = response.IsSuccessStatusCode && GetBool(fields, "accepted", false);
                             var state = GetString(fields, "state", accepted ? "Idle" : "Error");
@@ -1051,8 +1052,8 @@ namespace CalradiaAI.GameBridge
             return new CompanionAdvisorStatusResult(
                 backendReachable: false,
                 isReady: false,
-                providerName: "Gemini Helium",
-                modelName: "gemini-helium",
+                providerName: "Gemma 4 26B + Flash-Lite",
+                modelName: "gemma-4-26b-a4b-it + gemini-3.5-flash-lite",
                 statusMessageTr: messageTr,
                 contextStatusLabelTr: "Yerel CalradiaAI.Web sunucusuna ulaşılamıyor.",
                 contextStatusKind: "Warning",
@@ -1061,6 +1062,23 @@ namespace CalradiaAI.GameBridge
                 isDemo: false,
                 connectionStatus: "disconnected",
                 privacyNoticeTr: DefaultPrivacyNoticeTr);
+        }
+
+        private static async Task<string> ReadUtf8StringAsync(HttpContent content)
+        {
+            if (content == null)
+            {
+                return string.Empty;
+            }
+
+            var bytes = await content.ReadAsByteArrayAsync().ConfigureAwait(false);
+            if (bytes == null || bytes.Length == 0)
+            {
+                return string.Empty;
+            }
+
+            // Explicitly decode as UTF-8 regardless of .NET Framework 4.7.2 HttpContent charset defaults.
+            return Encoding.UTF8.GetString(bytes);
         }
 
         private static HttpClient CreateLoopbackHttpClient()
