@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace CalradiaAI.Speech;
@@ -117,12 +118,42 @@ public sealed record SpeechAvailabilitySnapshot(
     public bool IsPiperReady => PiperCode == PiperAvailabilityCode.Ready;
 }
 
+public sealed record WhisperTranscriptionResult(
+    string RawTranscript,
+    double? AverageTokenProbability,
+    double? MinTokenProbability,
+    double? NoSpeechProbability,
+    int SegmentCount,
+    bool UsedJsonOutput,
+    long ElapsedMilliseconds,
+    string? EffectivePrompt = null,
+    bool UsedSecondPass = false);
+
 public interface ISpeechTranscriber
 {
     bool IsWhisperAvailable { get; }
     string? LastVadFallbackNote { get; }
     SpeechAvailabilitySnapshot GetAvailabilitySnapshot();
     Task<string> TranscribeAsync(string wavPath, CancellationToken cancellationToken = default);
+
+    async Task<WhisperTranscriptionResult> TranscribeDetailedAsync(
+        string wavPath,
+        string? promptOverride = null,
+        CancellationToken cancellationToken = default)
+    {
+        var sw = Stopwatch.StartNew();
+        var text = await TranscribeAsync(wavPath, cancellationToken).ConfigureAwait(false);
+        sw.Stop();
+        return new WhisperTranscriptionResult(
+            RawTranscript: text,
+            AverageTokenProbability: null,
+            MinTokenProbability: null,
+            NoSpeechProbability: null,
+            SegmentCount: string.IsNullOrWhiteSpace(text) ? 0 : 1,
+            UsedJsonOutput: false,
+            ElapsedMilliseconds: sw.ElapsedMilliseconds,
+            EffectivePrompt: promptOverride);
+    }
 }
 
 public interface ISpeechSynthesizer
@@ -265,18 +296,30 @@ public sealed partial class SpeechServices
 
     public async Task<string> TranscribeAsync(string wavPath, CancellationToken cancellationToken = default)
     {
+        var detailed = await TranscribeDetailedAsync(wavPath, promptOverride: null, cancellationToken).ConfigureAwait(false);
+        return detailed.RawTranscript;
+    }
+
+    public async Task<WhisperTranscriptionResult> TranscribeDetailedAsync(
+        string wavPath,
+        string? promptOverride = null,
+        CancellationToken cancellationToken = default)
+    {
         var availability = GetAvailabilitySnapshot();
         if (!availability.IsWhisperReady)
             throw new FileNotFoundException(availability.WhisperStatusTr);
 
         using var output = new TemporaryFile("stt", ".txt");
-        var prefix = Path.ChangeExtension(output.Path, null);
+        var prefix = Path.ChangeExtension(output.Path, null)!;
+        var jsonPath = prefix + ".json";
         var executable = availability.WhisperExePath;
         var built = BuildWhisperArguments(
             config,
             wavPath,
             prefix,
-            vocabularyProvider: _vocabularyProvider);
+            promptOverride: promptOverride,
+            vocabularyProvider: _vocabularyProvider,
+            includeJsonFullOutput: true);
         LastVadFallbackNote = built.VadFallbackNote;
         LastPromptFallbackNote = null;
         LastEffectiveWhisperPrompt = built.EffectivePrompt;
@@ -289,62 +332,205 @@ public sealed partial class SpeechServices
             return psi;
         }
 
+        var sw = Stopwatch.StartNew();
         try
         {
-            var run = await _processRunner.RunAsync(CreateStartInfo(built.Arguments), cancellationToken: cancellationToken).ConfigureAwait(false);
-            LastWhisperExitCode = run.ExitCode;
-            LastWhisperElapsedMilliseconds = run.ElapsedMilliseconds;
-            LastWhisperStderrSummary = run.StderrSummary;
-        }
-        catch (SpeechProcessException ex) when (built.PromptApplied && IsUnsupportedPromptOptionError(ex.StderrSummary))
-        {
-            // Safe fallback when an older whisper.cpp binary does not support --prompt / --carry-initial-prompt.
-            LastPromptFallbackNote = "Whisper yürütülebilir dosyası --prompt seçeneğini desteklemedi; başlangıç sözlüğü olmadan devam edildi.";
-            LastEffectiveWhisperPrompt = null;
-
-            var fallbackBuilt = BuildWhisperArguments(
-                config,
-                wavPath,
-                prefix,
-                promptOverride: string.Empty,
-                disableDefaultVocabularyPrompt: true);
-
             try
             {
+                var run = await _processRunner.RunAsync(CreateStartInfo(built.Arguments), cancellationToken: cancellationToken).ConfigureAwait(false);
+                LastWhisperExitCode = run.ExitCode;
+                LastWhisperElapsedMilliseconds = run.ElapsedMilliseconds;
+                LastWhisperStderrSummary = run.StderrSummary;
+            }
+            catch (SpeechProcessException ex) when (built.PromptApplied && IsUnsupportedPromptOptionError(ex.StderrSummary))
+            {
+                // Safe fallback when an older whisper.cpp binary does not support --prompt / --carry-initial-prompt.
+                LastPromptFallbackNote = "Whisper yürütülebilir dosyası --prompt seçeneğini desteklemedi; başlangıç sözlüğü olmadan devam edildi.";
+                LastEffectiveWhisperPrompt = null;
+
+                var fallbackBuilt = BuildWhisperArguments(
+                    config,
+                    wavPath,
+                    prefix,
+                    promptOverride: string.Empty,
+                    disableDefaultVocabularyPrompt: true,
+                    includeJsonFullOutput: false);
+
+                try
+                {
+                    var retryRun = await _processRunner.RunAsync(CreateStartInfo(fallbackBuilt.Arguments), cancellationToken: cancellationToken).ConfigureAwait(false);
+                    LastWhisperExitCode = retryRun.ExitCode;
+                    LastWhisperElapsedMilliseconds = retryRun.ElapsedMilliseconds;
+                    LastWhisperStderrSummary = retryRun.StderrSummary;
+                }
+                catch (SpeechProcessException retryEx)
+                {
+                    LastWhisperExitCode = retryEx.ExitCode;
+                    LastWhisperElapsedMilliseconds = retryEx.ElapsedMilliseconds;
+                    LastWhisperStderrSummary = retryEx.StderrSummary;
+                    throw;
+                }
+            }
+            catch (SpeechProcessException ex) when (IsUnsupportedJsonOptionError(ex.StderrSummary))
+            {
+                var fallbackBuilt = BuildWhisperArguments(
+                    config,
+                    wavPath,
+                    prefix,
+                    promptOverride: promptOverride,
+                    vocabularyProvider: _vocabularyProvider,
+                    includeJsonFullOutput: false);
+
                 var retryRun = await _processRunner.RunAsync(CreateStartInfo(fallbackBuilt.Arguments), cancellationToken: cancellationToken).ConfigureAwait(false);
                 LastWhisperExitCode = retryRun.ExitCode;
                 LastWhisperElapsedMilliseconds = retryRun.ElapsedMilliseconds;
                 LastWhisperStderrSummary = retryRun.StderrSummary;
             }
-            catch (SpeechProcessException retryEx)
+            catch (SpeechProcessException ex)
             {
-                LastWhisperExitCode = retryEx.ExitCode;
-                LastWhisperElapsedMilliseconds = retryEx.ElapsedMilliseconds;
-                LastWhisperStderrSummary = retryEx.StderrSummary;
+                LastWhisperExitCode = ex.ExitCode;
+                LastWhisperElapsedMilliseconds = ex.ElapsedMilliseconds;
+                LastWhisperStderrSummary = ex.StderrSummary;
                 throw;
             }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+            {
+                LastWhisperExitCode = null;
+                LastWhisperStderrSummary = ex.Message;
+                throw new InvalidOperationException("Whisper başlatılamadı", ex);
+            }
+
+            sw.Stop();
+
+            // Prefer full JSON output (-ojf) when present so we retain real acoustic token probabilities and no-speech metrics.
+            if (File.Exists(jsonPath))
+            {
+                try
+                {
+                    var jsonContent = await File.ReadAllTextAsync(jsonPath, cancellationToken).ConfigureAwait(false);
+                    var parsed = ParseWhisperJsonFull(jsonContent, LastWhisperElapsedMilliseconds > 0 ? LastWhisperElapsedMilliseconds : sw.ElapsedMilliseconds, LastEffectiveWhisperPrompt);
+                    if (parsed is not null)
+                    {
+                        return parsed;
+                    }
+                }
+                catch
+                {
+                    // Fall back cleanly to .txt if JSON parsing fails.
+                }
+            }
+
+            if (!File.Exists(output.Path))
+                throw new InvalidDataException("Whisper metin dosyası oluşturmadı.");
+            var cleaned = CleanTranscript(await File.ReadAllTextAsync(output.Path, cancellationToken).ConfigureAwait(false));
+            return new WhisperTranscriptionResult(
+                RawTranscript: cleaned,
+                AverageTokenProbability: null,
+                MinTokenProbability: null,
+                NoSpeechProbability: null,
+                SegmentCount: string.IsNullOrWhiteSpace(cleaned) ? 0 : 1,
+                UsedJsonOutput: false,
+                ElapsedMilliseconds: LastWhisperElapsedMilliseconds > 0 ? LastWhisperElapsedMilliseconds : sw.ElapsedMilliseconds,
+                EffectivePrompt: LastEffectiveWhisperPrompt);
         }
-        catch (SpeechProcessException ex)
+        finally
         {
-            LastWhisperExitCode = ex.ExitCode;
-            LastWhisperElapsedMilliseconds = ex.ElapsedMilliseconds;
-            LastWhisperStderrSummary = ex.StderrSummary;
-            throw;
+            try { if (File.Exists(jsonPath)) File.Delete(jsonPath); } catch { }
         }
-        catch (OperationCanceledException)
+    }
+
+    public static WhisperTranscriptionResult? ParseWhisperJsonFull(
+        string jsonText,
+        long elapsedMs = 0,
+        string? effectivePrompt = null)
+    {
+        if (string.IsNullOrWhiteSpace(jsonText)) return null;
+
+        JsonDocument doc;
+        try
         {
-            throw;
+            doc = JsonDocument.Parse(jsonText);
         }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+        catch (JsonException)
         {
-            LastWhisperExitCode = null;
-            LastWhisperStderrSummary = ex.Message;
-            throw new InvalidOperationException("Whisper başlatılamadı", ex);
+            return null;
         }
 
-        if (!File.Exists(output.Path))
-            throw new InvalidDataException("Whisper metin dosyası oluşturmadı.");
-        return CleanTranscript(await File.ReadAllTextAsync(output.Path, cancellationToken).ConfigureAwait(false));
+        using var _ = doc;
+        var root = doc.RootElement;
+        if (root.ValueKind != JsonValueKind.Object) return null;
+
+        if (!root.TryGetProperty("transcription", out var segments) || segments.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var textParts = new List<string>();
+        var tokenProbs = new List<double>();
+        var noSpeechProbs = new List<double>();
+        var segCount = 0;
+
+        foreach (var seg in segments.EnumerateArray())
+        {
+            if (seg.ValueKind != JsonValueKind.Object) continue;
+            segCount++;
+
+            if (seg.TryGetProperty("text", out var tProp) && tProp.ValueKind == JsonValueKind.String)
+            {
+                var t = tProp.GetString();
+                if (!string.IsNullOrWhiteSpace(t)) textParts.Add(t);
+            }
+
+            if (seg.TryGetProperty("no_speech_prob", out var nsProp) && nsProp.ValueKind == JsonValueKind.Number && nsProp.TryGetDouble(out var ns))
+            {
+                noSpeechProbs.Add(Math.Clamp(ns, 0.0, 1.0));
+            }
+
+            if (seg.TryGetProperty("tokens", out var tokensEl) && tokensEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var tok in tokensEl.EnumerateArray())
+                {
+                    if (tok.ValueKind != JsonValueKind.Object) continue;
+                    var tokText = tok.TryGetProperty("text", out var tt) && tt.ValueKind == JsonValueKind.String ? tt.GetString() : null;
+                    if (string.IsNullOrWhiteSpace(tokText) || (tokText.StartsWith("[_", StringComparison.Ordinal) && tokText.EndsWith("]", StringComparison.Ordinal)))
+                    {
+                        continue; // skip special control tokens like [_BEG_], [_TT_0]
+                    }
+
+                    if (tok.TryGetProperty("p", out var pProp) && pProp.ValueKind == JsonValueKind.Number && pProp.TryGetDouble(out var p))
+                    {
+                        tokenProbs.Add(Math.Clamp(p, 0.0, 1.0));
+                    }
+                }
+            }
+        }
+
+        var combined = CleanTranscript(string.Join(" ", textParts));
+        double? avgProb = tokenProbs.Count > 0 ? Math.Round(tokenProbs.Average(), 3) : null;
+        double? minProb = tokenProbs.Count > 0 ? Math.Round(tokenProbs.Min(), 3) : null;
+        double? maxNoSpeech = noSpeechProbs.Count > 0 ? Math.Round(noSpeechProbs.Max(), 3) : null;
+
+        return new WhisperTranscriptionResult(
+            RawTranscript: combined,
+            AverageTokenProbability: avgProb,
+            MinTokenProbability: minProb,
+            NoSpeechProbability: maxNoSpeech,
+            SegmentCount: segCount,
+            UsedJsonOutput: true,
+            ElapsedMilliseconds: elapsedMs,
+            EffectivePrompt: effectivePrompt);
+    }
+
+    internal static bool IsUnsupportedJsonOptionError(string? stderr)
+    {
+        if (string.IsNullOrWhiteSpace(stderr)) return false;
+        var lower = stderr.ToLowerInvariant();
+        return (lower.Contains("-ojf", StringComparison.Ordinal) || lower.Contains("--output-json-full", StringComparison.Ordinal)) &&
+               (lower.Contains("unknown", StringComparison.Ordinal) || lower.Contains("unrecognized", StringComparison.Ordinal) || lower.Contains("invalid", StringComparison.Ordinal));
     }
 
     internal static bool IsUnsupportedPromptOptionError(string? stderr)
@@ -388,7 +574,8 @@ public sealed partial class SpeechServices
         double? noSpeechThresholdOverride = null,
         bool? carryInitialPromptOverride = null,
         ISpeechVocabularyProvider? vocabularyProvider = null,
-        bool disableDefaultVocabularyPrompt = false)
+        bool disableDefaultVocabularyPrompt = false,
+        bool includeJsonFullOutput = false)
     {
         ArgumentNullException.ThrowIfNull(settings);
 
@@ -414,6 +601,11 @@ public sealed partial class SpeechServices
             "-np",
             "-nt"
         };
+
+        if (includeJsonFullOutput)
+        {
+            args.Add("-ojf");
+        }
 
         if (!useGpu)
         {

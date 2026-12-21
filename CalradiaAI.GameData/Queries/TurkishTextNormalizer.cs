@@ -85,14 +85,19 @@ public static class TurkishTextNormalizer
 
     private static readonly string[] CommonTurkishInflectionSuffixes =
     [
+        "larindan", "lerinden",
+        "larimdan", "lerimden",
         "larinin", "lerinin",
         "larini", "lerini",
         "lardan", "lerden",
         "larin", "lerin",
         "lari", "leri",
         "lar", "ler",
-        "sinin", "sunun", "sini", "sunu",
-        "nin", "nun", "nı", "ni", "nu",
+        "inden", "indan",
+        "inin", "unun", "sinin", "sunun",
+        "ine", "ina", "ini", "unu", "sini", "sunu",
+        "ime", "ima", "imde", "imda",
+        "nin", "nun", "ni", "nu",
         "den", "dan", "ten", "tan",
         "de", "da", "te", "ta",
         "yi", "yu", "ya", "ye",
@@ -318,6 +323,88 @@ public static class TurkishTextNormalizer
 
         var dist = ComputeDamerauLevenshteinDistance(a, b);
         return Math.Max(0.0, 1.0 - ((double)dist / maxLen));
+    }
+
+    /// <summary>
+    /// Computes a deterministic Turkish phonetic key capturing common Whisper ASR confusions:
+    /// voiced/unvoiced consonant pairs (d/t, b/p, g/ğ/k, c/ç, z/s/ş, v/f), vowel harmony shifts (a/e, ı/i, o/ö/u/ü),
+    /// and duplicate adjacent letters. Used strictly for bounded entity candidate matching, never global autocorrection.
+    /// </summary>
+    public static string ComputeTurkishPhoneticKey(string? input)
+    {
+        var folded = FoldWithApostropheStem(input);
+        if (folded.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        var sb = new StringBuilder(folded.Length);
+        char prev = '\0';
+        for (var i = 0; i < folded.Length; i++)
+        {
+            var ch = folded[i];
+            if (ch == ' ')
+            {
+                if (prev != ' ' && sb.Length > 0)
+                {
+                    sb.Append(' ');
+                    prev = ' ';
+                }
+                continue;
+            }
+
+            if (!char.IsLetterOrDigit(ch)) continue;
+
+            var mapped = ch switch
+            {
+                'a' or 'e' => 'a',
+                'i' => 'i',
+                'o' or 'u' => 'u',
+                'b' or 'p' => 'p',
+                'd' or 't' => 't',
+                'g' or 'k' or 'q' => 'k',
+                'c' => 'c',
+                'z' or 's' => 's',
+                'v' or 'f' or 'w' => 'f',
+                'j' => 's',
+                _ => ch
+            };
+
+            if (mapped != prev)
+            {
+                sb.Append(mapped);
+                prev = mapped;
+            }
+        }
+
+        return sb.ToString().Trim();
+    }
+
+    /// <summary>
+    /// Combines folded Damerau-Levenshtein similarity (45%) with Turkish phonetic-key similarity (55%)
+    /// to recover Whisper misrecognitions such as "Legeda" -> "Lageta" and "Valandiya" -> "Vlandiya"
+    /// without matching unrelated words.
+    /// </summary>
+    public static double ComputeTurkishPhoneticSimilarity(string? a, string? b)
+    {
+        var fa = FoldWithApostropheStem(a);
+        var fb = FoldWithApostropheStem(b);
+        if (fa.Length == 0 || fb.Length == 0)
+        {
+            return 0.0;
+        }
+
+        if (string.Equals(fa, fb, StringComparison.Ordinal))
+        {
+            return 1.0;
+        }
+
+        var editSim = ComputeSimilarity(fa, fb);
+        var pa = ComputeTurkishPhoneticKey(fa);
+        var pb = ComputeTurkishPhoneticKey(fb);
+        var phoneticSim = ComputeSimilarity(pa, pb);
+
+        return Math.Clamp((editSim * 0.45) + (phoneticSim * 0.55), 0.0, 1.0);
     }
 
     private static char FoldChar(char ch) => ch switch

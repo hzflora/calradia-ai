@@ -11,6 +11,7 @@ public static class ConversationStage
     public const string Recording = "Recording";
     public const string ProcessingAudio = "ProcessingAudio";
     public const string Transcribing = "Transcribing";
+    public const string AwaitingConfirmation = "AwaitingConfirmation";
     public const string Thinking = "Thinking";
     public const string Speaking = "Speaking";
     public const string Completed = "Completed";
@@ -18,7 +19,7 @@ public static class ConversationStage
     public const string Cancelled = "Cancelled";
 
     public static bool IsActive(string stage) =>
-        stage is Recording or ProcessingAudio or Transcribing or Thinking or Speaking;
+        stage is Recording or ProcessingAudio or Transcribing or AwaitingConfirmation or Thinking or Speaking;
 }
 
 public sealed record ConversationEntry(
@@ -37,7 +38,12 @@ public sealed record ConversationEntry(
     DateTimeOffset UpdatedAtUtc,
     string? ResolutionSummaryTr = null,
     string? ModelLabelTr = null,
-    bool UsedFallback = false)
+    bool UsedFallback = false,
+    string? RawTranscript = null,
+    string? NormalizedInterpretation = null,
+    string? DetectedIntent = null,
+    bool ConfirmationRequired = false,
+    string? ConfirmationPromptTr = null)
 {
     public bool IsActive => ConversationStage.IsActive(Stage);
 }
@@ -72,7 +78,12 @@ public interface IConversationHistoryStore
         long? elapsedMilliseconds = null,
         string? resolutionSummaryTr = null,
         string? modelLabelTr = null,
-        bool? usedFallback = null);
+        bool? usedFallback = null,
+        string? rawTranscript = null,
+        string? normalizedInterpretation = null,
+        string? detectedIntent = null,
+        bool? confirmationRequired = null,
+        string? confirmationPromptTr = null);
 
     /// <summary>
     /// Clears completed, failed, and cancelled history entries while preserving any active
@@ -180,7 +191,12 @@ public sealed class ConversationHistoryStore : IConversationHistoryStore
         long? elapsedMilliseconds = null,
         string? resolutionSummaryTr = null,
         string? modelLabelTr = null,
-        bool? usedFallback = null)
+        bool? usedFallback = null,
+        string? rawTranscript = null,
+        string? normalizedInterpretation = null,
+        string? detectedIntent = null,
+        bool? confirmationRequired = null,
+        string? confirmationPromptTr = null)
     {
         if (string.IsNullOrWhiteSpace(interactionId))
         {
@@ -211,6 +227,11 @@ public sealed class ConversationHistoryStore : IConversationHistoryStore
                 ResolutionSummaryTr = resolutionSummaryTr ?? current.ResolutionSummaryTr,
                 ModelLabelTr = modelLabelTr ?? current.ModelLabelTr,
                 UsedFallback = usedFallback ?? current.UsedFallback,
+                RawTranscript = rawTranscript ?? current.RawTranscript,
+                NormalizedInterpretation = normalizedInterpretation ?? current.NormalizedInterpretation,
+                DetectedIntent = detectedIntent ?? current.DetectedIntent,
+                ConfirmationRequired = confirmationRequired ?? current.ConfirmationRequired,
+                ConfirmationPromptTr = confirmationPromptTr ?? current.ConfirmationPromptTr,
                 UpdatedAtUtc = now
             };
 

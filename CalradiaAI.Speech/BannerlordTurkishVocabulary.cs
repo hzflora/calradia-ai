@@ -53,15 +53,17 @@ public sealed class BannerlordTurkishVocabularyProvider : ISpeechVocabularyProvi
         "arbaletçi",
         "birlik ağacı",
         "yükseltme",
-        "terfi",
-        "kültür",
-        "sefer",
-        "ordu",
+        "esir",
+        "savaş",
+        "kalkan duvarı",
+        "formasyon",
         "garnizon",
         "milis",
         "kuşatma",
         "şehir",
-        "kale"
+        "kale",
+        "Lageta",
+        "Poros"
     ];
 
     public static BannerlordTurkishVocabularyProvider Default { get; } = new();
@@ -162,6 +164,48 @@ public sealed class BannerlordTurkishVocabularyProvider : ISpeechVocabularyProvi
                     dynamicCount++;
                 }
             }
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Builds a tightly bounded second-pass Whisper prompt prioritizing only the top candidate
+    /// canonical entity names (settlements, troops, kingdoms) plus essential Turkish Bannerlord verbs.
+    /// Never dumps the full catalog.
+    /// </summary>
+    public static string BuildTargetedSecondPassPrompt(
+        IEnumerable<string> candidateEntities,
+        int maxLength = SpeechServices.MaxWhisperPromptLength)
+    {
+        var boundedMax = Math.Clamp(maxLength, 32, SpeechServices.MaxWhisperPromptLength);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var sb = new StringBuilder(boundedMax);
+
+        void TryAdd(string? term)
+        {
+            var cleaned = SanitizeTerm(term);
+            if (cleaned.Length < 2 || cleaned.Length > 48) return;
+            if (!seen.Add(cleaned.ToLower(TurkishCulture))) return;
+            var sep = sb.Length > 0 ? ", " : string.Empty;
+            if (sb.Length + sep.Length + cleaned.Length > boundedMax) return;
+            sb.Append(sep).Append(cleaned);
+        }
+
+        var count = 0;
+        if (candidateEntities is not null)
+        {
+            foreach (var c in candidateEntities)
+            {
+                if (count >= 8) break;
+                TryAdd(c);
+                count++;
+            }
+        }
+
+        foreach (var term in new[] { "Bannerlord", "şehrine", "saldırmalı mıyım", "yükseltilebilir", "esirlerim", "birliğim", "savaş", "garnizon", "piyade", "süvari" })
+        {
+            TryAdd(term);
         }
 
         return sb.ToString();

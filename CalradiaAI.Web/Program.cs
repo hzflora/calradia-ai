@@ -52,7 +52,7 @@ public static class WebDashboardApp
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
             kestrel.Listen(IPAddress.Loopback, listenPort);
-            kestrel.Limits.MaxRequestBodySize = SnapshotConstants.MaxV7PayloadBytes;
+            kestrel.Limits.MaxRequestBodySize = SnapshotConstants.MaxV8PayloadBytes;
         });
 
         builder.Services.ConfigureHttpJsonOptions(json =>
@@ -94,6 +94,9 @@ public static class WebDashboardApp
         builder.Services.AddSingleton<IStaticGameDataRetriever, StaticGameDataRetriever>();
         builder.Services.AddSingleton<ISettlementIntelligenceService, SettlementIntelligenceService>();
         builder.Services.AddSingleton<IKingdomIntelligenceService, KingdomIntelligenceService>();
+        builder.Services.AddSingleton<IPartyUpgradeIntelligenceService, PartyUpgradeIntelligenceService>();
+        builder.Services.AddSingleton<IPrisonerRecruitmentIntelligenceService, PrisonerRecruitmentIntelligenceService>();
+        builder.Services.AddSingleton<IBattleIntelligenceService, BattleIntelligenceService>();
         builder.Services.AddSingleton<IAdvisorContextService, AdvisorContextService>();
         if (advisorProviderOverride is not null)
         {
@@ -133,6 +136,7 @@ public static class WebDashboardApp
             builder.Services.AddSingleton<ISpeechSynthesizer>(sp => sp.GetRequiredService<SpeechServices>());
             builder.Services.AddSingleton<IAudioPlayer>(sp => sp.GetRequiredService<SpeechServices>());
             builder.Services.AddSingleton<IAudioCaptureFactory, NAudioCaptureFactory>();
+            builder.Services.AddSingleton<ITurkishSpeechRecoveryService, TurkishSpeechRecoveryService>();
             builder.Services.AddSingleton<IVoiceSessionService, VoiceSessionService>();
         }
         builder.Services.AddHostedService<StalenessMonitorService>();
@@ -221,7 +225,7 @@ public static class WebDashboardApp
             {
                 status = "ok",
                 service = "CalradiaAI.Web",
-                version = typeof(WebDashboardApp).Assembly.GetName().Version?.ToString() ?? "0.4.0.0",
+                version = typeof(WebDashboardApp).Assembly.GetName().Version?.ToString() ?? "0.5.0.0",
                 utcNow = clock.GetUtcNow(),
                 supportedSchemaVersion = SnapshotConstants.SupportedSchemaVersion,
                 latestSchemaVersion = SnapshotConstants.LatestSchemaVersion,
@@ -233,6 +237,7 @@ public static class WebDashboardApp
                 maxV5PayloadBytes = SnapshotConstants.MaxV5PayloadBytes,
                 maxV6PayloadBytes = SnapshotConstants.MaxV6PayloadBytes,
                 maxV7PayloadBytes = SnapshotConstants.MaxV7PayloadBytes,
+                maxV8PayloadBytes = SnapshotConstants.MaxV8PayloadBytes,
                 connectionStatus = state.ConnectionStatus,
                 hasSnapshot = state.HasSnapshot,
                 isStale = state.IsStale
@@ -978,6 +983,60 @@ public static class WebDashboardApp
             return Results.Ok(result);
         });
 
+        app.MapPost("/api/voice/confirm", async (
+            HttpContext httpContext,
+            IVoiceSessionService voiceSessionService,
+            CancellationToken cancellationToken) =>
+        {
+            httpContext.Response.Headers.CacheControl = "no-store";
+            string? sessionId = null;
+            var (payload, tooLarge) = await ReadBoundedBodyAsync(httpContext.Request.Body, 1024, cancellationToken);
+            if (!tooLarge && payload.Length > 0)
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(payload);
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                        doc.RootElement.TryGetProperty("sessionId", out var sp) &&
+                        sp.ValueKind == JsonValueKind.String)
+                    {
+                        sessionId = sp.GetString();
+                    }
+                }
+                catch (JsonException) { }
+            }
+
+            var response = await voiceSessionService.ConfirmPendingInterpretationAsync(sessionId);
+            return Results.Ok(response);
+        });
+
+        app.MapPost("/api/voice/reject", async (
+            HttpContext httpContext,
+            IVoiceSessionService voiceSessionService,
+            CancellationToken cancellationToken) =>
+        {
+            httpContext.Response.Headers.CacheControl = "no-store";
+            string? sessionId = null;
+            var (payload, tooLarge) = await ReadBoundedBodyAsync(httpContext.Request.Body, 1024, cancellationToken);
+            if (!tooLarge && payload.Length > 0)
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(payload);
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                        doc.RootElement.TryGetProperty("sessionId", out var sp) &&
+                        sp.ValueKind == JsonValueKind.String)
+                    {
+                        sessionId = sp.GetString();
+                    }
+                }
+                catch (JsonException) { }
+            }
+
+            var response = await voiceSessionService.RejectPendingInterpretationAsync(sessionId);
+            return Results.Ok(response);
+        });
+
         app.MapPost("/api/snapshots", async (
             HttpContext httpContext,
             SnapshotStore store,
@@ -988,14 +1047,14 @@ public static class WebDashboardApp
             var bodySizeFeature = httpContext.Features.Get<IHttpMaxRequestBodySizeFeature>();
             if (bodySizeFeature is { IsReadOnly: false })
             {
-                bodySizeFeature.MaxRequestBodySize = SnapshotConstants.MaxV7PayloadBytes;
+                bodySizeFeature.MaxRequestBodySize = SnapshotConstants.MaxV8PayloadBytes;
             }
 
-            if (httpContext.Request.ContentLength is > SnapshotConstants.MaxV7PayloadBytes)
+            if (httpContext.Request.ContentLength is > SnapshotConstants.MaxV8PayloadBytes)
             {
                 httpContext.Response.Headers.Connection = "close";
                 return Results.Json(
-                    new { error = $"Request body cannot exceed {SnapshotConstants.MaxV7PayloadBytes} bytes (768 KiB)." },
+                    new { error = $"Request body cannot exceed {SnapshotConstants.MaxV8PayloadBytes} bytes (1024 KiB)." },
                     statusCode: StatusCodes.Status413PayloadTooLarge);
             }
 
@@ -1004,14 +1063,14 @@ public static class WebDashboardApp
             {
                 var (bytes, tooLarge) = await ReadBoundedBodyAsync(
                     httpContext.Request.Body,
-                    SnapshotConstants.MaxV7PayloadBytes,
+                    SnapshotConstants.MaxV8PayloadBytes,
                     cancellationToken);
 
                 if (tooLarge)
                 {
                     httpContext.Response.Headers.Connection = "close";
                     return Results.Json(
-                        new { error = $"Request body cannot exceed {SnapshotConstants.MaxV7PayloadBytes} bytes (768 KiB)." },
+                        new { error = $"Request body cannot exceed {SnapshotConstants.MaxV8PayloadBytes} bytes (1024 KiB)." },
                         statusCode: StatusCodes.Status413PayloadTooLarge);
                 }
 
@@ -1021,7 +1080,7 @@ public static class WebDashboardApp
             {
                 httpContext.Response.Headers.Connection = "close";
                 return Results.Json(
-                    new { error = $"Request body cannot exceed {SnapshotConstants.MaxV7PayloadBytes} bytes (768 KiB)." },
+                    new { error = $"Request body cannot exceed {SnapshotConstants.MaxV8PayloadBytes} bytes (1024 KiB)." },
                     statusCode: StatusCodes.Status413PayloadTooLarge);
             }
 
