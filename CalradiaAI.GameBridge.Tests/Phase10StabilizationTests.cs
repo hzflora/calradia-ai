@@ -296,8 +296,8 @@ internal static class Phase10StabilizationTests
 
     private static void CheckModuleIdentityAndSingleNotification()
     {
-        Require(ModIdentity.Version == "0.5.1.0" && ModIdentity.VersionTag == "v0.5.1.0",
-            "Mod sürüm kimliği 0.5.1.0 olmalıdır.");
+        Require(ModIdentity.Version == "0.5.1.1" && ModIdentity.VersionTag == "v0.5.1.1",
+            "Mod sürüm kimliği 0.5.1.1 olmalıdır.");
         Require(ModIdentity.DisplayName == "CalradiaAI — Sefer Danışmanı",
             "Mod görünen adı güncellenmemiş.");
 
@@ -306,8 +306,8 @@ internal static class Phase10StabilizationTests
         var emitted = new List<string>();
         Require(notifier.TryNotifyOnce(emitted.Add), "İlk bildirim başarısız.");
         Require(!notifier.TryNotifyOnce(emitted.Add), "İkinci bildirim tekrar edilmemeliydi.");
-        Require(emitted.Count == 1 && emitted[0].Contains("v0.5.1.0", StringComparison.Ordinal),
-            "Bildirim tam 1 kez ve v0.5.1.0 içerecek şekilde gönderilmeliydi.");
+        Require(emitted.Count == 1 && emitted[0].Contains("v0.5.1.1", StringComparison.Ordinal),
+            "Bildirim tam 1 kez ve v0.5.1.1 içerecek şekilde gönderilmeliydi.");
 
         // Safe when display sink throws
         var throwingNotifier = new ModuleLoadNotifier();
@@ -325,8 +325,8 @@ internal static class Phase10StabilizationTests
             "SubModule.xml Name değeri yanlış.");
         Require(moduleEl.Element("Id")?.Attribute("value")?.Value == "CalradiaAI.GameBridge",
             "SubModule.xml Id sabit kalmalıdır.");
-        Require(moduleEl.Element("Version")?.Attribute("value")?.Value == "v0.5.1.0",
-            "SubModule.xml Version v0.5.1.0 olmalıdır.");
+        Require(moduleEl.Element("Version")?.Attribute("value")?.Value == "v0.5.1.1",
+            "SubModule.xml Version v0.5.1.1 olmalıdır.");
 
         var deps = moduleEl.Element("DependedModules")?.Elements("DependedModule").ToList() ?? [];
         var nativeDep = deps.FirstOrDefault(e => e.Attribute("Id")?.Value == "Native");

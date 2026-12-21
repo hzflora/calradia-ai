@@ -295,26 +295,26 @@ internal static class PopupDrawerAndKingdomV7Tests
 
     private static void CheckReleaseVersionSynchronization()
     {
-        const string expectedVersion = "0.5.1.0";
-        const string expectedTag = "v0.5.1.0";
+        const string expectedVersion = "0.5.1.1";
+        const string expectedTag = "v0.5.1.1";
 
         Require(ModIdentity.Version == expectedVersion, "ModIdentity.Version mismatch.");
         Require(ModIdentity.VersionTag == expectedTag, "ModIdentity.VersionTag mismatch.");
         Require(ModIdentity.LoadedNotificationTr.Contains("CalradiaAI " + expectedTag, StringComparison.Ordinal),
-            "Module loaded notification must show CalradiaAI v0.5.1.0.");
+            "Module loaded notification must show CalradiaAI v0.5.1.1.");
 
         var sm = new AdvisorOverlayStateMachine(new AdvisorOverlayConfig());
         Require(sm.TitleText.Contains(expectedTag, StringComparison.Ordinal) &&
                 !sm.TitleText.Contains("v0.4.0.0", StringComparison.Ordinal) &&
                 !sm.TitleText.Contains("v0.3.0.0", StringComparison.Ordinal),
-            "F10 header title must display v0.5.1.0 without stale older version tags.");
+            "F10 header title must display v0.5.1.1 without stale older version tags.");
 
         var repoRoot = FindRepoRoot();
 
         // SubModule.xml
         var subDoc = XDocument.Load(Path.Combine(repoRoot, "CalradiaAI.GameBridge", "SubModule.xml"));
         Require(subDoc.Root?.Element("Version")?.Attribute("value")?.Value == expectedTag,
-            "SubModule.xml Version must be v0.5.1.0.");
+            "SubModule.xml Version must be v0.5.1.1.");
 
         // GameBridge, Contracts, Web, and WPF .csproj version metadata
         foreach (var relProj in new[]
@@ -338,7 +338,7 @@ internal static class PopupDrawerAndKingdomV7Tests
         Require(installScript.Contains(expectedTag, StringComparison.Ordinal) &&
                 !installScript.Contains("v0.4.0.0", StringComparison.Ordinal) &&
                 !installScript.Contains("v0.3.0.0", StringComparison.Ordinal),
-            "install-gamebridge.ps1 must reference v0.5.1.0 with no stale older tags.");
+            "install-gamebridge.ps1 must reference v0.5.1.1 with no stale older tags.");
     }
 
     private static void CheckKingdomV7CollectorAndFactory()
