@@ -314,6 +314,8 @@ internal static class PlaybackInterruptionAndV6Tests
         public CalradiaAI.Advisor.Providers.AdvisorRoutingMode GetRoutingMode() => _mode;
         public CalradiaAI.Advisor.Providers.AdvisorRoutingMode SetRoutingMode(CalradiaAI.Advisor.Providers.AdvisorRoutingMode mode) => _mode = mode;
         public CalradiaAI.Advisor.Providers.AdvisorUsageReport GetUsageReport() => null;
+        public Task<(bool Succeeded, string MessageTr)> TestApiKeyAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult((true, "Tamam"));
         public void ClearHistory() { }
     }
 

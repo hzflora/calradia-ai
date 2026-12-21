@@ -38,6 +38,7 @@
     <Compile Include="..\CalradiaAI.GameBridge\McmSettingsBridge.cs" Link="McmSettingsBridge.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\InGameMarkdownFormatter.cs" Link="InGameMarkdownFormatter.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\CompanionAdvisorClient.cs" Link="CompanionAdvisorClient.cs" />
+    <Compile Include="..\CalradiaAI.GameBridge\CompanionProcessManager.cs" Link="CompanionProcessManager.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\AdvisorOverlayStateMachine.cs" Link="AdvisorOverlayStateMachine.cs" />
   </ItemGroup>
 </Project>

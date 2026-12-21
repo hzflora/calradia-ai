@@ -25,6 +25,8 @@ namespace CalradiaAI.GameBridge
         public string ConnectionStatus { get; }
         public string PrivacyNoticeTr { get; }
         public long HistoryVersion { get; }
+        public bool ApiKeyConfigured { get; }
+        public string ApiKeySource { get; }
 
         public CompanionAdvisorStatusResult(
             bool backendReachable,
@@ -39,7 +41,9 @@ namespace CalradiaAI.GameBridge
             bool isDemo,
             string connectionStatus,
             string privacyNoticeTr,
-            long historyVersion = 0)
+            long historyVersion = 0,
+            bool apiKeyConfigured = false,
+            string apiKeySource = "None")
         {
             BackendReachable = backendReachable;
             IsReady = isReady;
@@ -54,6 +58,31 @@ namespace CalradiaAI.GameBridge
             ConnectionStatus = connectionStatus ?? "waiting";
             PrivacyNoticeTr = privacyNoticeTr ?? CompanionAdvisorClient.DefaultPrivacyNoticeTr;
             HistoryVersion = historyVersion;
+            ApiKeyConfigured = apiKeyConfigured;
+            ApiKeySource = string.IsNullOrWhiteSpace(apiKeySource) ? "None" : apiKeySource;
+        }
+    }
+
+    public sealed class CompanionApiKeyActionResult
+    {
+        public bool BackendReachable { get; }
+        public bool Succeeded { get; }
+        public bool ApiKeyConfigured { get; }
+        public string ApiKeySource { get; }
+        public string MessageTr { get; }
+
+        public CompanionApiKeyActionResult(
+            bool backendReachable,
+            bool succeeded,
+            bool apiKeyConfigured,
+            string apiKeySource,
+            string messageTr)
+        {
+            BackendReachable = backendReachable;
+            Succeeded = succeeded;
+            ApiKeyConfigured = apiKeyConfigured;
+            ApiKeySource = string.IsNullOrWhiteSpace(apiKeySource) ? "None" : apiKeySource;
+            MessageTr = messageTr ?? string.Empty;
         }
     }
 
@@ -422,6 +451,9 @@ namespace CalradiaAI.GameBridge
             bool resetPathsToDefaults,
             CancellationToken cancellationToken);
         Task<CompanionMicTestResult> TestMicrophoneAsync(CancellationToken cancellationToken);
+        Task<CompanionApiKeyActionResult> SaveApiKeyAsync(string apiKey, CancellationToken cancellationToken);
+        Task<CompanionApiKeyActionResult> DeleteApiKeyAsync(CancellationToken cancellationToken);
+        Task<CompanionApiKeyActionResult> TestApiKeyAsync(CancellationToken cancellationToken);
     }
 
     /// <summary>
@@ -509,7 +541,9 @@ namespace CalradiaAI.GameBridge
                             isDemo: GetBool(fields, "isDemo", false),
                             connectionStatus: GetString(fields, "connectionStatus", "waiting"),
                             privacyNoticeTr: GetString(fields, "privacyNoticeTr", DefaultPrivacyNoticeTr),
-                            historyVersion: GetLong(fields, "historyVersion", 0));
+                            historyVersion: GetLong(fields, "historyVersion", 0),
+                            apiKeyConfigured: GetBool(fields, "apiKeyConfigured", false),
+                            apiKeySource: GetString(fields, "apiKeySource", "None"));
                     }
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -519,12 +553,114 @@ namespace CalradiaAI.GameBridge
                 catch (OperationCanceledException)
                 {
                     return CreateUnreachableStatus(
-                        "CalradiaAI.Web (127.0.0.1:5187) durum isteği zaman aşımına uğradı.");
+                        "CalradiaAI arka plan servisi (127.0.0.1:5187) durum isteği zaman aşımına uğradı.");
                 }
                 catch (Exception)
                 {
                     return CreateUnreachableStatus(
-                        "CalradiaAI yerel sunucusuna (127.0.0.1:5187) ulaşılamıyor. CalradiaAI.Web uygulamasının çalıştığından emin ol.");
+                        "CalradiaAI arka plan servisine (127.0.0.1:5187) ulaşılamıyor.");
+                }
+            }
+        }
+
+        public async Task<CompanionApiKeyActionResult> SaveApiKeyAsync(string apiKey, CancellationToken cancellationToken)
+        {
+            var trimmed = apiKey?.Trim();
+            if (string.IsNullOrWhiteSpace(trimmed))
+            {
+                return new CompanionApiKeyActionResult(true, false, false, "None", "Önce bir Gemini API anahtarı yapıştır.");
+            }
+
+            var escapedKey = trimmed.Replace("\\", "\\\\").Replace("\"", "\\\"");
+            var payload = "{\"apiKey\":\"" + escapedKey + "\"}";
+            var uri = new Uri(_baseUri, "/api/advisor/api-key");
+            using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            {
+                linked.CancelAfter(TimeSpan.FromSeconds(5));
+                try
+                {
+                    using (var request = new HttpRequestMessage(HttpMethod.Post, uri))
+                    {
+                        request.Content = new StringContent(payload, Utf8NoBom, "application/json");
+                        using (var response = await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, linked.Token).ConfigureAwait(false))
+                        {
+                            var json = await ReadUtf8StringAsync(response.Content).ConfigureAwait(false);
+                            var fields = SimpleJsonObjectParser.ParseFlatObject(json);
+                            return new CompanionApiKeyActionResult(
+                                backendReachable: true,
+                                succeeded: response.IsSuccessStatusCode && GetBool(fields, "saved", false),
+                                apiKeyConfigured: GetBool(fields, "apiKeyConfigured", false),
+                                apiKeySource: GetString(fields, "apiKeySource", "None"),
+                                messageTr: GetString(fields, "messageTr", response.IsSuccessStatusCode ? "Kaydedildi." : "API anahtarı kaydedilemedi."));
+                        }
+                    }
+                }
+                catch (Exception)
+                {
+                    return new CompanionApiKeyActionResult(false, false, false, "None", "CalradiaAI arka plan servisine ulaşılamıyor.");
+                }
+            }
+        }
+
+        public async Task<CompanionApiKeyActionResult> DeleteApiKeyAsync(CancellationToken cancellationToken)
+        {
+            var uri = new Uri(_baseUri, "/api/advisor/api-key");
+            using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            {
+                linked.CancelAfter(TimeSpan.FromSeconds(5));
+                try
+                {
+                    using (var request = new HttpRequestMessage(HttpMethod.Delete, uri))
+                    using (var response = await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, linked.Token).ConfigureAwait(false))
+                    {
+                        var json = await ReadUtf8StringAsync(response.Content).ConfigureAwait(false);
+                        var fields = SimpleJsonObjectParser.ParseFlatObject(json);
+                        return new CompanionApiKeyActionResult(
+                            backendReachable: true,
+                            succeeded: response.IsSuccessStatusCode && GetBool(fields, "deleted", false),
+                            apiKeyConfigured: GetBool(fields, "apiKeyConfigured", false),
+                            apiKeySource: GetString(fields, "apiKeySource", "None"),
+                            messageTr: GetString(fields, "messageTr", "API anahtarı silindi."));
+                    }
+                }
+                catch (Exception)
+                {
+                    return new CompanionApiKeyActionResult(false, false, false, "None", "CalradiaAI arka plan servisine ulaşılamıyor.");
+                }
+            }
+        }
+
+        public async Task<CompanionApiKeyActionResult> TestApiKeyAsync(CancellationToken cancellationToken)
+        {
+            var uri = new Uri(_baseUri, "/api/advisor/api-key/test");
+            using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            {
+                linked.CancelAfter(TimeSpan.FromSeconds(25));
+                try
+                {
+                    using (var request = new HttpRequestMessage(HttpMethod.Post, uri))
+                    {
+                        request.Content = new StringContent("{}", Utf8NoBom, "application/json");
+                        using (var response = await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, linked.Token).ConfigureAwait(false))
+                        {
+                            var json = await ReadUtf8StringAsync(response.Content).ConfigureAwait(false);
+                            var fields = SimpleJsonObjectParser.ParseFlatObject(json);
+                            return new CompanionApiKeyActionResult(
+                                backendReachable: true,
+                                succeeded: response.IsSuccessStatusCode && GetBool(fields, "succeeded", false),
+                                apiKeyConfigured: GetBool(fields, "apiKeyConfigured", false),
+                                apiKeySource: GetString(fields, "apiKeySource", "None"),
+                                messageTr: GetString(fields, "messageTr", "Bağlantı testi tamamlandı."));
+                        }
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    return new CompanionApiKeyActionResult(true, false, true, "Unknown", "Bağlantı testi zaman aşımına uğradı.");
+                }
+                catch (Exception)
+                {
+                    return new CompanionApiKeyActionResult(false, false, false, "None", "CalradiaAI arka plan servisine ulaşılamıyor.");
                 }
             }
         }

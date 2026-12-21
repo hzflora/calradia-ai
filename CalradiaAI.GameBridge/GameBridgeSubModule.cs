@@ -11,6 +11,7 @@ namespace CalradiaAI.GameBridge
     {
         private readonly ModuleLoadNotifier _loadNotifier = new ModuleLoadNotifier();
         private GameBridgeLogger _logger;
+        private CompanionProcessManager _companionManager;
         private SnapshotPublisher _publisher;
         private AdvisorOverlayController _overlayController;
         private McmSettingsBridge _mcmBridge;
@@ -43,6 +44,7 @@ namespace CalradiaAI.GameBridge
                         $"Logger yalnızca RGL modunda başlatıldı. PID={_logger.ProcessId} | Sürüm={ModIdentity.VersionTag}"));
                 }
 
+                InitializeCompanionManager();
                 InitializePublisher();
                 InitializeOverlayController();
             }
@@ -203,6 +205,24 @@ namespace CalradiaAI.GameBridge
             }
         }
 
+        private void InitializeCompanionManager()
+        {
+            if (_companionManager != null)
+            {
+                return;
+            }
+
+            try
+            {
+                _companionManager = new CompanionProcessManager(logger: _logger);
+                _companionManager.StartBackgroundEnsure();
+            }
+            catch (Exception ex)
+            {
+                _logger?.Error("Arka plan companion yöneticisi başlatılamadı.", ex);
+            }
+        }
+
         private void InitializePublisher()
         {
             if (_publisher != null)
@@ -235,7 +255,8 @@ namespace CalradiaAI.GameBridge
                     uiConfig,
                     new CompanionAdvisorClient(),
                     _logger,
-                    onRequestImmediateSnapshotRefresh: () => _activeBehavior?.RequestImmediateRefresh());
+                    onRequestImmediateSnapshotRefresh: () => _activeBehavior?.RequestImmediateRefresh(),
+                    companionManager: _companionManager);
                 _logger?.Info(
                     "Yerel oyun içi danışman arayüzü hazırlandı. Panel=" + uiConfig.FormatShortcutLabel() +
                     " | Bas-Konuş=" + uiConfig.FormatPushToTalkShortcutLabel());
@@ -267,6 +288,13 @@ namespace CalradiaAI.GameBridge
             if (publisher != null)
             {
                 try { publisher.Dispose(); } catch { }
+            }
+
+            var companion = _companionManager;
+            _companionManager = null;
+            if (companion != null)
+            {
+                try { companion.Dispose(); } catch { }
             }
 
             var logger = _logger;

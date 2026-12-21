@@ -37,6 +37,7 @@ var tests = new (string Name, Action Run)[]
 .Concat(DualModelGameBridgeTests.GetTests())
 .Concat(PopupDrawerAndKingdomV7Tests.GetTests())
 .Concat(V050CollectorsAndConfirmationUiTests.GetTests())
+.Concat(CompanionLifecycleAndMaskedUiTests.GetTests())
 .ToArray();
 
 foreach (var test in tests)

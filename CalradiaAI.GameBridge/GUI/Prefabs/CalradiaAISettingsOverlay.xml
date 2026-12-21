@@ -4,12 +4,12 @@
     <!-- Dedicated native Bannerlord Gauntlet Settings Screen (available even without MCMv5) -->
     <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="BlankWhiteSquare_9" Color="#070B12D8">
       <Children>
-        <Widget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="860" SuggestedHeight="800" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <Widget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="860" SuggestedHeight="870" HorizontalAlignment="Center" VerticalAlignment="Center">
           <Children>
             <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="BlankWhiteSquare_9" Color="#111722F5" DoNotAcceptEvents="true" />
             <BrushWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Brush="Frame1Brush" DoNotAcceptEvents="true" />
 
-            <ListPanel WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" MarginLeft="30" MarginRight="30" MarginTop="22" MarginBottom="20" StackLayout.LayoutMethod="VerticalTopToBottom">
+            <ListPanel WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" MarginLeft="30" MarginRight="30" MarginTop="18" MarginBottom="16" StackLayout.LayoutMethod="VerticalTopToBottom">
               <Children>
                 <!-- Header -->
                 <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="54">
@@ -31,13 +31,43 @@
                 <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="12" MarginTop="4" MarginBottom="6" Sprite="StdAssets\Popup\divider" DoNotAcceptEvents="true" />
 
                 <!-- Diagnostics Summary Banner -->
-                <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="62" MarginBottom="10">
+                <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="56" MarginBottom="8">
                   <Children>
                     <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="BlankWhiteSquare_9" Color="#1A2434EE" DoNotAcceptEvents="true" />
                     <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="WhiteFrame_9" Color="#594A33FF" AlphaFactor="0.7" DoNotAcceptEvents="true" />
-                    <RichTextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" MarginLeft="12" MarginRight="12" MarginTop="8" MarginBottom="8" Brush="CalradiaAI.Status.Text" Text="@DiagnosticsSummaryText" CanBreakWords="true" DoNotAcceptEvents="true" />
+                    <RichTextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" MarginLeft="12" MarginRight="12" MarginTop="6" MarginBottom="6" Brush="CalradiaAI.Status.Text" Text="@DiagnosticsSummaryText" CanBreakWords="true" DoNotAcceptEvents="true" />
                   </Children>
                 </Widget>
+
+                <!-- Group 0: Gemini API Key (Windows Credential Manager) -->
+                <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="22" MarginBottom="2" Brush="CalradiaAI.Progress.Text" Text="GEMINI API ANAHTARI (WİNDOWS KİMLİK BİLGİSİ YÖNETİCİSİ)" DoNotAcceptEvents="true" />
+                <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="18" MarginBottom="4" Brush="CalradiaAI.Header.Subtitle.Text" Text="@ApiKeyStatusLabel" DoNotAcceptEvents="true" />
+                <ListPanel WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="38" MarginBottom="10" StackLayout.LayoutMethod="HorizontalLeftToRight">
+                  <Children>
+                    <Widget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="430" SuggestedHeight="36" VerticalAlignment="Center" MarginRight="10">
+                      <Children>
+                        <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="BlankWhiteSquare_9" Color="#182232F5" DoNotAcceptEvents="true" />
+                        <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="WhiteFrame_9" Color="#7D6440FF" AlphaFactor="0.85" DoNotAcceptEvents="true" />
+                        <EditableTextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" MarginLeft="10" MarginRight="10" Brush="CalradiaAI.Input.Text" IsObfuscationEnabled="true" RealText="@ApiKeyInput" DefaultSearchText="Gemini API anahtarını buraya yapıştır…" MaxLength="260" />
+                      </Children>
+                    </Widget>
+                    <ButtonWidget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="145" SuggestedHeight="34" VerticalAlignment="Center" MarginRight="8" Brush="Popup.Done.Button.NineGrid" IsEnabled="@CanManageApiKey" Command.Click="ExecuteSaveApiKey" DoNotPassEventsToChildren="true">
+                      <Children>
+                        <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Brush="CalradiaAI.Button.Text" Text="Anahtarı Kaydet" DoNotAcceptEvents="true" />
+                      </Children>
+                    </ButtonWidget>
+                    <ButtonWidget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="110" SuggestedHeight="34" VerticalAlignment="Center" MarginRight="8" Brush="Popup.Cancel.Button" IsEnabled="@CanManageApiKey" Command.Click="ExecuteTestApiKey" DoNotPassEventsToChildren="true">
+                      <Children>
+                        <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Brush="CalradiaAI.Button.Text" Text="@TestApiKeyButtonText" DoNotAcceptEvents="true" />
+                      </Children>
+                    </ButtonWidget>
+                    <ButtonWidget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="85" SuggestedHeight="34" VerticalAlignment="Center" Brush="Popup.Cancel.Button" IsEnabled="@CanManageApiKey" Command.Click="ExecuteDeleteApiKey" DoNotPassEventsToChildren="true">
+                      <Children>
+                        <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Brush="CalradiaAI.Button.Text" Text="Sil" DoNotAcceptEvents="true" />
+                      </Children>
+                    </ButtonWidget>
+                  </Children>
+                </ListPanel>
 
                 <!-- Group 1: General -->
                 <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="24" MarginBottom="4" Brush="CalradiaAI.Progress.Text" Text="GENEL AYARLAR" DoNotAcceptEvents="true" />

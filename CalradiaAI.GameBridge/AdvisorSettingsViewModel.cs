@@ -16,6 +16,9 @@ namespace CalradiaAI.GameBridge
         private readonly Action _onClose;
         private readonly Action _onTestMic;
         private readonly Action _onRefreshDependencies;
+        private readonly Action<string> _onSaveApiKey;
+        private readonly Action _onTestApiKey;
+        private readonly Action _onDeleteApiKey;
 
         private bool _voiceEnabled;
         private bool _voiceOutputEnabled;
@@ -25,6 +28,9 @@ namespace CalradiaAI.GameBridge
         private int _maxRecordingSeconds;
         private int _micSelectionIndex;
         private readonly List<string> _micChoices = new List<string>();
+        private string _apiKeyInput = string.Empty;
+        private string _apiKeyStatusLabel = "Durum: Kontrol ediliyor…";
+        private bool _isApiKeyBusy;
         private string _whisperExePath;
         private string _whisperModelPath;
         private string _piperExePath;
@@ -40,13 +46,19 @@ namespace CalradiaAI.GameBridge
             Action<AdvisorOverlayConfig, bool> onSave,
             Action onClose,
             Action onTestMic,
-            Action onRefreshDependencies)
+            Action onRefreshDependencies,
+            Action<string> onSaveApiKey = null,
+            Action onTestApiKey = null,
+            Action onDeleteApiKey = null)
         {
             _baseConfig = currentConfig ?? new AdvisorOverlayConfig();
             _onSave = onSave ?? throw new ArgumentNullException(nameof(onSave));
             _onClose = onClose ?? throw new ArgumentNullException(nameof(onClose));
             _onTestMic = onTestMic ?? throw new ArgumentNullException(nameof(onTestMic));
             _onRefreshDependencies = onRefreshDependencies ?? throw new ArgumentNullException(nameof(onRefreshDependencies));
+            _onSaveApiKey = onSaveApiKey;
+            _onTestApiKey = onTestApiKey;
+            _onDeleteApiKey = onDeleteApiKey;
 
             _voiceEnabled = _baseConfig.VoiceEnabled;
             _voiceOutputEnabled = _baseConfig.VoiceOutputEnabled;
@@ -58,7 +70,7 @@ namespace CalradiaAI.GameBridge
             _whisperModelPath = _baseConfig.WhisperModelPath;
             _piperExePath = _baseConfig.PiperExePath;
             _piperVoicePath = _baseConfig.PiperVoicePath;
-            _feedbackText = "Değişiklikler sonraki sesli oturumda geçerli olur. GEMINI_API_KEY ortam değişkeninden okunur.";
+            _feedbackText = "API anahtarı yalnızca Windows Kimlik Bilgisi Yöneticisi'nde saklanır; düz metin dosyaya yazılmaz.";
 
             PopulateVoiceDiagnostics(latestVoiceStatus);
         }
@@ -103,6 +115,30 @@ namespace CalradiaAI.GameBridge
 
         [DataSourceProperty]
         public string TestMicButtonText => _isTestingMic ? "Test ediliyor…" : "Mikrofonu Test Et";
+
+        [DataSourceProperty]
+        public string ApiKeyInput
+        {
+            get => _apiKeyInput;
+            set
+            {
+                var next = value ?? string.Empty;
+                if (!string.Equals(_apiKeyInput, next, StringComparison.Ordinal))
+                {
+                    _apiKeyInput = next;
+                    OnPropertyChangedWithValue(next, nameof(ApiKeyInput));
+                }
+            }
+        }
+
+        [DataSourceProperty]
+        public string ApiKeyStatusLabel => _apiKeyStatusLabel;
+
+        [DataSourceProperty]
+        public bool CanManageApiKey => !_isApiKeyBusy;
+
+        [DataSourceProperty]
+        public string TestApiKeyButtonText => _isApiKeyBusy ? "İşleniyor…" : "Test Et";
 
         [DataSourceProperty]
         public string WhisperExePath
@@ -231,6 +267,90 @@ namespace CalradiaAI.GameBridge
         {
             _feedbackText = messageTr ?? string.Empty;
             SyncAllProperties();
+        }
+
+        public void PopulateApiKeyStatus(bool isConfigured, string source, bool backendReachable)
+        {
+            if (!backendReachable)
+            {
+                _apiKeyStatusLabel = "Durum: Arka plan servisi çevrimdışı";
+            }
+            else if (isConfigured)
+            {
+                var sourceLabel = string.Equals(source, "EnvironmentVariable", StringComparison.OrdinalIgnoreCase)
+                    ? "Ortam Değişkeni"
+                    : "Windows Kimlik Bilgisi Yöneticisi";
+                _apiKeyStatusLabel = "Durum: Yapılandırıldı (" + sourceLabel + ")";
+            }
+            else
+            {
+                _apiKeyStatusLabel = "Durum: Yapılandırılmamış — anahtarını aşağıya yapıştırıp kaydet";
+            }
+
+            SyncAllProperties();
+        }
+
+        public void SetApiKeyActionResult(bool isBusy, bool isConfigured, string source, string messageTr, bool backendReachable = true, bool clearInput = false)
+        {
+            _isApiKeyBusy = isBusy;
+            if (clearInput)
+            {
+                _apiKeyInput = string.Empty;
+            }
+
+            if (!string.IsNullOrWhiteSpace(messageTr))
+            {
+                _feedbackText = messageTr;
+            }
+
+            PopulateApiKeyStatus(isConfigured, source, backendReachable);
+        }
+
+        public void ExecuteSaveApiKey()
+        {
+            if (_isApiKeyBusy)
+            {
+                return;
+            }
+
+            var key = _apiKeyInput?.Trim();
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                _feedbackText = "Önce Gemini API anahtarını yapıştır.";
+                SyncAllProperties();
+                return;
+            }
+
+            _isApiKeyBusy = true;
+            _feedbackText = "API anahtarı Windows Kimlik Bilgisi Yöneticisi'ne kaydediliyor…";
+            SyncAllProperties();
+            _onSaveApiKey?.Invoke(key);
+        }
+
+        public void ExecuteTestApiKey()
+        {
+            if (_isApiKeyBusy)
+            {
+                return;
+            }
+
+            _isApiKeyBusy = true;
+            _feedbackText = "Gemini API anahtarı test ediliyor…";
+            SyncAllProperties();
+            _onTestApiKey?.Invoke();
+        }
+
+        public void ExecuteDeleteApiKey()
+        {
+            if (_isApiKeyBusy)
+            {
+                return;
+            }
+
+            _isApiKeyBusy = true;
+            _feedbackText = "Kayıtlı API anahtarı siliniyor…";
+            SyncAllProperties();
+            _onDeleteApiKey?.Invoke();
         }
 
         public void ExecuteToggleVoiceEnabled()
@@ -366,6 +486,10 @@ namespace CalradiaAI.GameBridge
             OnPropertyChangedWithValue(FeedbackText, nameof(FeedbackText));
             OnPropertyChangedWithValue(CanTestMic, nameof(CanTestMic));
             OnPropertyChangedWithValue(TestMicButtonText, nameof(TestMicButtonText));
+            OnPropertyChangedWithValue(ApiKeyInput, nameof(ApiKeyInput));
+            OnPropertyChangedWithValue(ApiKeyStatusLabel, nameof(ApiKeyStatusLabel));
+            OnPropertyChangedWithValue(CanManageApiKey, nameof(CanManageApiKey));
+            OnPropertyChangedWithValue(TestApiKeyButtonText, nameof(TestApiKeyButtonText));
             OnPropertyChangedWithValue(WhisperExePath, nameof(WhisperExePath));
             OnPropertyChangedWithValue(WhisperModelPath, nameof(WhisperModelPath));
             OnPropertyChangedWithValue(PiperExePath, nameof(PiperExePath));

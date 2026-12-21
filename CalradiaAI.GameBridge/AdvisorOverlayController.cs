@@ -34,6 +34,7 @@ namespace CalradiaAI.GameBridge
         private readonly ICompanionAdvisorClient _client;
         private readonly GameBridgeLogger _logger;
         private readonly Action _onRequestImmediateSnapshotRefresh;
+        private readonly CompanionProcessManager _companionManager;
         private readonly AdvisorOverlayStateMachine _state;
         private readonly VoiceHudController _voiceHud;
         private readonly FloatingAdvisorButtonController _floatingButton;
@@ -67,6 +68,7 @@ namespace CalradiaAI.GameBridge
         private GauntletMovieIdentifier _settingsMovieIdentifier;
         private AdvisorSettingsViewModel _settingsViewModel;
 
+        private CompanionAdvisorStatusResult _latestAdvisorStatus;
         private CompanionVoiceStatusResult _latestVoiceStatus;
         private CancellationTokenSource _activeRequestCts;
         private CancellationTokenSource _voicePollCts;
@@ -89,12 +91,14 @@ namespace CalradiaAI.GameBridge
             AdvisorOverlayConfig config,
             ICompanionAdvisorClient client,
             GameBridgeLogger logger,
-            Action onRequestImmediateSnapshotRefresh = null)
+            Action onRequestImmediateSnapshotRefresh = null,
+            CompanionProcessManager companionManager = null)
         {
             _config = config ?? new AdvisorOverlayConfig();
             _client = client ?? new CompanionAdvisorClient();
             _logger = logger;
             _onRequestImmediateSnapshotRefresh = onRequestImmediateSnapshotRefresh;
+            _companionManager = companionManager;
             _state = new AdvisorOverlayStateMachine(_config);
             _voiceHud = new VoiceHudController(logger);
             _drawerAnimator = new AdvisorDrawerAnimator();
@@ -1391,7 +1395,18 @@ namespace CalradiaAI.GameBridge
                     onSave: (updated, resetPaths) => ApplyUpdatedConfig(updated, resetPaths),
                     onClose: CloseSettingsOverlay,
                     onTestMic: HandleTestMicrophoneRequested,
-                    onRefreshDependencies: HandleRefreshStatusRequested);
+                    onRefreshDependencies: HandleRefreshStatusRequested,
+                    onSaveApiKey: HandleSaveApiKeyRequested,
+                    onTestApiKey: HandleTestApiKeyRequested,
+                    onDeleteApiKey: HandleDeleteApiKeyRequested);
+
+                if (_latestAdvisorStatus != null)
+                {
+                    _settingsViewModel.PopulateApiKeyStatus(
+                        _latestAdvisorStatus.ApiKeyConfigured,
+                        _latestAdvisorStatus.ApiKeySource,
+                        _latestAdvisorStatus.BackendReachable);
+                }
 
                 _settingsLayer = new GauntletLayer(SettingsLayerName, SettingsLayerLocalOrder, false);
                 _settingsMovieIdentifier = _settingsLayer.LoadMovie(SettingsMovieName, _settingsViewModel);
@@ -1470,6 +1485,85 @@ namespace CalradiaAI.GameBridge
             });
         }
 
+        private void HandleSaveApiKeyRequested(string apiKey)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            Task.Run(async () =>
+            {
+                var result = await _client.SaveApiKeyAsync(apiKey, CancellationToken.None).ConfigureAwait(false);
+                EnqueueMainThread(() =>
+                {
+                    _settingsViewModel?.SetApiKeyActionResult(
+                        isBusy: false,
+                        isConfigured: result.ApiKeyConfigured,
+                        source: result.ApiKeySource,
+                        messageTr: result.MessageTr,
+                        backendReachable: result.BackendReachable,
+                        clearInput: result.Succeeded);
+
+                    if (result.Succeeded)
+                    {
+                        HandleRefreshStatusRequested();
+                    }
+                });
+            });
+        }
+
+        private void HandleTestApiKeyRequested()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            Task.Run(async () =>
+            {
+                var result = await _client.TestApiKeyAsync(CancellationToken.None).ConfigureAwait(false);
+                EnqueueMainThread(() =>
+                {
+                    _settingsViewModel?.SetApiKeyActionResult(
+                        isBusy: false,
+                        isConfigured: result.ApiKeyConfigured,
+                        source: result.ApiKeySource,
+                        messageTr: result.MessageTr,
+                        backendReachable: result.BackendReachable,
+                        clearInput: false);
+                });
+            });
+        }
+
+        private void HandleDeleteApiKeyRequested()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            Task.Run(async () =>
+            {
+                var result = await _client.DeleteApiKeyAsync(CancellationToken.None).ConfigureAwait(false);
+                EnqueueMainThread(() =>
+                {
+                    _settingsViewModel?.SetApiKeyActionResult(
+                        isBusy: false,
+                        isConfigured: result.ApiKeyConfigured,
+                        source: result.ApiKeySource,
+                        messageTr: result.MessageTr,
+                        backendReachable: result.BackendReachable,
+                        clearInput: true);
+
+                    if (result.Succeeded)
+                    {
+                        HandleRefreshStatusRequested();
+                    }
+                });
+            });
+        }
+
         private void HandleRefreshStatusRequested()
         {
             if (_disposed)
@@ -1491,8 +1585,37 @@ namespace CalradiaAI.GameBridge
                     var status = advisorTask.Result;
                     var voiceStatus = voiceTask.Result;
 
+                    if (!status.BackendReachable && _companionManager != null)
+                    {
+                        var lifecycle = _companionManager.State;
+                        if (lifecycle == CompanionLifecycleState.Starting ||
+                            lifecycle == CompanionLifecycleState.Checking ||
+                            lifecycle == CompanionLifecycleState.MissingExecutable ||
+                            lifecycle == CompanionLifecycleState.PortOccupiedByOtherService ||
+                            lifecycle == CompanionLifecycleState.StartFailed)
+                        {
+                            status = new CompanionAdvisorStatusResult(
+                                backendReachable: false,
+                                isReady: false,
+                                providerName: status.ProviderName,
+                                modelName: status.ModelName,
+                                statusMessageTr: _companionManager.StatusMessageTr,
+                                contextStatusLabelTr: status.ContextStatusLabelTr,
+                                contextStatusKind: status.ContextStatusKind,
+                                hasActiveCampaign: false,
+                                isStale: false,
+                                isDemo: false,
+                                connectionStatus: "waiting",
+                                privacyNoticeTr: status.PrivacyNoticeTr,
+                                historyVersion: status.HistoryVersion,
+                                apiKeyConfigured: false,
+                                apiKeySource: "None");
+                        }
+                    }
+
                     EnqueueMainThread(() =>
                     {
+                        _latestAdvisorStatus = status;
                         _latestVoiceStatus = voiceStatus;
                         _state.ApplyStatusResult(status);
                         _state.ApplyVoiceStatusResult(voiceStatus);
@@ -1508,10 +1631,14 @@ namespace CalradiaAI.GameBridge
 
                         if (_settingsViewModel != null)
                         {
+                            _settingsViewModel.PopulateApiKeyStatus(
+                                status.ApiKeyConfigured,
+                                status.ApiKeySource,
+                                status.BackendReachable);
                             _settingsViewModel.PopulateVoiceDiagnostics(voiceStatus);
                             _settingsViewModel.SetFeedback(voiceStatus.BackendReachable
                                 ? "Bağımlılık denetimi tamamlandı."
-                                : "CalradiaAI.Web (127.0.0.1:5187) çevrimdışı.");
+                                : status.StatusMessageTr);
                         }
                     });
                 }
