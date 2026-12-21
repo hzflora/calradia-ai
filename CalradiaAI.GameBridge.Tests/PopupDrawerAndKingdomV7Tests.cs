@@ -14,6 +14,8 @@ internal static class PopupDrawerAndKingdomV7Tests
         ("Duyarlı boyutlandırma: 1080p/1440p/720p için sağ çekmece ekranı kaplamaz ve kompakt kalır", CheckResponsiveDimensions),
         ("Girdi önceliği: F8, ESC, F10 ve yüzer düğme tüm kombinasyonlarda deterministik çalışır", CheckInputPriorityCombinations),
         ("Gauntlet XML yapısal denetimi: baloncuklarda StretchToParent yüksekliği yok, yüzer düğme passthrough köklü", CheckGauntletPrefabLayoutInvariants),
+        ("Veri ve Gizlilik alt bilgisi: açılır/kapanır durum, çok satırlı sarma, çakışmasız düzen ve Türkçe bütünlüğü", CheckPrivacyDisclosureFooterLayoutAndState),
+        ("Sürüm senkronizasyonu: tüm ürün bildirimleri v0.4.0.0 ile uyumlu ve eski v0.3.0.0 kalıntısı yok", CheckReleaseVersionSynchronization),
         ("GameBridge V7 krallık toplayıcısı: null vs 0 ayrımı, eksik alanlar ve V6 uyumluluğu korunur", CheckKingdomV7CollectorAndFactory)
     };
 
@@ -212,6 +214,128 @@ internal static class PopupDrawerAndKingdomV7Tests
         var toggleBtn = btnDoc.Descendants("ButtonWidget").FirstOrDefault(e => (string)e.Attribute("Id") == "FloatingAdvisorToggleButton");
         Require(toggleBtn != null && (string)toggleBtn.Attribute("HorizontalAlignment") == "Right" && (string)toggleBtn.Attribute("VerticalAlignment") == "Top",
             "Floating button must be anchored top-right.");
+    }
+
+    private static void CheckPrivacyDisclosureFooterLayoutAndState()
+    {
+        // 1. State machine collapsed/expanded toggle & full Turkish disclosure preservation.
+        var sm = new AdvisorOverlayStateMachine(new AdvisorOverlayConfig());
+        Require(!sm.IsPrivacyDisclosureExpanded, "Disclosure should start collapsed for compact readability.");
+        Require(sm.ShowPrivacyShortSummary, "Short summary must show when collapsed.");
+        Require(sm.PrivacyDisclosureHeaderText == "Veri ve Gizlilik Bilgisi", "Disclosure header text mismatch.");
+        Require(sm.PrivacyDisclosureToggleText == "Detay", "Collapsed toggle text must be Detay.");
+
+        sm.TogglePrivacyDisclosure();
+        Require(sm.IsPrivacyDisclosureExpanded && !sm.ShowPrivacyShortSummary, "Disclosure must expand cleanly.");
+        Require(sm.PrivacyDisclosureToggleText == "Gizle", "Expanded toggle text must be Gizle.");
+
+        // Full disclosure meaning and Turkish characters must remain intact.
+        Require(sm.PrivacyDisclosureText.Contains("Ücretsiz Gemini API", StringComparison.Ordinal) &&
+                sm.PrivacyDisclosureText.Contains("Google", StringComparison.Ordinal) &&
+                sm.PrivacyDisclosureText.Contains("hassas", StringComparison.OrdinalIgnoreCase),
+            "Full Turkish privacy disclosure must preserve all essential notices.");
+
+        sm.TogglePrivacyDisclosure();
+        Require(!sm.IsPrivacyDisclosureExpanded, "Disclosure must collapse back cleanly.");
+
+        // 2. Responsive dimensions shrink TimelineHeight cleanly when disclosure expands (zero overflow/overlap).
+        var collapsed1080 = AdvisorDrawerAnimator.ComputeResponsiveDimensions(1920f, 1080f, isPrivacyDisclosureExpanded: false);
+        var expanded1080 = AdvisorDrawerAnimator.ComputeResponsiveDimensions(1920f, 1080f, isPrivacyDisclosureExpanded: true);
+        Require(expanded1080.Height == collapsed1080.Height, "Drawer outer height stays stable on disclosure toggle.");
+        Require(collapsed1080.TimelineHeight - expanded1080.TimelineHeight >= AdvisorDrawerAnimator.PrivacyDisclosureExpandedExtraHeight - 1f,
+            "Timeline must yield exact height when privacy disclosure expands.");
+        Require(expanded1080.TimelineHeight >= 220f, "Timeline must stay usable while disclosure is expanded.");
+
+        var expanded720 = AdvisorDrawerAnimator.ComputeResponsiveDimensions(1280f, 720f, isPrivacyDisclosureExpanded: true);
+        Require(expanded720.TimelineHeight >= 220f, "720p expanded timeline must remain usable without clipping.");
+
+        // 3. Gauntlet XML & Brush structural invariants against overlap/clipping regressions.
+        var repoRoot = FindRepoRoot();
+        var overlayDoc = XDocument.Load(Path.Combine(repoRoot, "CalradiaAI.GameBridge", "GUI", "Prefabs", "CalradiaAIAdvisorOverlay.xml"));
+        var brushesDoc = XDocument.Load(Path.Combine(repoRoot, "CalradiaAI.GameBridge", "GUI", "Brushes", "CalradiaAIAdvisorBrushes.xml"));
+
+        var container = overlayDoc.Descendants().FirstOrDefault(e => (string)e.Attribute("Id") == "PrivacyDisclosureContainer");
+        Require(container != null && (string)container.Attribute("HeightSizePolicy") == "CoverChildren",
+            "PrivacyDisclosureContainer must use HeightSizePolicy=\"CoverChildren\".");
+
+        var toggleBtn = overlayDoc.Descendants("ButtonWidget").FirstOrDefault(e => (string)e.Attribute("Id") == "PrivacyDisclosureToggleButton");
+        Require(toggleBtn != null && (string)toggleBtn.Attribute("Command.Click") == "ExecuteTogglePrivacyDisclosure",
+            "PrivacyDisclosureToggleButton must bind ExecuteTogglePrivacyDisclosure.");
+
+        var richText = overlayDoc.Descendants("RichTextWidget").FirstOrDefault(e => (string)e.Attribute("Id") == "PrivacyDisclosureRichText");
+        Require(richText != null, "PrivacyDisclosureRichText missing.");
+        Require((string)richText.Attribute("HeightSizePolicy") == "CoverChildren",
+            "PrivacyDisclosureRichText MUST NOT use Fixed height (causes vertical overflow/overlap).");
+        Require(string.Equals((string)richText.Attribute("CanBreakWords"), "true", StringComparison.OrdinalIgnoreCase),
+            "PrivacyDisclosureRichText must enable CanBreakWords.");
+        Require((string)richText.Attribute("Text") == "@PrivacyDisclosureText",
+            "PrivacyDisclosureRichText must bind full @PrivacyDisclosureText.");
+
+        var body = overlayDoc.Descendants().FirstOrDefault(e => (string)e.Attribute("Id") == "PrivacyDisclosureBody");
+        Require(body != null && (string)body.Attribute("IsVisible") == "@IsPrivacyDisclosureExpanded",
+            "PrivacyDisclosureBody must bind IsVisible=\"@IsPrivacyDisclosureExpanded\".");
+
+        // Ensure SubtitleText and PushToTalkHintText are stacked on separate vertical rows (never side-by-side horizontally).
+        var subtitleEl = overlayDoc.Descendants("TextWidget").FirstOrDefault(e => (string)e.Attribute("Text") == "@SubtitleText");
+        var pttEl = overlayDoc.Descendants("TextWidget").FirstOrDefault(e => (string)e.Attribute("Text") == "@PushToTalkHintText");
+        Require(subtitleEl != null && pttEl != null, "SubtitleText and PushToTalkHintText must exist.");
+        var subtitleStack = subtitleEl.Parent?.Parent?.Attribute("StackLayout.LayoutMethod")?.Value;
+        var pttStack = pttEl.Parent?.Parent?.Attribute("StackLayout.LayoutMethod")?.Value;
+        Require(subtitleStack == "VerticalTopToBottom" && pttStack == "VerticalTopToBottom",
+            "SubtitleText and PushToTalkHintText must be vertically stacked on separate rows to prevent horizontal collision.");
+
+        // Privacy text brush MUST be top-aligned and readable (>= 14pt).
+        var privacyBrush = brushesDoc.Descendants("Brush").FirstOrDefault(b => (string)b.Attribute("Name") == "CalradiaAI.Privacy.Text");
+        Require(privacyBrush != null && (string)privacyBrush.Attribute("TextVerticalAlignment") == "Top",
+            "CalradiaAI.Privacy.Text brush must use TextVerticalAlignment=\"Top\" for clean multiline wrapping.");
+        var fontSizeStr = privacyBrush.Descendants("Style").FirstOrDefault()?.Attribute("FontSize")?.Value;
+        Require(int.TryParse(fontSizeStr, out var fontSize) && fontSize >= 14,
+            "CalradiaAI.Privacy.Text font size must remain readable (>= 14).");
+    }
+
+    private static void CheckReleaseVersionSynchronization()
+    {
+        const string expectedVersion = "0.4.0.0";
+        const string expectedTag = "v0.4.0.0";
+
+        Require(ModIdentity.Version == expectedVersion, "ModIdentity.Version mismatch.");
+        Require(ModIdentity.VersionTag == expectedTag, "ModIdentity.VersionTag mismatch.");
+        Require(ModIdentity.LoadedNotificationTr.Contains("CalradiaAI " + expectedTag, StringComparison.Ordinal),
+            "Module loaded notification must show CalradiaAI v0.4.0.0.");
+
+        var sm = new AdvisorOverlayStateMachine(new AdvisorOverlayConfig());
+        Require(sm.TitleText.Contains(expectedTag, StringComparison.Ordinal) &&
+                !sm.TitleText.Contains("v0.3.0.0", StringComparison.Ordinal),
+            "F10 header title must display v0.4.0.0 without stale v0.3.0.0.");
+
+        var repoRoot = FindRepoRoot();
+
+        // SubModule.xml
+        var subDoc = XDocument.Load(Path.Combine(repoRoot, "CalradiaAI.GameBridge", "SubModule.xml"));
+        Require(subDoc.Root?.Element("Version")?.Attribute("value")?.Value == expectedTag,
+            "SubModule.xml Version must be v0.4.0.0.");
+
+        // GameBridge, Web, and WPF .csproj version metadata
+        foreach (var relProj in new[]
+        {
+            Path.Combine("CalradiaAI.GameBridge", "CalradiaAI.GameBridge.csproj"),
+            Path.Combine("CalradiaAI.Web", "CalradiaAI.Web.csproj"),
+            Path.Combine("CalradiaAI", "CalradiaAI.csproj")
+        })
+        {
+            var projDoc = XDocument.Load(Path.Combine(repoRoot, relProj));
+            foreach (var elemName in new[] { "Version", "AssemblyVersion", "FileVersion", "InformationalVersion" })
+            {
+                var val = projDoc.Descendants(elemName).FirstOrDefault()?.Value;
+                Require(val == expectedVersion, $"{relProj} <{elemName}> must be {expectedVersion}, found '{val ?? "<missing>"}'.");
+            }
+        }
+
+        // install-gamebridge.ps1
+        var installScript = File.ReadAllText(Path.Combine(repoRoot, "CalradiaAI.GameBridge", "install-gamebridge.ps1"));
+        Require(installScript.Contains(expectedTag, StringComparison.Ordinal) &&
+                !installScript.Contains("v0.3.0.0", StringComparison.Ordinal),
+            "install-gamebridge.ps1 must reference v0.4.0.0 with no stale v0.3.0.0.");
     }
 
     private static void CheckKingdomV7CollectorAndFactory()

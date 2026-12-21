@@ -69,6 +69,7 @@ static async Task CheckHealthAndDashboardAssets(string contentRoot)
     Require(health.StatusCode == HttpStatusCode.OK, "Sağlık uç noktası 200 döndürmedi.");
     using var healthDoc = JsonDocument.Parse(await health.Content.ReadAsStringAsync());
     Require(healthDoc.RootElement.GetProperty("status").GetString() == "ok", "Health status ok değil.");
+    Require(healthDoc.RootElement.GetProperty("version").GetString() == "0.4.0.0", "Web sürümü 0.4.0.0 değil.");
     Require(healthDoc.RootElement.GetProperty("supportedSchemaVersion").GetInt32() == 1, "Şema sürümü yanlış.");
     Require(healthDoc.RootElement.GetProperty("latestSchemaVersion").GetInt32() == 7, "Latest şema sürümü 7 değil.");
     Require(healthDoc.RootElement.GetProperty("maxV1PayloadBytes").GetInt32() == 16 * 1024, "maxV1PayloadBytes yanlış.");
