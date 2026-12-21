@@ -100,8 +100,278 @@ namespace CalradiaAI.Contracts
                 }
             }
 
+            if (snapshot.SchemaVersion >= SnapshotConstants.SchemaVersionV8)
+            {
+                sb.Append(',');
+                AppendJsonString(sb, "partyUpgrades");
+                sb.Append(':');
+                if (snapshot.PartyUpgrades is null)
+                {
+                    sb.Append("null");
+                }
+                else
+                {
+                    AppendPartyUpgrades(sb, snapshot.PartyUpgrades);
+                }
+
+                sb.Append(',');
+                AppendJsonString(sb, "prisonerRecruitment");
+                sb.Append(':');
+                if (snapshot.PrisonerRecruitment is null)
+                {
+                    sb.Append("null");
+                }
+                else
+                {
+                    AppendPrisonerRecruitment(sb, snapshot.PrisonerRecruitment);
+                }
+
+                sb.Append(',');
+                AppendJsonString(sb, "battleContext");
+                sb.Append(':');
+                if (snapshot.BattleContext is null)
+                {
+                    sb.Append("null");
+                }
+                else
+                {
+                    AppendBattleContext(sb, snapshot.BattleContext);
+                }
+            }
+
             sb.Append('}');
             return sb.ToString();
+        }
+
+        private static void AppendPartyUpgrades(StringBuilder sb, PartyUpgradeSnapshot upgrades)
+        {
+            sb.Append('{');
+            AppendStringProperty(sb, "captureStatus", WorldContextCaptureStatuses.ToWireString(upgrades.CaptureStatus), first: true);
+            AppendNullableIntProperty(sb, "playerGold", upgrades.PlayerGold);
+            AppendIntProperty(sb, "totalUpgradeReadyCount", upgrades.TotalUpgradeReadyCount);
+
+            sb.Append(',');
+            AppendJsonString(sb, "entries");
+            sb.Append(':');
+            if (upgrades.Entries is null)
+            {
+                sb.Append("null");
+            }
+            else
+            {
+                sb.Append('[');
+                for (var i = 0; i < upgrades.Entries.Count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    var e = upgrades.Entries[i];
+                    if (e is null)
+                    {
+                        sb.Append("null");
+                        continue;
+                    }
+
+                    sb.Append('{');
+                    AppendStringProperty(sb, "troopStringId", e.TroopStringId, first: true);
+                    AppendIntProperty(sb, "count", e.Count);
+                    AppendIntProperty(sb, "woundedCount", e.WoundedCount);
+                    AppendNullableIntProperty(sb, "currentXp", e.CurrentXp);
+                    AppendStringProperty(sb, "eligibilityState", e.EligibilityState);
+                    AppendNullableIntProperty(sb, "totalEligibleCount", e.TotalEligibleCount);
+
+                    sb.Append(',');
+                    AppendJsonString(sb, "targets");
+                    sb.Append(':');
+                    if (e.Targets is null)
+                    {
+                        sb.Append("null");
+                    }
+                    else
+                    {
+                        sb.Append('[');
+                        for (var t = 0; t < e.Targets.Count; t++)
+                        {
+                            if (t > 0) sb.Append(',');
+                            var tgt = e.Targets[t];
+                            if (tgt is null)
+                            {
+                                sb.Append("null");
+                                continue;
+                            }
+
+                            sb.Append('{');
+                            AppendStringProperty(sb, "targetStringId", tgt.TargetStringId, first: true);
+                            AppendNullableStringProperty(sb, "targetDisplayName", tgt.TargetDisplayName);
+                            AppendNullableIntProperty(sb, "requiredXpPerTroop", tgt.RequiredXpPerTroop);
+                            AppendNullableIntProperty(sb, "requiredGoldPerTroop", tgt.RequiredGoldPerTroop);
+                            AppendNullableStringProperty(sb, "requiredItemCategoryId", tgt.RequiredItemCategoryId);
+                            AppendNullableStringProperty(sb, "requiredItemCategoryName", tgt.RequiredItemCategoryName);
+                            AppendNullableIntProperty(sb, "availableRequiredItemCount", tgt.AvailableRequiredItemCount);
+                            AppendNullableBoolProperty(sb, "hasRequiredItems", tgt.HasRequiredItems);
+                            AppendNullableBoolProperty(sb, "hasRequiredPerks", tgt.HasRequiredPerks);
+                            AppendNullableStringProperty(sb, "requiredPerkName", tgt.RequiredPerkName);
+                            AppendNullableIntProperty(sb, "xpReadyCount", tgt.XpReadyCount);
+                            AppendNullableIntProperty(sb, "eligibleCount", tgt.EligibleCount);
+                            AppendStringProperty(sb, "eligibilityState", tgt.EligibilityState);
+                            sb.Append('}');
+                        }
+                        sb.Append(']');
+                    }
+
+                    sb.Append('}');
+                }
+                sb.Append(']');
+            }
+
+            AppendStringArrayProperty(sb, "diagnosticCodes", upgrades.DiagnosticCodes);
+            sb.Append('}');
+        }
+
+        private static void AppendPrisonerRecruitment(StringBuilder sb, PrisonerRecruitmentSnapshot recruitment)
+        {
+            sb.Append('{');
+            AppendStringProperty(sb, "captureStatus", WorldContextCaptureStatuses.ToWireString(recruitment.CaptureStatus), first: true);
+            AppendIntProperty(sb, "totalRecruitableNowCount", recruitment.TotalRecruitableNowCount);
+
+            sb.Append(',');
+            AppendJsonString(sb, "entries");
+            sb.Append(':');
+            if (recruitment.Entries is null)
+            {
+                sb.Append("null");
+            }
+            else
+            {
+                sb.Append('[');
+                for (var i = 0; i < recruitment.Entries.Count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    var e = recruitment.Entries[i];
+                    if (e is null)
+                    {
+                        sb.Append("null");
+                        continue;
+                    }
+
+                    sb.Append('{');
+                    AppendStringProperty(sb, "troopStringId", e.TroopStringId, first: true);
+                    AppendIntProperty(sb, "count", e.Count);
+                    AppendBoolProperty(sb, "isHero", e.IsHero);
+                    AppendNullableStringProperty(sb, "runtimeDisplayName", e.RuntimeDisplayName);
+                    AppendNullableStringProperty(sb, "runtimeCultureId", e.RuntimeCultureId);
+                    AppendStringProperty(sb, "recruitmentState", e.RecruitmentState);
+                    AppendNullableIntProperty(sb, "recruitableNowCount", e.RecruitableNowCount);
+                    AppendNullableIntProperty(sb, "currentConformity", e.CurrentConformity);
+                    AppendNullableIntProperty(sb, "conformityNeededPerPrisoner", e.ConformityNeededPerPrisoner);
+                    AppendNullableFloatProperty(sb, "conformityGainPerHour", e.ConformityGainPerHour);
+                    AppendNullableFloatProperty(sb, "estimatedHoursToNextRecruitable", e.EstimatedHoursToNextRecruitable);
+                    AppendNullableIntProperty(sb, "moraleEffectPerRecruit", e.MoraleEffectPerRecruit);
+                    AppendNullableStringProperty(sb, "restrictionReason", e.RestrictionReason);
+                    sb.Append('}');
+                }
+                sb.Append(']');
+            }
+
+            AppendStringArrayProperty(sb, "diagnosticCodes", recruitment.DiagnosticCodes);
+            sb.Append('}');
+        }
+
+        private static void AppendBattleContext(StringBuilder sb, LiveBattleSnapshot battle)
+        {
+            sb.Append('{');
+            AppendStringProperty(sb, "captureStatus", WorldContextCaptureStatuses.ToWireString(battle.CaptureStatus), first: true);
+            AppendNullableStringProperty(sb, "battleId", battle.BattleId);
+            AppendStringProperty(sb, "capturedAtUtc", battle.CapturedAtUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+            AppendNullableStringProperty(sb, "missionMode", battle.MissionMode);
+            AppendNullableStringProperty(sb, "battleType", battle.BattleType);
+            AppendNullableStringProperty(sb, "sceneName", battle.SceneName);
+            AppendNullableStringProperty(sb, "terrainType", battle.TerrainType);
+            AppendNullableStringProperty(sb, "settlementName", battle.SettlementName);
+            AppendStringProperty(sb, "playerSide", battle.PlayerSide);
+            AppendNullableIntProperty(sb, "battleSize", battle.BattleSize);
+            AppendNullableBoolProperty(sb, "isDeploymentOver", battle.IsDeploymentOver);
+            AppendNullableFloatProperty(sb, "missionTimeSeconds", battle.MissionTimeSeconds);
+
+            sb.Append(',');
+            AppendJsonString(sb, "friendlySide");
+            sb.Append(':');
+            if (battle.FriendlySide is null) sb.Append("null");
+            else AppendBattleSide(sb, battle.FriendlySide);
+
+            sb.Append(',');
+            AppendJsonString(sb, "enemySide");
+            sb.Append(':');
+            if (battle.EnemySide is null) sb.Append("null");
+            else AppendBattleSide(sb, battle.EnemySide);
+
+            AppendStringArrayProperty(sb, "diagnosticCodes", battle.DiagnosticCodes);
+            sb.Append('}');
+        }
+
+        private static void AppendBattleSide(StringBuilder sb, BattleSideSnapshot side)
+        {
+            sb.Append('{');
+            AppendStringProperty(sb, "sideRole", side.SideRole, first: true);
+            AppendNullableStringProperty(sb, "commanderName", side.CommanderName);
+            AppendNullableStringProperty(sb, "factionName", side.FactionName);
+            AppendNullableIntProperty(sb, "participatingPartyCount", side.ParticipatingPartyCount);
+            AppendNullableIntProperty(sb, "campaignStartingHealthyCount", side.CampaignStartingHealthyCount);
+            AppendNullableIntProperty(sb, "campaignCurrentTroopCount", side.CampaignCurrentTroopCount);
+            AppendNullableFloatProperty(sb, "campaignStrengthRatio", side.CampaignStrengthRatio);
+            AppendNullableIntProperty(sb, "deployedActiveCount", side.DeployedActiveCount);
+            AppendNullableIntProperty(sb, "remainingReinforcementsCount", side.RemainingReinforcementsCount);
+            AppendNullableBoolProperty(sb, "isReinforcementEnabled", side.IsReinforcementEnabled);
+            AppendNullableBoolProperty(sb, "isSideDepleted", side.IsSideDepleted);
+            AppendNullableIntProperty(sb, "deployedInfantryCount", side.DeployedInfantryCount);
+            AppendNullableIntProperty(sb, "deployedRangedCount", side.DeployedRangedCount);
+            AppendNullableIntProperty(sb, "deployedCavalryCount", side.DeployedCavalryCount);
+            AppendNullableIntProperty(sb, "deployedHorseArcherCount", side.DeployedHorseArcherCount);
+            AppendNullableIntProperty(sb, "deployedOtherCount", side.DeployedOtherCount);
+            AppendNullableIntProperty(sb, "killedCount", side.KilledCount);
+            AppendNullableIntProperty(sb, "woundedCount", side.WoundedCount);
+            AppendNullableIntProperty(sb, "routedCount", side.RoutedCount);
+            AppendNullableIntProperty(sb, "totalCasualtiesCount", side.TotalCasualtiesCount);
+
+            sb.Append(',');
+            AppendJsonString(sb, "formations");
+            sb.Append(':');
+            if (side.Formations is null)
+            {
+                sb.Append("null");
+            }
+            else
+            {
+                sb.Append('[');
+                for (var i = 0; i < side.Formations.Count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    var f = side.Formations[i];
+                    if (f is null)
+                    {
+                        sb.Append("null");
+                        continue;
+                    }
+
+                    sb.Append('{');
+                    AppendStringProperty(sb, "formationClass", f.FormationClass, first: true);
+                    AppendIntProperty(sb, "unitCount", f.UnitCount);
+                    AppendNullableStringProperty(sb, "arrangementOrder", f.ArrangementOrder);
+                    AppendNullableStringProperty(sb, "movementOrder", f.MovementOrder);
+                    AppendNullableStringProperty(sb, "firingOrder", f.FiringOrder);
+                    AppendNullableFloatProperty(sb, "infantryRatio", f.InfantryRatio);
+                    AppendNullableFloatProperty(sb, "rangedRatio", f.RangedRatio);
+                    AppendNullableFloatProperty(sb, "cavalryRatio", f.CavalryRatio);
+                    AppendNullableFloatProperty(sb, "horseArcherRatio", f.HorseArcherRatio);
+                    AppendNullableFloatProperty(sb, "shieldRatio", f.ShieldRatio);
+                    AppendNullableFloatProperty(sb, "formationPower", f.FormationPower);
+                    AppendNullableFloatProperty(sb, "casualtyRatio", f.CasualtyRatio);
+                    AppendNullableBoolProperty(sb, "isUnderRangedAttack", f.IsUnderRangedAttack);
+                    AppendNullableBoolProperty(sb, "isUnderCavalryCharge", f.IsUnderCavalryCharge);
+                    sb.Append('}');
+                }
+                sb.Append(']');
+            }
+
+            sb.Append('}');
         }
 
         private static void AppendWorldContext(StringBuilder sb, WorldContextSnapshot world, bool includeKingdoms)

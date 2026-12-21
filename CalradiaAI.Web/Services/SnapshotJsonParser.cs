@@ -44,6 +44,137 @@ public static partial class SnapshotJsonParser
         "worldContext"
     };
 
+    private static readonly HashSet<string> AllowedV8Properties = new(AllowedV6Properties, StringComparer.Ordinal)
+    {
+        "partyUpgrades",
+        "prisonerRecruitment",
+        "battleContext"
+    };
+
+    private static readonly HashSet<string> AllowedPartyUpgradeProperties = new(StringComparer.Ordinal)
+    {
+        "captureStatus",
+        "playerGold",
+        "totalUpgradeReadyCount",
+        "entries",
+        "diagnosticCodes"
+    };
+
+    private static readonly HashSet<string> AllowedPartyUpgradeEntryProperties = new(StringComparer.Ordinal)
+    {
+        "troopStringId",
+        "count",
+        "woundedCount",
+        "currentXp",
+        "eligibilityState",
+        "totalEligibleCount",
+        "targets"
+    };
+
+    private static readonly HashSet<string> AllowedPartyUpgradeTargetProperties = new(StringComparer.Ordinal)
+    {
+        "targetStringId",
+        "targetDisplayName",
+        "requiredXpPerTroop",
+        "requiredGoldPerTroop",
+        "requiredItemCategoryId",
+        "requiredItemCategoryName",
+        "availableRequiredItemCount",
+        "hasRequiredItems",
+        "hasRequiredPerks",
+        "requiredPerkName",
+        "xpReadyCount",
+        "eligibleCount",
+        "eligibilityState"
+    };
+
+    private static readonly HashSet<string> AllowedPrisonerRecruitmentProperties = new(StringComparer.Ordinal)
+    {
+        "captureStatus",
+        "totalRecruitableNowCount",
+        "entries",
+        "diagnosticCodes"
+    };
+
+    private static readonly HashSet<string> AllowedPrisonerRecruitmentEntryProperties = new(StringComparer.Ordinal)
+    {
+        "troopStringId",
+        "count",
+        "isHero",
+        "runtimeDisplayName",
+        "runtimeCultureId",
+        "recruitmentState",
+        "recruitableNowCount",
+        "currentConformity",
+        "conformityNeededPerPrisoner",
+        "conformityGainPerHour",
+        "estimatedHoursToNextRecruitable",
+        "moraleEffectPerRecruit",
+        "restrictionReason"
+    };
+
+    private static readonly HashSet<string> AllowedBattleContextProperties = new(StringComparer.Ordinal)
+    {
+        "captureStatus",
+        "battleId",
+        "capturedAtUtc",
+        "missionMode",
+        "battleType",
+        "sceneName",
+        "terrainType",
+        "settlementName",
+        "playerSide",
+        "battleSize",
+        "isDeploymentOver",
+        "missionTimeSeconds",
+        "friendlySide",
+        "enemySide",
+        "diagnosticCodes"
+    };
+
+    private static readonly HashSet<string> AllowedBattleSideProperties = new(StringComparer.Ordinal)
+    {
+        "sideRole",
+        "commanderName",
+        "factionName",
+        "participatingPartyCount",
+        "campaignStartingHealthyCount",
+        "campaignCurrentTroopCount",
+        "campaignStrengthRatio",
+        "deployedActiveCount",
+        "remainingReinforcementsCount",
+        "isReinforcementEnabled",
+        "isSideDepleted",
+        "deployedInfantryCount",
+        "deployedRangedCount",
+        "deployedCavalryCount",
+        "deployedHorseArcherCount",
+        "deployedOtherCount",
+        "killedCount",
+        "woundedCount",
+        "routedCount",
+        "totalCasualtiesCount",
+        "formations"
+    };
+
+    private static readonly HashSet<string> AllowedBattleFormationProperties = new(StringComparer.Ordinal)
+    {
+        "formationClass",
+        "unitCount",
+        "arrangementOrder",
+        "movementOrder",
+        "firingOrder",
+        "infantryRatio",
+        "rangedRatio",
+        "cavalryRatio",
+        "horseArcherRatio",
+        "shieldRatio",
+        "formationPower",
+        "casualtyRatio",
+        "isUnderRangedAttack",
+        "isUnderCavalryCharge"
+    };
+
     private static readonly HashSet<string> AllowedWorldContextProperties = new(StringComparer.Ordinal)
     {
         "captureStatus",
@@ -241,11 +372,11 @@ public static partial class SnapshotJsonParser
             return new SnapshotParseResult(null, ["Request body cannot be empty."]);
         }
 
-        if (utf8Json.Length > SnapshotConstants.MaxV7PayloadBytes)
+        if (utf8Json.Length > SnapshotConstants.MaxV8PayloadBytes)
         {
             return new SnapshotParseResult(
                 null,
-                [$"Request body cannot exceed {SnapshotConstants.MaxV7PayloadBytes} bytes."],
+                [$"Request body cannot exceed {SnapshotConstants.MaxV8PayloadBytes} bytes."],
                 PayloadTooLarge: true);
         }
 
@@ -293,7 +424,7 @@ public static partial class SnapshotJsonParser
             else if (!SnapshotConstants.IsSupportedSchemaVersion(schemaVersion))
             {
                 errors.Add(
-                    $"Unsupported schemaVersion: {schemaVersion}. Supported versions: {SnapshotConstants.SchemaVersionV1}, {SnapshotConstants.SchemaVersionV2}, {SnapshotConstants.SchemaVersionV3}, {SnapshotConstants.SchemaVersionV4}, {SnapshotConstants.SchemaVersionV5}, {SnapshotConstants.SchemaVersionV6}, {SnapshotConstants.SchemaVersionV7}.");
+                    $"Unsupported schemaVersion: {schemaVersion}. Supported versions: {SnapshotConstants.SchemaVersionV1}, {SnapshotConstants.SchemaVersionV2}, {SnapshotConstants.SchemaVersionV3}, {SnapshotConstants.SchemaVersionV4}, {SnapshotConstants.SchemaVersionV5}, {SnapshotConstants.SchemaVersionV6}, {SnapshotConstants.SchemaVersionV7}, {SnapshotConstants.SchemaVersionV8}.");
             }
             else
             {
@@ -309,6 +440,7 @@ public static partial class SnapshotJsonParser
 
             var allowedRoot = schemaVersion switch
             {
+                SnapshotConstants.SchemaVersionV8 => AllowedV8Properties,
                 SnapshotConstants.SchemaVersionV7 => AllowedV6Properties,
                 SnapshotConstants.SchemaVersionV6 => AllowedV6Properties,
                 SnapshotConstants.SchemaVersionV5 => AllowedV3Properties,
@@ -340,6 +472,9 @@ public static partial class SnapshotJsonParser
             PartyRosterSnapshot? roster = null;
             PrisonerRosterSnapshot? prisonerRoster = null;
             WorldContextSnapshot? worldContext = null;
+            PartyUpgradeSnapshot? partyUpgrades = null;
+            PrisonerRecruitmentSnapshot? prisonerRecruitment = null;
+            LiveBattleSnapshot? battleContext = null;
             if (schemaVersion >= SnapshotConstants.SchemaVersionV2 &&
                 SnapshotConstants.IsSupportedSchemaVersion(schemaVersion))
             {
@@ -356,6 +491,14 @@ public static partial class SnapshotJsonParser
                 SnapshotConstants.IsSupportedSchemaVersion(schemaVersion))
             {
                 worldContext = ParseWorldContext(properties, schemaVersion, errors);
+            }
+
+            if (schemaVersion >= SnapshotConstants.SchemaVersionV8 &&
+                SnapshotConstants.IsSupportedSchemaVersion(schemaVersion))
+            {
+                partyUpgrades = ParsePartyUpgrades(properties, errors);
+                prisonerRecruitment = ParsePrisonerRecruitment(properties, errors);
+                battleContext = ParseBattleContext(properties, errors);
             }
 
             if (errors.Count > 0)
@@ -377,7 +520,10 @@ public static partial class SnapshotJsonParser
                 TroopCount = troopCount,
                 Roster = roster,
                 PrisonerRoster = prisonerRoster,
-                WorldContext = worldContext
+                WorldContext = worldContext,
+                PartyUpgrades = partyUpgrades,
+                PrisonerRecruitment = prisonerRecruitment,
+                BattleContext = battleContext
             };
 
             return new SnapshotParseResult(snapshot, Array.Empty<string>());
@@ -1528,4 +1674,462 @@ public static partial class SnapshotJsonParser
 
     [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,7})?(Z|[+-]\d{2}:\d{2})$", RegexOptions.CultureInvariant)]
     private static partial Regex IsoOffsetTimestampRegex();
+
+    private static PartyUpgradeSnapshot? ParsePartyUpgrades(Dictionary<string, JsonElement> rootProps, List<string> errors)
+    {
+        if (!rootProps.TryGetValue("partyUpgrades", out var el) || el.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        if (el.ValueKind != JsonValueKind.Object)
+        {
+            errors.Add("partyUpgrades must be a JSON object or null.");
+            return null;
+        }
+
+        var props = ReadObjectProperties(el, AllowedPartyUpgradeProperties, "partyUpgrades", errors);
+        TryReadRequiredString(props, "captureStatus", errors, out var statusRaw, "partyUpgrades.captureStatus");
+        if (!WorldContextCaptureStatuses.TryParseWireString(statusRaw, out var captureStatus))
+        {
+            errors.Add($"Invalid partyUpgrades.captureStatus '{statusRaw}'.");
+        }
+
+        TryReadOptionalIntNamed(props, "playerGold", "partyUpgrades.playerGold", errors, out var playerGold);
+        TryReadRequiredInt(props, "totalUpgradeReadyCount", errors, out var totalReady, "partyUpgrades.totalUpgradeReadyCount");
+        var diags = ParseDiagnosticCodes(props, "partyUpgrades.diagnosticCodes", SnapshotConstants.MaxRosterDiagnosticCodes, errors);
+
+        var entries = new List<PartyTroopUpgradeEntrySnapshot>();
+        if (!props.TryGetValue("entries", out var entriesEl) || entriesEl.ValueKind != JsonValueKind.Array)
+        {
+            errors.Add("partyUpgrades.entries must be a JSON array.");
+        }
+        else
+        {
+            var idx = 0;
+            foreach (var item in entriesEl.EnumerateArray())
+            {
+                if (idx >= SnapshotConstants.MaxUpgradeEntries)
+                {
+                    errors.Add($"partyUpgrades.entries cannot exceed {SnapshotConstants.MaxUpgradeEntries} entries.");
+                    break;
+                }
+
+                var ep = $"partyUpgrades.entries[{idx}]";
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    errors.Add($"{ep} must be a JSON object.");
+                    idx++;
+                    continue;
+                }
+
+                var eProps = ReadObjectProperties(item, AllowedPartyUpgradeEntryProperties, ep, errors);
+                TryReadRequiredString(eProps, "troopStringId", errors, out var troopId, $"{ep}.troopStringId");
+                TryReadRequiredInt(eProps, "count", errors, out var count, $"{ep}.count");
+                TryReadRequiredInt(eProps, "woundedCount", errors, out var wounded, $"{ep}.woundedCount");
+                TryReadOptionalIntNamed(eProps, "currentXp", $"{ep}.currentXp", errors, out var currentXp);
+                TryReadRequiredString(eProps, "eligibilityState", errors, out var eligState, $"{ep}.eligibilityState");
+                TryReadOptionalIntNamed(eProps, "totalEligibleCount", $"{ep}.totalEligibleCount", errors, out var totalElig);
+
+                var targets = new List<PartyTroopUpgradeTargetSnapshot>();
+                if (!eProps.TryGetValue("targets", out var targetsEl) || targetsEl.ValueKind != JsonValueKind.Array)
+                {
+                    errors.Add($"{ep}.targets must be a JSON array.");
+                }
+                else
+                {
+                    var tIdx = 0;
+                    foreach (var tEl in targetsEl.EnumerateArray())
+                    {
+                        if (tIdx >= SnapshotConstants.MaxUpgradeTargetsPerTroop)
+                        {
+                            errors.Add($"{ep}.targets cannot exceed {SnapshotConstants.MaxUpgradeTargetsPerTroop} entries.");
+                            break;
+                        }
+
+                        var tp = $"{ep}.targets[{tIdx}]";
+                        if (tEl.ValueKind != JsonValueKind.Object)
+                        {
+                            errors.Add($"{tp} must be a JSON object.");
+                            tIdx++;
+                            continue;
+                        }
+
+                        var tProps = ReadObjectProperties(tEl, AllowedPartyUpgradeTargetProperties, tp, errors);
+                        TryReadRequiredString(tProps, "targetStringId", errors, out var targetId, $"{tp}.targetStringId");
+                        TryReadOptionalString(tProps, "targetDisplayName", errors, out var targetName, $"{tp}.targetDisplayName");
+                        TryReadOptionalIntNamed(tProps, "requiredXpPerTroop", $"{tp}.requiredXpPerTroop", errors, out var reqXp);
+                        TryReadOptionalIntNamed(tProps, "requiredGoldPerTroop", $"{tp}.requiredGoldPerTroop", errors, out var reqGold);
+                        TryReadOptionalString(tProps, "requiredItemCategoryId", errors, out var reqItemId, $"{tp}.requiredItemCategoryId");
+                        TryReadOptionalString(tProps, "requiredItemCategoryName", errors, out var reqItemName, $"{tp}.requiredItemCategoryName");
+                        TryReadOptionalIntNamed(tProps, "availableRequiredItemCount", $"{tp}.availableRequiredItemCount", errors, out var availItems);
+                        TryReadOptionalBool(tProps, "hasRequiredItems", errors, out var hasItems, $"{tp}.hasRequiredItems");
+                        TryReadOptionalBool(tProps, "hasRequiredPerks", errors, out var hasPerks, $"{tp}.hasRequiredPerks");
+                        TryReadOptionalString(tProps, "requiredPerkName", errors, out var perkName, $"{tp}.requiredPerkName");
+                        TryReadOptionalIntNamed(tProps, "xpReadyCount", $"{tp}.xpReadyCount", errors, out var xpReady);
+                        TryReadOptionalIntNamed(tProps, "eligibleCount", $"{tp}.eligibleCount", errors, out var eligCount);
+                        TryReadRequiredString(tProps, "eligibilityState", errors, out var tEligState, $"{tp}.eligibilityState");
+
+                        targets.Add(new PartyTroopUpgradeTargetSnapshot
+                        {
+                            TargetStringId = targetId,
+                            TargetDisplayName = targetName,
+                            RequiredXpPerTroop = reqXp,
+                            RequiredGoldPerTroop = reqGold,
+                            RequiredItemCategoryId = reqItemId,
+                            RequiredItemCategoryName = reqItemName,
+                            AvailableRequiredItemCount = availItems,
+                            HasRequiredItems = hasItems,
+                            HasRequiredPerks = hasPerks,
+                            RequiredPerkName = perkName,
+                            XpReadyCount = xpReady,
+                            EligibleCount = eligCount,
+                            EligibilityState = tEligState
+                        });
+                        tIdx++;
+                    }
+                }
+
+                entries.Add(new PartyTroopUpgradeEntrySnapshot
+                {
+                    TroopStringId = troopId,
+                    Count = count,
+                    WoundedCount = wounded,
+                    CurrentXp = currentXp,
+                    EligibilityState = eligState,
+                    TotalEligibleCount = totalElig,
+                    Targets = Array.AsReadOnly(targets.ToArray())
+                });
+                idx++;
+            }
+        }
+
+        return new PartyUpgradeSnapshot
+        {
+            CaptureStatus = captureStatus,
+            PlayerGold = playerGold,
+            TotalUpgradeReadyCount = totalReady,
+            Entries = Array.AsReadOnly(entries.ToArray()),
+            DiagnosticCodes = diags
+        };
+    }
+
+    private static PrisonerRecruitmentSnapshot? ParsePrisonerRecruitment(Dictionary<string, JsonElement> rootProps, List<string> errors)
+    {
+        if (!rootProps.TryGetValue("prisonerRecruitment", out var el) || el.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        if (el.ValueKind != JsonValueKind.Object)
+        {
+            errors.Add("prisonerRecruitment must be a JSON object or null.");
+            return null;
+        }
+
+        var props = ReadObjectProperties(el, AllowedPrisonerRecruitmentProperties, "prisonerRecruitment", errors);
+        TryReadRequiredString(props, "captureStatus", errors, out var statusRaw, "prisonerRecruitment.captureStatus");
+        if (!WorldContextCaptureStatuses.TryParseWireString(statusRaw, out var captureStatus))
+        {
+            errors.Add($"Invalid prisonerRecruitment.captureStatus '{statusRaw}'.");
+        }
+
+        TryReadRequiredInt(props, "totalRecruitableNowCount", errors, out var totalRecruitable, "prisonerRecruitment.totalRecruitableNowCount");
+        var diags = ParseDiagnosticCodes(props, "prisonerRecruitment.diagnosticCodes", SnapshotConstants.MaxPrisonerDiagnosticCodes, errors);
+
+        var entries = new List<PrisonerRecruitmentEntrySnapshot>();
+        if (!props.TryGetValue("entries", out var entriesEl) || entriesEl.ValueKind != JsonValueKind.Array)
+        {
+            errors.Add("prisonerRecruitment.entries must be a JSON array.");
+        }
+        else
+        {
+            var idx = 0;
+            foreach (var item in entriesEl.EnumerateArray())
+            {
+                if (idx >= SnapshotConstants.MaxPrisonerRecruitmentEntries)
+                {
+                    errors.Add($"prisonerRecruitment.entries cannot exceed {SnapshotConstants.MaxPrisonerRecruitmentEntries} entries.");
+                    break;
+                }
+
+                var ep = $"prisonerRecruitment.entries[{idx}]";
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    errors.Add($"{ep} must be a JSON object.");
+                    idx++;
+                    continue;
+                }
+
+                var eProps = ReadObjectProperties(item, AllowedPrisonerRecruitmentEntryProperties, ep, errors);
+                TryReadRequiredString(eProps, "troopStringId", errors, out var troopId, $"{ep}.troopStringId");
+                TryReadRequiredInt(eProps, "count", errors, out var count, $"{ep}.count");
+                TryReadRequiredBool(eProps, "isHero", errors, out var isHero, $"{ep}.isHero");
+                TryReadOptionalString(eProps, "runtimeDisplayName", errors, out var displayName, $"{ep}.runtimeDisplayName");
+                TryReadOptionalString(eProps, "runtimeCultureId", errors, out var cultureId, $"{ep}.runtimeCultureId");
+                TryReadRequiredString(eProps, "recruitmentState", errors, out var stateStr, $"{ep}.recruitmentState");
+                TryReadOptionalIntNamed(eProps, "recruitableNowCount", $"{ep}.recruitableNowCount", errors, out var recruitableNow);
+                TryReadOptionalIntNamed(eProps, "currentConformity", $"{ep}.currentConformity", errors, out var conformity);
+                TryReadOptionalIntNamed(eProps, "conformityNeededPerPrisoner", $"{ep}.conformityNeededPerPrisoner", errors, out var needed);
+                TryReadOptionalFloat(eProps, "conformityGainPerHour", errors, out var gainPerHour, $"{ep}.conformityGainPerHour");
+                TryReadOptionalFloat(eProps, "estimatedHoursToNextRecruitable", errors, out var estHours, $"{ep}.estimatedHoursToNextRecruitable");
+                TryReadOptionalIntNamed(eProps, "moraleEffectPerRecruit", $"{ep}.moraleEffectPerRecruit", errors, out var moraleEffect);
+                TryReadOptionalString(eProps, "restrictionReason", errors, out var restrictionReason, $"{ep}.restrictionReason");
+
+                entries.Add(new PrisonerRecruitmentEntrySnapshot
+                {
+                    TroopStringId = troopId,
+                    Count = count,
+                    IsHero = isHero,
+                    RuntimeDisplayName = displayName,
+                    RuntimeCultureId = cultureId,
+                    RecruitmentState = stateStr,
+                    RecruitableNowCount = recruitableNow,
+                    CurrentConformity = conformity,
+                    ConformityNeededPerPrisoner = needed,
+                    ConformityGainPerHour = gainPerHour,
+                    EstimatedHoursToNextRecruitable = estHours,
+                    MoraleEffectPerRecruit = moraleEffect,
+                    RestrictionReason = restrictionReason
+                });
+                idx++;
+            }
+        }
+
+        return new PrisonerRecruitmentSnapshot
+        {
+            CaptureStatus = captureStatus,
+            TotalRecruitableNowCount = totalRecruitable,
+            Entries = Array.AsReadOnly(entries.ToArray()),
+            DiagnosticCodes = diags
+        };
+    }
+
+    private static LiveBattleSnapshot? ParseBattleContext(Dictionary<string, JsonElement> rootProps, List<string> errors)
+    {
+        if (!rootProps.TryGetValue("battleContext", out var el) || el.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        if (el.ValueKind != JsonValueKind.Object)
+        {
+            errors.Add("battleContext must be a JSON object or null.");
+            return null;
+        }
+
+        var props = ReadObjectProperties(el, AllowedBattleContextProperties, "battleContext", errors);
+        TryReadRequiredString(props, "captureStatus", errors, out var statusRaw, "battleContext.captureStatus");
+        if (!WorldContextCaptureStatuses.TryParseWireString(statusRaw, out var captureStatus))
+        {
+            errors.Add($"Invalid battleContext.captureStatus '{statusRaw}'.");
+        }
+
+        TryReadOptionalString(props, "battleId", errors, out var battleId, "battleContext.battleId");
+        TryReadRequiredUtcTimestamp(props, "capturedAtUtc", errors, out var capturedAtUtc);
+        TryReadOptionalString(props, "missionMode", errors, out var missionMode, "battleContext.missionMode");
+        TryReadOptionalString(props, "battleType", errors, out var battleType, "battleContext.battleType");
+        TryReadOptionalString(props, "sceneName", errors, out var sceneName, "battleContext.sceneName");
+        TryReadOptionalString(props, "terrainType", errors, out var terrainType, "battleContext.terrainType");
+        TryReadOptionalString(props, "settlementName", errors, out var settlementName, "battleContext.settlementName");
+        TryReadRequiredString(props, "playerSide", errors, out var playerSide, "battleContext.playerSide");
+        TryReadOptionalIntNamed(props, "battleSize", "battleContext.battleSize", errors, out var battleSize);
+        TryReadOptionalBool(props, "isDeploymentOver", errors, out var isDeploymentOver, "battleContext.isDeploymentOver");
+        TryReadOptionalFloat(props, "missionTimeSeconds", errors, out var missionTime, "battleContext.missionTimeSeconds");
+
+        var friendlySide = ParseBattleSide(props, "friendlySide", errors);
+        var enemySide = ParseBattleSide(props, "enemySide", errors);
+        var diags = ParseDiagnosticCodes(props, "battleContext.diagnosticCodes", SnapshotConstants.MaxBattleDiagnosticCodes, errors);
+
+        return new LiveBattleSnapshot
+        {
+            CaptureStatus = captureStatus,
+            BattleId = battleId,
+            CapturedAtUtc = capturedAtUtc,
+            MissionMode = missionMode,
+            BattleType = battleType,
+            SceneName = sceneName,
+            TerrainType = terrainType,
+            SettlementName = settlementName,
+            PlayerSide = playerSide,
+            BattleSize = battleSize,
+            IsDeploymentOver = isDeploymentOver,
+            MissionTimeSeconds = missionTime,
+            FriendlySide = friendlySide,
+            EnemySide = enemySide,
+            DiagnosticCodes = diags
+        };
+    }
+
+    private static BattleSideSnapshot? ParseBattleSide(Dictionary<string, JsonElement> battleProps, string key, List<string> errors)
+    {
+        if (!battleProps.TryGetValue(key, out var el) || el.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        var prefix = $"battleContext.{key}";
+        if (el.ValueKind != JsonValueKind.Object)
+        {
+            errors.Add($"{prefix} must be a JSON object or null.");
+            return null;
+        }
+
+        var props = ReadObjectProperties(el, AllowedBattleSideProperties, prefix, errors);
+        TryReadRequiredString(props, "sideRole", errors, out var sideRole, $"{prefix}.sideRole");
+        TryReadOptionalString(props, "commanderName", errors, out var commanderName, $"{prefix}.commanderName");
+        TryReadOptionalString(props, "factionName", errors, out var factionName, $"{prefix}.factionName");
+        TryReadOptionalIntNamed(props, "participatingPartyCount", $"{prefix}.participatingPartyCount", errors, out var partyCount);
+        TryReadOptionalIntNamed(props, "campaignStartingHealthyCount", $"{prefix}.campaignStartingHealthyCount", errors, out var campStart);
+        TryReadOptionalIntNamed(props, "campaignCurrentTroopCount", $"{prefix}.campaignCurrentTroopCount", errors, out var campCurr);
+        TryReadOptionalFloat(props, "campaignStrengthRatio", errors, out var campRatio, $"{prefix}.campaignStrengthRatio");
+        TryReadOptionalIntNamed(props, "deployedActiveCount", $"{prefix}.deployedActiveCount", errors, out var deployedActive);
+        TryReadOptionalIntNamed(props, "remainingReinforcementsCount", $"{prefix}.remainingReinforcementsCount", errors, out var remainingReinf);
+        TryReadOptionalBool(props, "isReinforcementEnabled", errors, out var reinfEnabled, $"{prefix}.isReinforcementEnabled");
+        TryReadOptionalBool(props, "isSideDepleted", errors, out var depleted, $"{prefix}.isSideDepleted");
+        TryReadOptionalIntNamed(props, "deployedInfantryCount", $"{prefix}.deployedInfantryCount", errors, out var depInf);
+        TryReadOptionalIntNamed(props, "deployedRangedCount", $"{prefix}.deployedRangedCount", errors, out var depRng);
+        TryReadOptionalIntNamed(props, "deployedCavalryCount", $"{prefix}.deployedCavalryCount", errors, out var depCav);
+        TryReadOptionalIntNamed(props, "deployedHorseArcherCount", $"{prefix}.deployedHorseArcherCount", errors, out var depHa);
+        TryReadOptionalIntNamed(props, "deployedOtherCount", $"{prefix}.deployedOtherCount", errors, out var depOther);
+        TryReadOptionalIntNamed(props, "killedCount", $"{prefix}.killedCount", errors, out var killed);
+        TryReadOptionalIntNamed(props, "woundedCount", $"{prefix}.woundedCount", errors, out var wounded);
+        TryReadOptionalIntNamed(props, "routedCount", $"{prefix}.routedCount", errors, out var routed);
+        TryReadOptionalIntNamed(props, "totalCasualtiesCount", $"{prefix}.totalCasualtiesCount", errors, out var totalCas);
+
+        var formations = new List<BattleFormationSnapshot>();
+        if (!props.TryGetValue("formations", out var fEl) || fEl.ValueKind != JsonValueKind.Array)
+        {
+            errors.Add($"{prefix}.formations must be a JSON array.");
+        }
+        else
+        {
+            var idx = 0;
+            foreach (var item in fEl.EnumerateArray())
+            {
+                if (idx >= SnapshotConstants.MaxBattleFormationsPerSide)
+                {
+                    errors.Add($"{prefix}.formations cannot exceed {SnapshotConstants.MaxBattleFormationsPerSide} entries.");
+                    break;
+                }
+
+                var fp = $"{prefix}.formations[{idx}]";
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    errors.Add($"{fp} must be a JSON object.");
+                    idx++;
+                    continue;
+                }
+
+                var fProps = ReadObjectProperties(item, AllowedBattleFormationProperties, fp, errors);
+                TryReadRequiredString(fProps, "formationClass", errors, out var fClass, $"{fp}.formationClass");
+                TryReadRequiredInt(fProps, "unitCount", errors, out var uCount, $"{fp}.unitCount");
+                TryReadOptionalString(fProps, "arrangementOrder", errors, out var arrOrder, $"{fp}.arrangementOrder");
+                TryReadOptionalString(fProps, "movementOrder", errors, out var movOrder, $"{fp}.movementOrder");
+                TryReadOptionalString(fProps, "firingOrder", errors, out var firOrder, $"{fp}.firingOrder");
+                TryReadOptionalFloat(fProps, "infantryRatio", errors, out var infR, $"{fp}.infantryRatio");
+                TryReadOptionalFloat(fProps, "rangedRatio", errors, out var rngR, $"{fp}.rangedRatio");
+                TryReadOptionalFloat(fProps, "cavalryRatio", errors, out var cavR, $"{fp}.cavalryRatio");
+                TryReadOptionalFloat(fProps, "horseArcherRatio", errors, out var haR, $"{fp}.horseArcherRatio");
+                TryReadOptionalFloat(fProps, "shieldRatio", errors, out var shR, $"{fp}.shieldRatio");
+                TryReadOptionalFloat(fProps, "formationPower", errors, out var fPow, $"{fp}.formationPower");
+                TryReadOptionalFloat(fProps, "casualtyRatio", errors, out var casR, $"{fp}.casualtyRatio");
+                TryReadOptionalBool(fProps, "isUnderRangedAttack", errors, out var underRng, $"{fp}.isUnderRangedAttack");
+                TryReadOptionalBool(fProps, "isUnderCavalryCharge", errors, out var underCav, $"{fp}.isUnderCavalryCharge");
+
+                formations.Add(new BattleFormationSnapshot
+                {
+                    FormationClass = fClass,
+                    UnitCount = uCount,
+                    ArrangementOrder = arrOrder,
+                    MovementOrder = movOrder,
+                    FiringOrder = firOrder,
+                    InfantryRatio = infR,
+                    RangedRatio = rngR,
+                    CavalryRatio = cavR,
+                    HorseArcherRatio = haR,
+                    ShieldRatio = shR,
+                    FormationPower = fPow,
+                    CasualtyRatio = casR,
+                    IsUnderRangedAttack = underRng,
+                    IsUnderCavalryCharge = underCav
+                });
+                idx++;
+            }
+        }
+
+        return new BattleSideSnapshot
+        {
+            SideRole = sideRole,
+            CommanderName = commanderName,
+            FactionName = factionName,
+            ParticipatingPartyCount = partyCount,
+            CampaignStartingHealthyCount = campStart,
+            CampaignCurrentTroopCount = campCurr,
+            CampaignStrengthRatio = campRatio,
+            DeployedActiveCount = deployedActive,
+            RemainingReinforcementsCount = remainingReinf,
+            IsReinforcementEnabled = reinfEnabled,
+            IsSideDepleted = depleted,
+            DeployedInfantryCount = depInf,
+            DeployedRangedCount = depRng,
+            DeployedCavalryCount = depCav,
+            DeployedHorseArcherCount = depHa,
+            DeployedOtherCount = depOther,
+            KilledCount = killed,
+            WoundedCount = wounded,
+            RoutedCount = routed,
+            TotalCasualtiesCount = totalCas,
+            Formations = Array.AsReadOnly(formations.ToArray())
+        };
+    }
+
+    private static Dictionary<string, JsonElement> ReadObjectProperties(
+        JsonElement obj,
+        HashSet<string> allowedProperties,
+        string path,
+        List<string> errors)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var props = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (var prop in obj.EnumerateObject())
+        {
+            if (!seen.Add(prop.Name))
+            {
+                errors.Add($"Duplicate JSON property in {path}: '{prop.Name}'.");
+                continue;
+            }
+
+            if (!allowedProperties.Contains(prop.Name))
+            {
+                errors.Add($"Unknown or unsupported JSON property in {path}: '{prop.Name}'.");
+                continue;
+            }
+
+            props[prop.Name] = prop.Value;
+        }
+        return props;
+    }
+
+    private static void TryReadOptionalIntNamed(
+        Dictionary<string, JsonElement> properties,
+        string name,
+        string displayName,
+        List<string> errors,
+        out int? value)
+    {
+        value = null;
+        if (!properties.TryGetValue(name, out var element) || element.ValueKind == JsonValueKind.Null)
+        {
+            return;
+        }
+
+        if (element.ValueKind != JsonValueKind.Number || !element.TryGetInt32(out var parsed))
+        {
+            errors.Add($"{displayName} must be an Int32 integer or null.");
+            return;
+        }
+
+        value = parsed;
+    }
 }
