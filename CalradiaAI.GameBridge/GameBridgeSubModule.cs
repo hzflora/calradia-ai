@@ -126,7 +126,7 @@ namespace CalradiaAI.GameBridge
             var overlay = _overlayController;
             if (overlay != null)
             {
-                overlay.OnMainThreadTick(hasActiveCampaign: behavior != null);
+                overlay.OnMainThreadTick(hasActiveCampaign: behavior != null, deltaTimeSeconds: dt);
             }
         }
 

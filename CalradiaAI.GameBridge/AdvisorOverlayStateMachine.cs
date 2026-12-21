@@ -62,6 +62,23 @@ namespace CalradiaAI.GameBridge
         public string ActiveModelBadgeText => _lastModelBadgeText;
         public bool HasActiveModelBadge => !string.IsNullOrWhiteSpace(_lastModelBadgeText);
 
+        public string CompactStatusLineText
+        {
+            get
+            {
+                var ctxShort = UseCampaignContext
+                    ? (BackendReachable ? "Bağlam etkin" : "Web çevrimdışı")
+                    : "Bağlam kapalı";
+                var voiceShort = VoiceEnabled
+                    ? (VoiceOutputEnabled ? "Ses + Piper" : "Yalnızca mikrofon")
+                    : "Ses kapalı";
+                return ctxShort + " · " + voiceShort + " · " + _pttShortcutLabel + " bas-konuş";
+            }
+        }
+
+        public string CompactFooterHintText =>
+            _toggleShortcutLabel + ": Aç/Kapat · " + _pttShortcutLabel + ": Bas-Konuş · ESC: Ses durdur / Kapat · Sorular Google Gemini API'ye gider";
+
         public bool IsBusy => _isTextAskBusy || _isVoiceBusy;
         public bool IsVoiceBusy => _isVoiceBusy;
         public bool IsVoiceRecording => _isVoiceRecording;

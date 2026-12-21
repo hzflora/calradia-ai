@@ -112,8 +112,32 @@
 
   <Brush Name="CalradiaAI.Button.Compact.Text" Font="FiraSansExtraCondensed-Medium" TextHorizontalAlignment="Center" TextVerticalAlignment="Center">
     <Styles>
-      <Style Name="Default" FontColor="#EAD7B3FF" FontSize="16" />
-      <Style Name="Disabled" FontColor="#828B99FF" FontSize="16" />
+      <Style Name="Default" FontColor="#EAD7B3FF" FontSize="15" />
+      <Style Name="Disabled" FontColor="#828B99FF" FontSize="15" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Drawer.Title.Text" Font="Galahad" TextHorizontalAlignment="Left" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#E8CB9BFF" TextOutlineColor="#000000FF" TextOutlineAmount="0.01" FontSize="20" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Drawer.Close.Text" Font="FiraSansExtraCondensed-Medium" TextHorizontalAlignment="Center" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#F3D9A8FF" FontSize="17" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Floating.Badge.Text" Font="Galahad" TextHorizontalAlignment="Center" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#F2D498FF" FontSize="14" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Floating.Label.Text" Font="FiraSansExtraCondensed-Medium" TextHorizontalAlignment="Left" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#EFE4CEFF" FontSize="16" />
     </Styles>
   </Brush>
 </Brushes>

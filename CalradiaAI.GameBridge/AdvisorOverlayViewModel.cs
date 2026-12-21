@@ -41,6 +41,9 @@ namespace CalradiaAI.GameBridge
         public string TitleText => _state.TitleText;
 
         [DataSourceProperty]
+        public string CompactTitleText => "CalradiaAI — Sefer Danışmanı";
+
+        [DataSourceProperty]
         public string SubtitleText => _state.SubtitleText;
 
         [DataSourceProperty]
@@ -53,7 +56,13 @@ namespace CalradiaAI.GameBridge
         public string ContextToggleLabel => "Canlı kampanya bağlamını kullan";
 
         [DataSourceProperty]
+        public string CompactContextToggleLabel => "Kampanya bağlamı";
+
+        [DataSourceProperty]
         public string VoiceOutputToggleLabel => "Sesli yanıt (Piper)";
+
+        [DataSourceProperty]
+        public string CompactVoiceToggleLabel => "Sesli yanıt";
 
         [DataSourceProperty]
         public string SendButtonText => _state.IsBusy ? "Bekleniyor…" : "Gönder";
@@ -65,13 +74,25 @@ namespace CalradiaAI.GameBridge
         public string CloseButtonText => "Kapat";
 
         [DataSourceProperty]
+        public string CloseIconText => "X";
+
+        [DataSourceProperty]
         public string RefreshButtonText => "Yenile";
 
         [DataSourceProperty]
         public string SettingsButtonText => "Ayarlar";
 
         [DataSourceProperty]
+        public string CompactSettingsButtonText => "Ayar";
+
+        [DataSourceProperty]
         public string ClearHistoryButtonText => "Temizle";
+
+        [DataSourceProperty]
+        public string CompactStatusLineText => _state.CompactStatusLineText;
+
+        [DataSourceProperty]
+        public string CompactFooterHintText => _state.CompactFooterHintText;
 
         [DataSourceProperty]
         public string ActiveModePillText => _state.ActiveModePillText;
@@ -161,6 +182,8 @@ namespace CalradiaAI.GameBridge
             OnPropertyChangedWithValue(_state.HasActiveModelBadge, nameof(HasActiveModelBadge));
             OnPropertyChangedWithValue(_state.HasMessages, nameof(HasMessages));
             OnPropertyChangedWithValue(_state.ShowWelcomeState, nameof(ShowWelcomeState));
+            OnPropertyChangedWithValue(_state.CompactStatusLineText, nameof(CompactStatusLineText));
+            OnPropertyChangedWithValue(_state.CompactFooterHintText, nameof(CompactFooterHintText));
             SyncMessagesInPlace();
         }
 

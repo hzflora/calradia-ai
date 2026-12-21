@@ -4,7 +4,7 @@
     <!-- Compact non-interactive upper-right microphone HUD indicator (never captures input or steals focus) -->
     <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" IsVisible="@IsVisible" DoNotAcceptEvents="true" DoNotPassEventsToChildren="true">
       <Children>
-        <Widget WidthSizePolicy="CoverChildren" HeightSizePolicy="Fixed" SuggestedHeight="44" MinWidth="185" MaxWidth="340" HorizontalAlignment="Right" VerticalAlignment="Top" MarginRight="26" MarginTop="22" DoNotAcceptEvents="true">
+        <Widget WidthSizePolicy="CoverChildren" HeightSizePolicy="Fixed" SuggestedHeight="44" MinWidth="185" MaxWidth="340" HorizontalAlignment="Right" VerticalAlignment="Top" MarginRight="18" MarginTop="58" DoNotAcceptEvents="true">
           <Children>
             <!-- Dark translucent slate pill + Bannerlord antique gold frame -->
             <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="BlankWhiteSquare_9" Color="#101722E8" DoNotAcceptEvents="true" />

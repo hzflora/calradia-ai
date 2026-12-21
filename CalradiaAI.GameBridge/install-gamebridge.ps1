@@ -31,6 +31,7 @@ if ($modulesDirectory.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
 $manifest = Join-Path $PSScriptRoot 'SubModule.xml'
 $guiRoot = Join-Path $PSScriptRoot 'GUI'
 $overlayPrefab = Join-Path $guiRoot 'Prefabs\CalradiaAIAdvisorOverlay.xml'
+$floatingButtonPrefab = Join-Path $guiRoot 'Prefabs\CalradiaAIFloatingButton.xml'
 $voiceHudPrefab = Join-Path $guiRoot 'Prefabs\CalradiaAIVoiceHud.xml'
 $settingsPrefab = Join-Path $guiRoot 'Prefabs\CalradiaAISettingsOverlay.xml'
 $overlayBrushes = Join-Path $guiRoot 'Brushes\CalradiaAIAdvisorBrushes.xml'
@@ -48,7 +49,7 @@ if (-not (Test-Path -LiteralPath $contractsAssembly -PathType Leaf)) {
     throw "Eksik bağımlılık: $contractsAssembly. Önce CalradiaAI.GameBridge projesini Release yapılandırmasında derle."
 }
 
-foreach ($guiAsset in @($overlayPrefab, $voiceHudPrefab, $settingsPrefab, $overlayBrushes)) {
+foreach ($guiAsset in @($overlayPrefab, $floatingButtonPrefab, $voiceHudPrefab, $settingsPrefab, $overlayBrushes)) {
     if (-not (Test-Path -LiteralPath $guiAsset -PathType Leaf)) {
         throw "Eksik Gauntlet GUI varlığı: $guiAsset"
     }
@@ -69,6 +70,7 @@ if ($PSCmdlet.ShouldProcess($destination, 'CalradiaAI v0.3.0.0 (GameBridge DLL, 
     Copy-Item -LiteralPath $contractsAssembly -Destination $dllDirectory
     Copy-Item -LiteralPath $manifest -Destination $destination
     Copy-Item -LiteralPath $overlayPrefab -Destination $destPrefabs
+    Copy-Item -LiteralPath $floatingButtonPrefab -Destination $destPrefabs
     Copy-Item -LiteralPath $voiceHudPrefab -Destination $destPrefabs
     Copy-Item -LiteralPath $settingsPrefab -Destination $destPrefabs
     Copy-Item -LiteralPath $overlayBrushes -Destination $destBrushes

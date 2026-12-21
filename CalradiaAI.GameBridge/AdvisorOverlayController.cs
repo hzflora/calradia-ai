@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using TaleWorlds.CampaignSystem;
 using TaleWorlds.Engine.GauntletUI;
+using TaleWorlds.GauntletUI;
 using TaleWorlds.GauntletUI.BaseTypes;
 using TaleWorlds.InputSystem;
 using TaleWorlds.Library;
@@ -34,6 +35,8 @@ namespace CalradiaAI.GameBridge
         private readonly GameBridgeLogger _logger;
         private readonly AdvisorOverlayStateMachine _state;
         private readonly VoiceHudController _voiceHud;
+        private readonly FloatingAdvisorButtonController _floatingButton;
+        private readonly AdvisorDrawerAnimator _drawerAnimator;
         private readonly PlaybackInterruptCoordinator _playbackInterrupt;
         private readonly ChatScrollCoordinator _scrollCoordinator;
         private readonly object _queueLock = new object();
@@ -41,6 +44,10 @@ namespace CalradiaAI.GameBridge
 
         private ScreenBase _interruptAttachedScreen;
         private SpeechInterruptLayer _interruptLayer;
+        private DrawerDimensions _drawerDimensions;
+        private float _lastAppliedViewportWidth;
+        private float _lastAppliedViewportHeight;
+        private string _pendingCloseReason;
 
         private AdvisorOverlayConfig _config;
         private InputKey _toggleKey;
@@ -69,7 +76,8 @@ namespace CalradiaAI.GameBridge
         private DateTimeOffset _lastBlockedPttNoticeUtc;
         private bool _disposed;
 
-        public bool IsOpen => _layer != null;
+        public bool IsOpen => _drawerAnimator.IsOpenOrOpening && _layer != null;
+        public bool IsLayerAttached => _layer != null;
         public bool IsSettingsOpen => _settingsLayer != null;
         public AdvisorOverlayConfig CurrentConfig => _config;
 
@@ -83,8 +91,12 @@ namespace CalradiaAI.GameBridge
             _logger = logger;
             _state = new AdvisorOverlayStateMachine(_config);
             _voiceHud = new VoiceHudController(logger);
+            _drawerAnimator = new AdvisorDrawerAnimator();
+            _floatingButton = new FloatingAdvisorButtonController(HandleFloatingButtonClicked, logger);
             _playbackInterrupt = new PlaybackInterruptCoordinator();
             _scrollCoordinator = new ChatScrollCoordinator();
+            _drawerDimensions = AdvisorDrawerAnimator.ComputeResponsiveDimensions(1920f, 1080f);
+            _pendingCloseReason = string.Empty;
             _toggleKey = ResolveInputKey(_config.ToggleKeyName, InputKey.F10);
             _pushToTalkKey = ResolveInputKey(_config.PushToTalkKeyName, InputKey.F8);
             _ptt = new PushToTalkStateMachine(_config.MaxRecordingSeconds);
@@ -205,7 +217,7 @@ namespace CalradiaAI.GameBridge
             HandleRefreshStatusRequested();
         }
 
-        public void OnMainThreadTick(bool hasActiveCampaign)
+        public void OnMainThreadTick(bool hasActiveCampaign, float deltaTimeSeconds = 0.016f)
         {
             if (_disposed)
             {
@@ -216,7 +228,18 @@ namespace CalradiaAI.GameBridge
 
             var utcNow = DateTimeOffset.UtcNow;
             var campaignActive = hasActiveCampaign && Campaign.Current != null;
+            var topScreen = ScreenManager.TopScreen;
+            var isInMission = topScreen != null &&
+                              topScreen.GetType().Name.IndexOf("Mission", StringComparison.OrdinalIgnoreCase) >= 0;
+
             _voiceHud.OnMainThreadTick(campaignActive, utcNow);
+            _floatingButton.OnMainThreadTick(
+                hasActiveCampaign: campaignActive,
+                isInMission: isInMission,
+                isSettingsOpen: IsSettingsOpen,
+                isAdvisorOpen: _drawerAnimator.IsOpenOrOpening,
+                isBusy: _state.IsBusy,
+                shortcutLabel: _config.FormatShortcutLabel());
             SyncSpeechInterruptLayer(campaignActive);
 
             if (IsSettingsOpen)
@@ -225,11 +248,22 @@ namespace CalradiaAI.GameBridge
                 if (!campaignActive || currentTop == null || !ReferenceEquals(currentTop, _settingsAttachedScreen))
                 {
                     CloseSettingsOverlay();
-                    CloseOverlay("Ekran veya kampanya değiştiği için kapatıldı.", cancelActiveVoice: !campaignActive);
+                    CloseOverlayImmediate("Ekran veya kampanya değiştiği için kapatıldı.", cancelActiveVoice: !campaignActive);
                     return;
                 }
 
-                if (IsKeyPressedOnAnyContext(InputKey.Escape, _settingsLayer))
+                var settingsEsc = InputPriorityResolver.ResolveEscape(
+                    escapePressed: IsKeyPressedOnAnyContext(InputKey.Escape, _settingsLayer),
+                    isPiperSpeaking: _state.IsVoiceSpeaking,
+                    isSettingsOpen: true,
+                    drawerPhase: _drawerAnimator.Phase,
+                    isRecording: _ptt.IsRecording);
+
+                if (settingsEsc == EscapePriorityAction.StopPiperPlaybackAndConsume)
+                {
+                    ExecutePlaybackStop("ESC");
+                }
+                else if (settingsEsc == EscapePriorityAction.CloseSettingsAndConsume)
                 {
                     CloseSettingsOverlay();
                 }
@@ -237,30 +271,79 @@ namespace CalradiaAI.GameBridge
                 return;
             }
 
-            if (IsOpen)
+            // While drawer layer is attached (Opening, Open, or Closing animation in flight):
+            if (_layer != null)
             {
                 var currentTop = ScreenManager.TopScreen;
                 if (!campaignActive || currentTop == null || !ReferenceEquals(currentTop, _attachedScreen))
                 {
-                    CloseOverlay("Ekran veya kampanya değiştiği için kapatıldı.", cancelActiveVoice: !campaignActive);
+                    CloseOverlayImmediate("Ekran veya kampanya değiştiği için kapatıldı.", cancelActiveVoice: !campaignActive);
                     return;
                 }
 
+                StepDrawerAnimation(deltaTimeSeconds);
+                if (_layer == null)
+                {
+                    // Closing animation just completed and detached cleanly on this frame.
+                    return;
+                }
+
+                // If currently in Closing animation, allow reopening seamlessly via F10/floating button without blocking!
+                if (_drawerAnimator.Phase == AdvisorDrawerPhase.Closing)
+                {
+                    if (TryHandleActiveSpeechInterruption(_layer, utcNow))
+                    {
+                        return;
+                    }
+
+                    var reopenAction = InputPriorityResolver.ResolveShortcutToggle(
+                        togglePressed: IsToggleShortcutPressed(_layer),
+                        isSettingsOpen: false,
+                        drawerPhase: _drawerAnimator.Phase,
+                        isOtherNonAdvisorInputFocused: false);
+                    if (reopenAction == TogglePriorityAction.OpenOrReverseAdvisor)
+                    {
+                        OpenOverlay();
+                    }
+
+                    return;
+                }
+
+                // Active Opening or Open drawer: enforce deterministic F8 / ESC / F10 priority!
                 if (TryHandleActiveSpeechInterruption(_layer, utcNow))
                 {
                     return;
                 }
 
-                if (IsKeyPressedOnAnyContext(InputKey.Escape, _layer))
+                var escAction = InputPriorityResolver.ResolveEscape(
+                    escapePressed: IsKeyPressedOnAnyContext(InputKey.Escape, _layer),
+                    isPiperSpeaking: _state.IsVoiceSpeaking,
+                    isSettingsOpen: false,
+                    drawerPhase: _drawerAnimator.Phase,
+                    isRecording: _ptt.IsRecording);
+
+                if (escAction == EscapePriorityAction.StopPiperPlaybackAndConsume)
                 {
-                    // Closing F10 returns gameplay control without killing an in-flight Whisper/Gemini/Piper turn!
-                    CloseOverlay("ESC ile kapatıldı.", cancelActiveVoice: _ptt.IsRecording);
+                    ExecutePlaybackStop("ESC");
                     return;
                 }
 
-                if (IsToggleShortcutPressed(_layer) && (_layer == null || !_layer.IsFocusedOnInput()))
+                if (escAction == EscapePriorityAction.CloseAdvisorAnimatedAndConsume)
                 {
-                    CloseOverlay("Kısayol ile kapatıldı.", cancelActiveVoice: _ptt.IsRecording);
+                    // Closing popup plays smooth exit animation and NEVER cancels background Whisper/Gemma/Piper turns!
+                    RequestCloseOverlayAnimated("ESC ile kapatıldı.");
+                    return;
+                }
+
+                var toggleAction = InputPriorityResolver.ResolveShortcutToggle(
+                    togglePressed: IsToggleShortcutPressed(_layer),
+                    isSettingsOpen: false,
+                    drawerPhase: _drawerAnimator.Phase,
+                    isOtherNonAdvisorInputFocused: false);
+
+                if (toggleAction == TogglePriorityAction.CloseAdvisorAnimated)
+                {
+                    RequestCloseOverlayAnimated("Kısayol ile kapatıldı.");
                     return;
                 }
 
@@ -284,13 +367,26 @@ namespace CalradiaAI.GameBridge
                 return;
             }
 
-            if (_state.IsVoiceBusy && !_state.IsVoiceSpeaking && Input.IsKeyPressed(InputKey.Escape))
+            var closedEscAction = InputPriorityResolver.ResolveEscape(
+                escapePressed: Input.IsKeyPressed(InputKey.Escape),
+                isPiperSpeaking: _state.IsVoiceSpeaking,
+                isSettingsOpen: false,
+                drawerPhase: AdvisorDrawerPhase.Closed,
+                isRecording: _ptt.IsRecording);
+
+            if (closedEscAction == EscapePriorityAction.CancelActiveRecordingAndConsume)
             {
                 CancelActiveVoice(sendBackendCancel: true, waitBriefly: false);
                 return;
             }
 
-            if (IsToggleShortcutPressed(null) && !IsAnotherLayerFocusedOnInput())
+            var closedToggle = InputPriorityResolver.ResolveShortcutToggle(
+                togglePressed: IsToggleShortcutPressed(null),
+                isSettingsOpen: false,
+                drawerPhase: AdvisorDrawerPhase.Closed,
+                isOtherNonAdvisorInputFocused: IsAnotherLayerFocusedOnInput());
+
+            if (closedToggle == TogglePriorityAction.OpenOrReverseAdvisor)
             {
                 OpenOverlay();
                 return;
@@ -306,11 +402,12 @@ namespace CalradiaAI.GameBridge
         public void OnCampaignEnded()
         {
             DetachSpeechInterruptLayer();
+            _floatingButton.Detach();
             _playbackInterrupt.Reset();
             CloseSettingsOverlay();
             CancelActiveVoice(sendBackendCancel: true, waitBriefly: false);
             _voiceHud.Hide();
-            CloseOverlay("Kampanya oturumu sona erdi.", cancelActiveVoice: true);
+            CloseOverlayImmediate("Kampanya oturumu sona erdi.", cancelActiveVoice: true);
             CancelActiveRequest();
         }
 
@@ -323,19 +420,33 @@ namespace CalradiaAI.GameBridge
 
             _disposed = true;
             DetachSpeechInterruptLayer();
+            _floatingButton.Dispose();
             _playbackInterrupt.Reset();
             CloseSettingsOverlay();
             CancelActiveVoice(sendBackendCancel: true, waitBriefly: true);
             _voiceHud.Dispose();
-            CloseOverlay("Modül kapatılıyor.", cancelActiveVoice: true);
+            CloseOverlayImmediate("Modül kapatılıyor.", cancelActiveVoice: true);
             CancelActiveRequest();
+        }
+
+        private void HandleFloatingButtonClicked()
+        {
+            var action = InputPriorityResolver.ResolveFloatingButtonClick(IsSettingsOpen, _drawerAnimator.Phase);
+            if (action == TogglePriorityAction.OpenOrReverseAdvisor)
+            {
+                OpenOverlay();
+            }
+            else if (action == TogglePriorityAction.CloseAdvisorAnimated)
+            {
+                RequestCloseOverlayAnimated("Yüzer düğme ile kapatıldı.");
+            }
         }
 
         private void SyncSpeechInterruptLayer(bool campaignActive)
         {
             // Attach our lightweight ESC-consuming ScreenLayer ONLY while Piper playback is active
-            // and neither F10 nor Settings is open (those Gauntlet layers already capture Escape).
-            var shouldAttach = campaignActive && _state.IsVoiceSpeaking && !IsOpen && !IsSettingsOpen && !_disposed;
+            // and neither the advisor drawer layer nor Settings is attached (those Gauntlet layers already capture Escape).
+            var shouldAttach = campaignActive && _state.IsVoiceSpeaking && _layer == null && !IsSettingsOpen && !_disposed;
             if (!shouldAttach)
             {
                 DetachSpeechInterruptLayer();
@@ -358,7 +469,7 @@ namespace CalradiaAI.GameBridge
             try
             {
                 _interruptLayer = new SpeechInterruptLayer(
-                    isSpeakingProvider: () => _state.IsVoiceSpeaking && !IsOpen && !IsSettingsOpen && !_disposed,
+                    isSpeakingProvider: () => _state.IsVoiceSpeaking && _layer == null && !IsSettingsOpen && !_disposed,
                     onEscapeIntercepted: () =>
                     {
                         var decision = _playbackInterrupt.EvaluateTick(
@@ -966,14 +1077,45 @@ namespace CalradiaAI.GameBridge
 
         private void OpenOverlay()
         {
-            if (IsOpen || _disposed)
+            if (_disposed)
             {
+                return;
+            }
+
+            var transition = _drawerAnimator.RequestOpen();
+            if (transition == DrawerTransitionCommand.None)
+            {
+                return;
+            }
+
+            // Reopening while Closing animation is still running reverses cleanly on the existing layer!
+            if (transition == DrawerTransitionCommand.ReverseToOpen && _layer != null)
+            {
+                try
+                {
+                    _layer.InputRestrictions.SetInputRestrictions(true, InputUsageMask.All);
+                    _layer.IsFocusLayer = true;
+                    ScreenManager.TrySetFocus(_layer);
+                }
+                catch
+                {
+                }
+
+                if (!_voiceHud.State.IsRecordingActive)
+                {
+                    _voiceHud.Hide();
+                }
+
+                _viewModel?.SyncAllProperties();
+                _scrollCoordinator.NotifyContentChanged(_state.MessagesRevision, forceFollowBottom: true);
+                ApplyDrawerAnimationFrame(_drawerAnimator.EvaluateCurrentFrame(_drawerDimensions.SlideTravelDistance));
                 return;
             }
 
             var topScreen = ScreenManager.TopScreen;
             if (topScreen == null)
             {
+                _drawerAnimator.ForceCloseImmediate();
                 return;
             }
 
@@ -983,7 +1125,7 @@ namespace CalradiaAI.GameBridge
                     _state,
                     onSend: HandleSendRequested,
                     onCancel: HandleCancelRequested,
-                    onClose: () => CloseOverlay("Kapat düğmesiyle kapatıldı.", cancelActiveVoice: _ptt.IsRecording),
+                    onClose: () => RequestCloseOverlayAnimated("Kapat düğmesiyle kapatıldı."),
                     onRefreshStatus: HandleRefreshStatusRequested,
                     onClearHistory: HandleClearHistoryRequested,
                     onOpenSettings: OpenSettingsOverlay);
@@ -1003,9 +1145,14 @@ namespace CalradiaAI.GameBridge
                     _voiceHud.Hide();
                 }
 
+                _lastAppliedViewportWidth = 0f;
+                _lastAppliedViewportHeight = 0f;
+                UpdateResponsiveDrawerDimensionsIfNeeded();
+                ApplyDrawerAnimationFrame(_drawerAnimator.EvaluateCurrentFrame(_drawerDimensions.SlideTravelDistance));
+
                 _viewModel.SyncAllProperties();
                 _scrollCoordinator.NotifyContentChanged(_state.MessagesRevision, forceFollowBottom: true);
-                _logger?.Info("Yerel oyun içi danışman arayüzü açıldı (" + _config.FormatShortcutLabel() + ").");
+                _logger?.Info("Yerel oyun içi danışman paneli açılıyor (" + _config.FormatShortcutLabel() + ").");
 
                 HandleRefreshStatusRequested();
                 TriggerHistorySyncIfNewer(_lastRequestedHistoryVersion + 1, force: true);
@@ -1013,13 +1160,129 @@ namespace CalradiaAI.GameBridge
             catch (Exception ex)
             {
                 _logger?.Error("Oyun içi danışman arayüzü açılamadı.", ex);
-                CloseOverlay("Açılış hatası sonrası temizlik.", cancelActiveVoice: false);
+                CloseOverlayImmediate("Açılış hatası sonrası temizlik.", cancelActiveVoice: false);
             }
         }
 
-        private void CloseOverlay(string reason, bool cancelActiveVoice)
+        private void RequestCloseOverlayAnimated(string reason)
+        {
+            if (_layer == null)
+            {
+                _drawerAnimator.ForceCloseImmediate();
+                return;
+            }
+
+            CloseSettingsOverlay();
+            if (_ptt.IsRecording)
+            {
+                CancelActiveVoice(sendBackendCancel: true, waitBriefly: false);
+            }
+
+            var transition = _drawerAnimator.RequestClose();
+            if (transition == DrawerTransitionCommand.StartClose)
+            {
+                _pendingCloseReason = reason ?? "Kapatıldı.";
+                // Keep layer attached until the exit animation completes; release keyboard focus smoothly.
+                try { ScreenManager.TryLoseFocus(_layer); } catch { }
+            }
+        }
+
+        private void StepDrawerAnimation(float deltaTimeSeconds)
+        {
+            if (_layer == null)
+            {
+                return;
+            }
+
+            UpdateResponsiveDrawerDimensionsIfNeeded();
+            var frame = _drawerAnimator.Step(deltaTimeSeconds, _drawerDimensions.SlideTravelDistance);
+            ApplyDrawerAnimationFrame(frame);
+
+            if (frame.ShouldDetachLayerNow)
+            {
+                DetachOverlayLayer(_pendingCloseReason, cancelActiveVoice: false);
+            }
+        }
+
+        private void UpdateResponsiveDrawerDimensionsIfNeeded()
+        {
+            if (_layer == null || _layer.UIContext == null || _layer.UIContext.Root == null)
+            {
+                return;
+            }
+
+            try
+            {
+                var root = _layer.UIContext.Root;
+                var invScale = _layer.UIContext.InverseScale > 0.01f ? _layer.UIContext.InverseScale : 1f;
+                var virtualW = root.SuggestedWidth > 100f ? root.SuggestedWidth : (1920f * invScale > 320f ? 1920f : 1920f);
+                var virtualH = root.SuggestedHeight > 100f ? root.SuggestedHeight : 1080f;
+
+                if (Math.Abs(virtualW - _lastAppliedViewportWidth) < 4f &&
+                    Math.Abs(virtualH - _lastAppliedViewportHeight) < 4f)
+                {
+                    return;
+                }
+
+                _lastAppliedViewportWidth = virtualW;
+                _lastAppliedViewportHeight = virtualH;
+                _drawerDimensions = AdvisorDrawerAnimator.ComputeResponsiveDimensions(virtualW, virtualH);
+
+                var drawerPanel = root.FindChild("DrawerPanel", true);
+                if (drawerPanel != null)
+                {
+                    drawerPanel.SuggestedWidth = _drawerDimensions.Width;
+                    drawerPanel.SuggestedHeight = _drawerDimensions.Height;
+                }
+
+                var timeline = root.FindChild("TimelineContainer", true);
+                if (timeline != null)
+                {
+                    timeline.SuggestedHeight = _drawerDimensions.TimelineHeight;
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private void ApplyDrawerAnimationFrame(DrawerAnimationFrame frame)
+        {
+            if (_layer == null || _layer.UIContext == null || _layer.UIContext.Root == null)
+            {
+                return;
+            }
+
+            try
+            {
+                var root = _layer.UIContext.Root;
+                var backdrop = root.FindChild("DrawerBackdrop", true);
+                if (backdrop != null)
+                {
+                    backdrop.AlphaFactor = frame.BackdropAlpha;
+                }
+
+                var drawerPanel = root.FindChild("DrawerPanel", true);
+                if (drawerPanel != null)
+                {
+                    drawerPanel.PositionXOffset = frame.SlideOffsetX;
+                    drawerPanel.SetGlobalAlphaRecursively(frame.ContentAlpha);
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private void CloseOverlayImmediate(string reason, bool cancelActiveVoice)
         {
             CloseSettingsOverlay();
+            _drawerAnimator.ForceCloseImmediate();
+            DetachOverlayLayer(reason, cancelActiveVoice);
+        }
+
+        private void DetachOverlayLayer(string reason, bool cancelActiveVoice)
+        {
             if (cancelActiveVoice)
             {
                 CancelActiveVoice(sendBackendCancel: true, waitBriefly: false);
@@ -1051,14 +1314,14 @@ namespace CalradiaAI.GameBridge
             try { if (screen != null && screen.HasLayer(layer)) screen.RemoveLayer(layer); } catch { }
             try { vm?.OnFinalize(); } catch { }
 
-            // If a voice turn is still processing/speaking in the background after closing F10,
+            // If a voice turn is still processing/speaking in the background after closing the popup,
             // make sure the HUD + poller keep the user informed cleanly!
             if (!cancelActiveVoice && _state.IsVoiceBusy)
             {
                 EnsureVoiceStatusPollingRunning();
             }
 
-            _logger?.Debug("Oyun içi danışman arayüzü kapatıldı: " + reason);
+            _logger?.Debug("Oyun içi danışman paneli kapatıldı: " + reason);
         }
 
         private void OpenSettingsOverlay()
