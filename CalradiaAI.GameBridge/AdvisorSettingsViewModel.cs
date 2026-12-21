@@ -278,7 +278,7 @@ namespace CalradiaAI.GameBridge
             else if (isConfigured)
             {
                 var sourceLabel = string.Equals(source, "EnvironmentVariable", StringComparison.OrdinalIgnoreCase)
-                    ? "Ortam Değişkeni"
+                    ? "Geliştirici Ortam Değişkeni"
                     : "Windows Kimlik Bilgisi Yöneticisi";
                 _apiKeyStatusLabel = "Durum: Yapılandırıldı (" + sourceLabel + ")";
             }

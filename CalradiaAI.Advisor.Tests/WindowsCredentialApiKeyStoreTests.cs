@@ -19,22 +19,32 @@ internal static class WindowsCredentialApiKeyStoreTests
             Require(store.GetApiKey() is null, "Isolated target GetApiKey should be null.");
             Require(store.GetKeySource() == WindowsCredentialApiKeyStore.SourceNone, "Initial source must be None.");
 
-            // Env fallback works when Credential Manager has no entry.
-            fakeEnv = "AIzaSy-test-env-fallback-key";
-            Require(store.HasApiKey(), "Env fallback should report HasApiKey=true.");
+            // Env fallback works in developer mode when Credential Manager has no entry.
+            fakeEnv = "test-env-fallback-value";
+            Require(store.HasApiKey(), "Env fallback should report HasApiKey=true in dev mode.");
             Require(store.GetApiKey() == fakeEnv, "Env fallback value mismatch.");
             Require(store.GetKeySource() == WindowsCredentialApiKeyStore.SourceEnvironmentVariable, "Source should be EnvironmentVariable.");
+            Require(store.GetKeySourceLabel() == WindowsCredentialApiKeyStore.LabelEnvironmentVariable, "Label should be Developer environment variable.");
+
+            // Packaged release mode (allowEnvironmentFallback: false) MUST ignore env var completely!
+            var packagedStore = new WindowsCredentialApiKeyStore(isolatedTarget, () => fakeEnv, allowEnvironmentFallback: false);
+            Require(!packagedStore.HasApiKey(), "Packaged store must ignore GEMINI_API_KEY env var when Credential Manager is empty.");
+            Require(packagedStore.GetApiKey() is null, "Packaged store GetApiKey must be null when Credential Manager is empty.");
+            Require(packagedStore.GetKeySource() == WindowsCredentialApiKeyStore.SourceNone, "Packaged store source must be None.");
+            Require(packagedStore.GetKeySourceLabel() == WindowsCredentialApiKeyStore.LabelNone, "Packaged store label must be Not configured.");
 
             // Save to real Windows Credential Manager (isolated test target).
-            var savedKey1 = "AIzaSy-test-cred-manager-key-1";
-            Require(store.SaveApiKey(savedKey1), "SaveApiKey should return true on Windows.");
-            Require(store.GetApiKey() == savedKey1, "Credential Manager must take precedence over env var.");
-            Require(store.GetKeySource() == WindowsCredentialApiKeyStore.SourceCredentialManager, "Source must be CredentialManager.");
+            var savedKey1 = "test-cred-manager-value-1";
+            Require(packagedStore.SaveApiKey(savedKey1), "SaveApiKey should return true on Windows.");
+            Require(packagedStore.GetApiKey() == savedKey1, "Packaged store must read saved Credential Manager key.");
+            Require(packagedStore.GetKeySource() == WindowsCredentialApiKeyStore.SourceCredentialManager, "Source must be CredentialManager.");
+            Require(packagedStore.GetKeySourceLabel() == WindowsCredentialApiKeyStore.LabelCredentialManager, "Label must be Windows Credential Manager.");
+            Require(store.GetApiKey() == savedKey1, "Credential Manager must also take precedence over env var in dev mode.");
 
             // Replace key.
-            var savedKey2 = "AIzaSy-test-cred-manager-key-2";
+            var savedKey2 = "test-cred-manager-value-2";
             Require(store.SaveApiKey("  " + savedKey2 + "  "), "Replacing key should trim and succeed.");
-            Require(store.GetApiKey() == savedKey2, "Replaced key value mismatch.");
+            Require(packagedStore.GetApiKey() == savedKey2, "Replaced key value mismatch.");
 
             // Reject empty / blank keys.
             var threw = false;
@@ -42,9 +52,12 @@ internal static class WindowsCredentialApiKeyStoreTests
             catch (ArgumentException) { threw = true; }
             Require(threw, "Blank API key must throw ArgumentException.");
 
-            // Delete removes from Credential Manager and falls back to env var.
-            Require(store.DeleteApiKey(), "DeleteApiKey should return true.");
-            Require(store.GetKeySource() == WindowsCredentialApiKeyStore.SourceEnvironmentVariable, "After delete, env fallback should resume.");
+            // Delete removes from Credential Manager: packaged store becomes unconfigured (no env fallback!), while dev store resumes env fallback.
+            Require(packagedStore.DeleteApiKey(), "DeleteApiKey should return true.");
+            Require(!packagedStore.HasApiKey(), "Packaged store must become unconfigured after delete even when env var exists.");
+            Require(packagedStore.GetKeySource() == WindowsCredentialApiKeyStore.SourceNone, "Packaged store source must be None after delete.");
+            Require(packagedStore.GetKeySourceLabel() == WindowsCredentialApiKeyStore.LabelNone, "Packaged store label must be Not configured after delete.");
+            Require(store.GetKeySource() == WindowsCredentialApiKeyStore.SourceEnvironmentVariable, "After delete, dev store env fallback should resume.");
 
             // Clear env -> back to None.
             fakeEnv = null;

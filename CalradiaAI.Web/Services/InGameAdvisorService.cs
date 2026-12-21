@@ -23,7 +23,8 @@ public sealed record InGameAdvisorStatusResponse(
     string RoutingMode = AdvisorRoutingModes.Auto,
     string RoutingModeLabelTr = "Otomatik",
     bool ApiKeyConfigured = false,
-    string ApiKeySource = WindowsCredentialApiKeyStore.SourceNone);
+    string ApiKeySource = WindowsCredentialApiKeyStore.SourceNone,
+    string ApiKeySourceLabel = WindowsCredentialApiKeyStore.LabelNone);
 
 public sealed record InGameAdvisorAskResponse(
     bool Succeeded,
@@ -131,6 +132,7 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
 
         var apiKeyConfigured = _apiKeyStore.HasApiKey();
         var apiKeySource = _apiKeyStore.GetKeySource();
+        var apiKeySourceLabel = _apiKeyStore.GetKeySourceLabel();
 
         return new InGameAdvisorStatusResponse(
             IsReady: isReady,
@@ -148,7 +150,8 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
             RoutingMode: activeMode.ToString(),
             RoutingModeLabelTr: activeModeLabelTr,
             ApiKeyConfigured: apiKeyConfigured,
-            ApiKeySource: apiKeySource);
+            ApiKeySource: apiKeySource,
+            ApiKeySourceLabel: apiKeySourceLabel);
     }
 
     public async Task<(bool Succeeded, string MessageTr)> TestApiKeyAsync(CancellationToken cancellationToken = default)

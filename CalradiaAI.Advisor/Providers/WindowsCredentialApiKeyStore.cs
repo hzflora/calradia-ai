@@ -13,14 +13,17 @@ public interface IGeminiApiKeyStore
     string? GetApiKey();
     bool HasApiKey();
     string GetKeySource();
+    string GetKeySourceLabel();
     bool SaveApiKey(string apiKey);
     bool DeleteApiKey();
 }
 
 /// <summary>
 /// Stores and retrieves the Gemini API key using the Windows Credential Manager
-/// (target <c>CalradiaAI/GeminiApiKey</c>) with fallback to the <c>GEMINI_API_KEY</c>
-/// process environment variable for developer workflows.
+/// (target <c>CalradiaAI/GeminiApiKey</c>).
+/// In developer builds, falls back to the <c>GEMINI_API_KEY</c> process environment variable;
+/// in packaged Companion releases (<see cref="CreateForPackagedCompanion"/>), environment fallback
+/// is disabled so the end-user release uses Windows Credential Manager exclusively.
 /// Never logs, echoes, or writes plaintext API keys to disk.
 /// </summary>
 public sealed class WindowsCredentialApiKeyStore : IGeminiApiKeyStore
@@ -30,25 +33,36 @@ public sealed class WindowsCredentialApiKeyStore : IGeminiApiKeyStore
     public const string SourceEnvironmentVariable = "EnvironmentVariable";
     public const string SourceNone = "None";
 
+    public const string LabelCredentialManager = "Windows Credential Manager";
+    public const string LabelEnvironmentVariable = "Developer environment variable";
+    public const string LabelNone = "Not configured";
+
     private const uint CredTypeGeneric = 1;
     private const uint CredPersistLocalMachine = 2;
     private const int ErrorNotFound = 1168;
     private const int MaxApiKeyLength = 512;
 
-    public static WindowsCredentialApiKeyStore Default { get; } = new();
+    public static WindowsCredentialApiKeyStore Default { get; } = new(allowEnvironmentFallback: true);
+
+    public static WindowsCredentialApiKeyStore CreateForPackagedCompanion(string? targetName = null) =>
+        new(targetName: targetName, envVarReader: null, allowEnvironmentFallback: false);
 
     private readonly string _targetName;
     private readonly Func<string?> _envVarReader;
+    private readonly bool _allowEnvironmentFallback;
 
     public WindowsCredentialApiKeyStore(
         string? targetName = null,
-        Func<string?>? envVarReader = null)
+        Func<string?>? envVarReader = null,
+        bool allowEnvironmentFallback = true)
     {
         _targetName = string.IsNullOrWhiteSpace(targetName) ? DefaultTargetName : targetName.Trim();
         _envVarReader = envVarReader ?? (() => Environment.GetEnvironmentVariable(GeminiGenerateContentClient.ApiKeyEnvironmentVariable));
+        _allowEnvironmentFallback = allowEnvironmentFallback;
     }
 
     public string TargetName => _targetName;
+    public bool AllowEnvironmentFallback => _allowEnvironmentFallback;
 
     public string? GetApiKey()
     {
@@ -56,6 +70,11 @@ public sealed class WindowsCredentialApiKeyStore : IGeminiApiKeyStore
         if (!string.IsNullOrWhiteSpace(credKey))
         {
             return credKey;
+        }
+
+        if (!_allowEnvironmentFallback)
+        {
+            return null;
         }
 
         var envKey = _envVarReader()?.Trim();
@@ -71,13 +90,22 @@ public sealed class WindowsCredentialApiKeyStore : IGeminiApiKeyStore
             return SourceCredentialManager;
         }
 
-        if (!string.IsNullOrWhiteSpace(_envVarReader()))
+        if (_allowEnvironmentFallback && !string.IsNullOrWhiteSpace(_envVarReader()))
         {
             return SourceEnvironmentVariable;
         }
 
         return SourceNone;
     }
+
+    public string GetKeySourceLabel() => ToSourceLabel(GetKeySource());
+
+    public static string ToSourceLabel(string? source) => source switch
+    {
+        SourceCredentialManager => LabelCredentialManager,
+        SourceEnvironmentVariable => LabelEnvironmentVariable,
+        _ => LabelNone
+    };
 
     public bool SaveApiKey(string apiKey)
     {

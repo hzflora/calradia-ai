@@ -106,7 +106,12 @@ public static class WebDashboardApp
         builder.Services.AddSingleton<IPrisonerRecruitmentIntelligenceService, PrisonerRecruitmentIntelligenceService>();
         builder.Services.AddSingleton<IBattleIntelligenceService, BattleIntelligenceService>();
         builder.Services.AddSingleton<IAdvisorContextService, AdvisorContextService>();
-        var effectiveApiKeyStore = apiKeyStoreOverride ?? WindowsCredentialApiKeyStore.Default;
+#if CALRADIA_PACKAGED_COMPANION
+        IGeminiApiKeyStore defaultApiKeyStore = WindowsCredentialApiKeyStore.CreateForPackagedCompanion();
+#else
+        IGeminiApiKeyStore defaultApiKeyStore = WindowsCredentialApiKeyStore.Default;
+#endif
+        var effectiveApiKeyStore = apiKeyStoreOverride ?? defaultApiKeyStore;
         builder.Services.AddSingleton<IGeminiApiKeyStore>(effectiveApiKeyStore);
 
         if (advisorProviderOverride is not null)
@@ -241,7 +246,7 @@ public static class WebDashboardApp
             {
                 status = "ok",
                 service = "CalradiaAI.Web",
-                version = typeof(WebDashboardApp).Assembly.GetName().Version?.ToString() ?? "0.5.1.0",
+                version = typeof(WebDashboardApp).Assembly.GetName().Version?.ToString() ?? "0.5.1.1",
                 utcNow = clock.GetUtcNow(),
                 supportedSchemaVersion = SnapshotConstants.SupportedSchemaVersion,
                 latestSchemaVersion = SnapshotConstants.LatestSchemaVersion,
@@ -258,7 +263,8 @@ public static class WebDashboardApp
                 hasSnapshot = state.HasSnapshot,
                 isStale = state.IsStale,
                 apiKeyConfigured = apiKeyStore.HasApiKey(),
-                apiKeySource = apiKeyStore.GetKeySource()
+                apiKeySource = apiKeyStore.GetKeySource(),
+                apiKeySourceLabel = apiKeyStore.GetKeySourceLabel()
             });
         });
 
@@ -451,6 +457,7 @@ public static class WebDashboardApp
                     saved = true,
                     apiKeyConfigured = apiKeyStore.HasApiKey(),
                     apiKeySource = apiKeyStore.GetKeySource(),
+                    apiKeySourceLabel = apiKeyStore.GetKeySourceLabel(),
                     messageTr = "Gemini API anahtarı Windows Kimlik Bilgisi Yöneticisi'ne güvenle kaydedildi."
                 });
             }
@@ -470,15 +477,17 @@ public static class WebDashboardApp
             var deleted = apiKeyStore.DeleteApiKey();
             var stillConfigured = apiKeyStore.HasApiKey();
             var source = apiKeyStore.GetKeySource();
+            var sourceLabel = apiKeyStore.GetKeySourceLabel();
             var message = stillConfigured && string.Equals(source, WindowsCredentialApiKeyStore.SourceEnvironmentVariable, StringComparison.Ordinal)
-                ? "Kayıtlı anahtar silindi; ancak ortam değişkeni (GEMINI_API_KEY) hâlâ etkin."
-                : "Kayıtlı Gemini API anahtarı Windows Kimlik Bilgisi Yöneticisi'nden silindi.";
+                ? "Kayıtlı anahtar silindi; geliştirici ortam değişkeni (GEMINI_API_KEY) etkin."
+                : "Kayıtlı Gemini API anahtarı silindi. Devam etmek için yeni bir anahtar girip kaydet.";
 
             return Results.Ok(new
             {
                 deleted,
                 apiKeyConfigured = stillConfigured,
                 apiKeySource = source,
+                apiKeySourceLabel = sourceLabel,
                 messageTr = message
             });
         });
@@ -496,6 +505,7 @@ public static class WebDashboardApp
                 succeeded,
                 apiKeyConfigured = apiKeyStore.HasApiKey(),
                 apiKeySource = apiKeyStore.GetKeySource(),
+                apiKeySourceLabel = apiKeyStore.GetKeySourceLabel(),
                 messageTr
             });
         });
