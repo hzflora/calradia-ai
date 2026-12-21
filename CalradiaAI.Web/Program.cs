@@ -221,7 +221,7 @@ public static class WebDashboardApp
             {
                 status = "ok",
                 service = "CalradiaAI.Web",
-                version = "0.1.0",
+                version = typeof(WebDashboardApp).Assembly.GetName().Version?.ToString() ?? "0.4.0.0",
                 utcNow = clock.GetUtcNow(),
                 supportedSchemaVersion = SnapshotConstants.SupportedSchemaVersion,
                 latestSchemaVersion = SnapshotConstants.LatestSchemaVersion,

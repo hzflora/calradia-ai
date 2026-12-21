@@ -35,8 +35,8 @@ namespace CalradiaAI.GameBridge
         public bool IsBusy => _isBusy;
 
         public string TooltipText => _isAdvisorOpen
-            ? "Sefer Danışmanını Kapat (" + _shortcutLabel + ")"
-            : "Sefer Danışmanını Aç (" + _shortcutLabel + ")";
+            ? "Sefer Danışmanını Kapat (" + _shortcutLabel + ") · " + ModIdentity.VersionTag
+            : "Sefer Danışmanını Aç (" + _shortcutLabel + ") · " + ModIdentity.VersionTag;
 
         public void SyncState(bool isAdvisorOpen, bool isBusy, string shortcutLabel)
         {
