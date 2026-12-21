@@ -20,6 +20,7 @@ var tests = new (string Name, Action Run)[]
     ("Culture-level GameData match rendering and non-single-path guardrail", CheckCultureLevelGameDataPromptSemantics)
 }
 .Concat(DualModelRoutingTests.GetTests())
+.Concat(KingdomRoutingAndContextTests.GetTests())
 .ToArray();
 
 foreach (var test in tests)
