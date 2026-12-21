@@ -47,6 +47,60 @@ namespace CalradiaAI.GameBridge
         public bool? IsPlayerSiege { get; set; }
     }
 
+    public sealed class RawKingdomArmyInfo
+    {
+        public string ArmyName { get; set; }
+        public string LeaderName { get; set; }
+        public int PartyCount { get; set; }
+        public int TotalManCount { get; set; }
+        public int TotalHealthyMembers { get; set; }
+        public float? TotalStrength { get; set; }
+        public float? Cohesion { get; set; }
+        public string TargetName { get; set; }
+    }
+
+    public sealed class RawKingdomWarStanceInfo
+    {
+        public int? PlayerSideCasualties { get; set; }
+        public int? TargetSideCasualties { get; set; }
+        public int? PlayerSideSuccessfulSieges { get; set; }
+        public int? TargetSideSuccessfulSieges { get; set; }
+        public int? DailyTributePaidByPlayer { get; set; }
+    }
+
+    public sealed class RawKingdomInfo
+    {
+        public string KingdomId { get; set; }
+        public string Name { get; set; }
+        public string InformalName { get; set; }
+        public string CultureId { get; set; }
+        public string LeaderName { get; set; }
+        public string RulingClanName { get; set; }
+        public bool IsEliminated { get; set; }
+        public bool IsPlayerKingdom { get; set; }
+        public float? CurrentTotalStrength { get; set; }
+        public int? ClanCount { get; set; }
+        public int? ActiveLordPartyCount { get; set; }
+        public int? ActiveLordPartyTroopCount { get; set; }
+        public int? ActiveArmyCount { get; set; }
+        public int? ActiveArmyTotalTroopCount { get; set; }
+        public int? ActiveArmyTotalHealthyCount { get; set; }
+        public float? ActiveArmyTotalStrength { get; set; }
+        public IReadOnlyList<RawKingdomArmyInfo> Armies { get; set; }
+        public int? TownCount { get; set; }
+        public int? CastleCount { get; set; }
+        public IReadOnlyList<string> SettlementNamesSample { get; set; }
+        public IReadOnlyList<string> AtWarWithKingdomIds { get; set; }
+        public IReadOnlyList<string> AtWarWithKingdomNames { get; set; }
+        public int? AtWarWithMinorFactionCount { get; set; }
+        public IReadOnlyList<string> AlliedKingdomIds { get; set; }
+        public IReadOnlyList<string> AlliedKingdomNames { get; set; }
+        public bool? IsAtWarWithPlayer { get; set; }
+        public bool? IsAlliedWithPlayer { get; set; }
+        public RawKingdomWarStanceInfo PlayerStance { get; set; }
+        public IReadOnlyList<string> MissingFields { get; set; }
+    }
+
     public sealed class RawWorldContextData
     {
         public string PlayerFactionId { get; set; }
@@ -59,6 +113,16 @@ namespace CalradiaAI.GameBridge
         public IReadOnlyList<RawSettlementInfo> Settlements { get; set; }
         public bool DiplomacyUnavailable { get; set; }
         public bool HadSettlementReadErrors { get; set; }
+
+        // Schema V7+ kingdom telemetry inputs
+        public string PlayerKingdomId { get; set; }
+        public string PlayerKingdomName { get; set; }
+        public bool? IsPlayerMercenary { get; set; }
+        public bool? IsPlayerKingdomRuler { get; set; }
+        public float? PlayerClanStrength { get; set; }
+        public bool KingdomRegistryAvailable { get; set; }
+        public bool HadKingdomReadErrors { get; set; }
+        public IReadOnlyList<RawKingdomInfo> Kingdoms { get; set; }
     }
 
     /// <summary>
@@ -71,7 +135,8 @@ namespace CalradiaAI.GameBridge
         public static WorldContextSnapshot BuildWorldContextSnapshot(
             RawWorldContextData raw,
             bool sourceAvailable,
-            string unavailableReason = null)
+            string unavailableReason = null,
+            bool includeV7Kingdoms = false)
         {
             if (!sourceAvailable || raw == null)
             {
@@ -79,7 +144,9 @@ namespace CalradiaAI.GameBridge
                 {
                     CaptureStatus = WorldContextCaptureStatus.Unavailable,
                     Settlements = Array.Empty<SettlementStatusSnapshot>(),
-                    DiagnosticCodes = new[] { WorldContextDiagnosticCodes.WorldContextUnavailable }
+                    DiagnosticCodes = new[] { WorldContextDiagnosticCodes.WorldContextUnavailable },
+                    KingdomCaptureStatus = includeV7Kingdoms ? (WorldContextCaptureStatus?)WorldContextCaptureStatus.Unavailable : null,
+                    Kingdoms = includeV7Kingdoms ? Array.Empty<KingdomStatusSnapshot>() : null
                 };
             }
 
@@ -189,7 +256,46 @@ namespace CalradiaAI.GameBridge
                 };
             }
 
-            var status = truncated || raw.HadSettlementReadErrors
+            WorldContextCaptureStatus? kingdomCaptureStatus = null;
+            IReadOnlyList<KingdomStatusSnapshot> normalizedKingdoms = null;
+            var kingdomsTruncated = false;
+
+            if (includeV7Kingdoms)
+            {
+                if (!raw.KingdomRegistryAvailable || raw.Kingdoms == null)
+                {
+                    kingdomCaptureStatus = WorldContextCaptureStatus.Unavailable;
+                    normalizedKingdoms = Array.Empty<KingdomStatusSnapshot>();
+                    diagnostics.Add(WorldContextDiagnosticCodes.KingdomsUnavailable);
+                }
+                else
+                {
+                    var kList = NormalizeKingdoms(raw.Kingdoms, out kingdomsTruncated, out var anyMissingArmies, out var anyMissingDiplomacy);
+                    normalizedKingdoms = kList;
+                    if (kingdomsTruncated)
+                    {
+                        diagnostics.Add(WorldContextDiagnosticCodes.KingdomsTruncated);
+                    }
+                    if (raw.HadKingdomReadErrors)
+                    {
+                        diagnostics.Add(WorldContextDiagnosticCodes.KingdomReadPartial);
+                    }
+                    if (anyMissingArmies)
+                    {
+                        diagnostics.Add(WorldContextDiagnosticCodes.KingdomArmiesUnavailable);
+                    }
+                    if (anyMissingDiplomacy)
+                    {
+                        diagnostics.Add(WorldContextDiagnosticCodes.KingdomDiplomacyUnavailable);
+                    }
+
+                    kingdomCaptureStatus = kingdomsTruncated || raw.HadKingdomReadErrors || anyMissingArmies || anyMissingDiplomacy
+                        ? WorldContextCaptureStatus.Partial
+                        : WorldContextCaptureStatus.Complete;
+                }
+            }
+
+            var status = truncated || raw.HadSettlementReadErrors || kingdomsTruncated || raw.HadKingdomReadErrors
                 ? WorldContextCaptureStatus.Partial
                 : WorldContextCaptureStatus.Complete;
 
@@ -204,8 +310,196 @@ namespace CalradiaAI.GameBridge
                 CurrentSettlementName = SanitizeText(raw.CurrentSettlementName, SnapshotConstants.MaxSettlementNameLength),
                 AttachedArmy = army,
                 Settlements = normalizedSettlements.ToArray(),
-                DiagnosticCodes = diagnostics.ToArray()
+                DiagnosticCodes = diagnostics.Count <= SnapshotConstants.MaxWorldContextDiagnosticCodes
+                    ? diagnostics.ToArray()
+                    : diagnostics.GetRange(0, SnapshotConstants.MaxWorldContextDiagnosticCodes).ToArray(),
+                PlayerKingdomId = includeV7Kingdoms ? SanitizeIdentifier(raw.PlayerKingdomId, SnapshotConstants.MaxKingdomIdLength) : null,
+                PlayerKingdomName = includeV7Kingdoms ? SanitizeText(raw.PlayerKingdomName, SnapshotConstants.MaxKingdomNameLength) : null,
+                IsPlayerMercenary = includeV7Kingdoms ? raw.IsPlayerMercenary : null,
+                IsPlayerKingdomRuler = includeV7Kingdoms ? raw.IsPlayerKingdomRuler : null,
+                PlayerClanStrength = includeV7Kingdoms ? NormalizeFloat(raw.PlayerClanStrength) : null,
+                KingdomCaptureStatus = kingdomCaptureStatus,
+                Kingdoms = normalizedKingdoms
             };
+        }
+
+        private static IReadOnlyList<KingdomStatusSnapshot> NormalizeKingdoms(
+            IReadOnlyList<RawKingdomInfo> rawKingdoms,
+            out bool truncated,
+            out bool anyMissingArmies,
+            out bool anyMissingDiplomacy)
+        {
+            truncated = false;
+            anyMissingArmies = false;
+            anyMissingDiplomacy = false;
+
+            var ordered = new List<RawKingdomInfo>(rawKingdoms.Count);
+            for (var i = 0; i < rawKingdoms.Count; i++)
+            {
+                var k = rawKingdoms[i];
+                if (k != null && !string.IsNullOrWhiteSpace(k.KingdomId) && !string.IsNullOrWhiteSpace(k.Name))
+                {
+                    ordered.Add(k);
+                }
+            }
+
+            ordered.Sort((a, b) => string.CompareOrdinal(a.KingdomId, b.KingdomId));
+
+            var result = new List<KingdomStatusSnapshot>(Math.Min(ordered.Count, SnapshotConstants.MaxKingdomEntries));
+            var seenIds = new HashSet<string>(StringComparer.Ordinal);
+
+            for (var i = 0; i < ordered.Count; i++)
+            {
+                var item = ordered[i];
+                var cleanId = SanitizeIdentifier(item.KingdomId, SnapshotConstants.MaxKingdomIdLength);
+                var cleanName = SanitizeText(item.Name, SnapshotConstants.MaxKingdomNameLength);
+                if (cleanId == null || cleanName == null || !seenIds.Add(cleanId))
+                {
+                    continue;
+                }
+
+                if (result.Count >= SnapshotConstants.MaxKingdomEntries)
+                {
+                    truncated = true;
+                    break;
+                }
+
+                var normalizedArmies = new List<KingdomArmySnapshot>();
+                if (item.Armies != null)
+                {
+                    var limit = Math.Min(item.Armies.Count, SnapshotConstants.MaxKingdomArmiesPerKingdom);
+                    for (var a = 0; a < limit; a++)
+                    {
+                        var ra = item.Armies[a];
+                        if (ra == null) continue;
+                        var totalMen = ClampInt(ra.TotalManCount, 0, SnapshotConstants.MaxTroopCount);
+                        var healthyMen = ClampInt(ra.TotalHealthyMembers, 0, totalMen);
+                        normalizedArmies.Add(new KingdomArmySnapshot
+                        {
+                            ArmyName = SanitizeText(ra.ArmyName, SnapshotConstants.MaxFactionNameLength),
+                            LeaderName = SanitizeText(ra.LeaderName, SnapshotConstants.MaxFactionNameLength),
+                            PartyCount = ClampInt(ra.PartyCount, 0, 1000),
+                            TotalManCount = totalMen,
+                            TotalHealthyMembers = healthyMen,
+                            TotalStrength = NormalizeFloat(ra.TotalStrength),
+                            Cohesion = NormalizeFloat(ra.Cohesion),
+                            TargetName = SanitizeText(ra.TargetName, SnapshotConstants.MaxSettlementNameLength)
+                        });
+                    }
+                }
+
+                var armyTotalMen = NormalizeInt(item.ActiveArmyTotalTroopCount, 0, SnapshotConstants.MaxTroopCount * 10);
+                var armyHealthyMen = NormalizeInt(item.ActiveArmyTotalHealthyCount, 0, SnapshotConstants.MaxTroopCount * 10);
+                if (armyTotalMen.HasValue && armyHealthyMen.HasValue && armyHealthyMen.Value > armyTotalMen.Value)
+                {
+                    armyHealthyMen = armyTotalMen.Value;
+                }
+
+                var missingFields = SanitizeTextList(item.MissingFields, SnapshotConstants.MaxKingdomMissingFields, SnapshotConstants.MaxDiagnosticCodeLength);
+                for (var m = 0; m < missingFields.Length; m++)
+                {
+                    if (string.Equals(missingFields[m], "armies", StringComparison.OrdinalIgnoreCase))
+                    {
+                        anyMissingArmies = true;
+                    }
+                    else if (string.Equals(missingFields[m], "diplomacy", StringComparison.OrdinalIgnoreCase))
+                    {
+                        anyMissingDiplomacy = true;
+                    }
+                }
+
+                KingdomWarStanceSnapshot stance = null;
+                if (item.PlayerStance != null)
+                {
+                    stance = new KingdomWarStanceSnapshot
+                    {
+                        PlayerSideCasualties = NormalizeInt(item.PlayerStance.PlayerSideCasualties, 0, 10_000_000),
+                        TargetSideCasualties = NormalizeInt(item.PlayerStance.TargetSideCasualties, 0, 10_000_000),
+                        PlayerSideSuccessfulSieges = NormalizeInt(item.PlayerStance.PlayerSideSuccessfulSieges, 0, 10_000),
+                        TargetSideSuccessfulSieges = NormalizeInt(item.PlayerStance.TargetSideSuccessfulSieges, 0, 10_000),
+                        DailyTributePaidByPlayer = item.PlayerStance.DailyTributePaidByPlayer.HasValue
+                            ? (int?)ClampInt(item.PlayerStance.DailyTributePaidByPlayer.Value, -10_000_000, 10_000_000)
+                            : null
+                    };
+                }
+
+                result.Add(new KingdomStatusSnapshot
+                {
+                    KingdomId = cleanId,
+                    Name = cleanName,
+                    InformalName = SanitizeText(item.InformalName, SnapshotConstants.MaxKingdomNameLength),
+                    CultureId = SanitizeIdentifier(item.CultureId, SnapshotConstants.MaxRuntimeCultureIdLength),
+                    LeaderName = SanitizeText(item.LeaderName, SnapshotConstants.MaxFactionNameLength),
+                    RulingClanName = SanitizeText(item.RulingClanName, SnapshotConstants.MaxFactionNameLength),
+                    IsEliminated = item.IsEliminated,
+                    IsPlayerKingdom = item.IsPlayerKingdom,
+                    CurrentTotalStrength = NormalizeFloat(item.CurrentTotalStrength),
+                    ClanCount = NormalizeInt(item.ClanCount, 0, 500),
+                    ActiveLordPartyCount = NormalizeInt(item.ActiveLordPartyCount, 0, 1000),
+                    ActiveLordPartyTroopCount = NormalizeInt(item.ActiveLordPartyTroopCount, 0, SnapshotConstants.MaxTroopCount * 10),
+                    ActiveArmyCount = NormalizeInt(item.ActiveArmyCount, 0, 500),
+                    ActiveArmyTotalTroopCount = armyTotalMen,
+                    ActiveArmyTotalHealthyCount = armyHealthyMen,
+                    ActiveArmyTotalStrength = NormalizeFloat(item.ActiveArmyTotalStrength),
+                    Armies = normalizedArmies.ToArray(),
+                    TownCount = NormalizeInt(item.TownCount, 0, 500),
+                    CastleCount = NormalizeInt(item.CastleCount, 0, 500),
+                    SettlementNamesSample = SanitizeTextList(item.SettlementNamesSample, SnapshotConstants.MaxKingdomSettlementSample, SnapshotConstants.MaxSettlementNameLength),
+                    AtWarWithKingdomIds = SanitizeIdentifierList(item.AtWarWithKingdomIds, SnapshotConstants.MaxKingdomRelationEntries, SnapshotConstants.MaxKingdomIdLength),
+                    AtWarWithKingdomNames = SanitizeTextList(item.AtWarWithKingdomNames, SnapshotConstants.MaxKingdomRelationEntries, SnapshotConstants.MaxKingdomNameLength),
+                    AtWarWithMinorFactionCount = NormalizeInt(item.AtWarWithMinorFactionCount, 0, 500),
+                    AlliedKingdomIds = SanitizeIdentifierList(item.AlliedKingdomIds, SnapshotConstants.MaxKingdomRelationEntries, SnapshotConstants.MaxKingdomIdLength),
+                    AlliedKingdomNames = SanitizeTextList(item.AlliedKingdomNames, SnapshotConstants.MaxKingdomRelationEntries, SnapshotConstants.MaxKingdomNameLength),
+                    IsAtWarWithPlayer = item.IsAtWarWithPlayer,
+                    IsAlliedWithPlayer = item.IsAlliedWithPlayer,
+                    PlayerStance = stance,
+                    MissingFields = missingFields
+                });
+            }
+
+            return result.ToArray();
+        }
+
+        private static string[] SanitizeIdentifierList(IReadOnlyList<string> values, int maxItems, int maxLength)
+        {
+            if (values == null || values.Count == 0)
+            {
+                return Array.Empty<string>();
+            }
+
+            var list = new List<string>(Math.Min(values.Count, maxItems));
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            for (var i = 0; i < values.Count && list.Count < maxItems; i++)
+            {
+                var clean = SanitizeIdentifier(values[i], maxLength);
+                if (clean != null && seen.Add(clean))
+                {
+                    list.Add(clean);
+                }
+            }
+
+            return list.ToArray();
+        }
+
+        private static string[] SanitizeTextList(IReadOnlyList<string> values, int maxItems, int maxLength)
+        {
+            if (values == null || values.Count == 0)
+            {
+                return Array.Empty<string>();
+            }
+
+            var list = new List<string>(Math.Min(values.Count, maxItems));
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            for (var i = 0; i < values.Count && list.Count < maxItems; i++)
+            {
+                var clean = SanitizeText(values[i], maxLength);
+                if (clean != null && seen.Add(clean))
+                {
+                    list.Add(clean);
+                }
+            }
+
+            return list.ToArray();
         }
 
         private static string SanitizeIdentifier(string value, int maxLength)

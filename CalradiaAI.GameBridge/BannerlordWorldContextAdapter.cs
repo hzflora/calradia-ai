@@ -33,6 +33,7 @@ namespace CalradiaAI.GameBridge
             {
                 var mainParty = campaign.MainParty;
                 var playerClan = Clan.PlayerClan;
+                var playerKingdom = playerClan?.Kingdom;
                 var playerFaction = mainParty?.MapFaction ?? Hero.MainHero?.MapFaction ?? (IFaction)playerClan;
 
                 var data = new RawWorldContextData
@@ -43,7 +44,14 @@ namespace CalradiaAI.GameBridge
                     PlayerHealthyTroopCount = mainParty?.Party?.NumberOfHealthyMembers,
                     CurrentSettlementId = mainParty?.CurrentSettlement?.StringId,
                     CurrentSettlementName = mainParty?.CurrentSettlement?.Name?.ToString(),
-                    DiplomacyUnavailable = playerFaction == null
+                    DiplomacyUnavailable = playerFaction == null,
+                    PlayerKingdomId = playerKingdom?.StringId,
+                    PlayerKingdomName = playerKingdom?.Name?.ToString(),
+                    IsPlayerMercenary = playerClan != null ? (bool?)playerClan.IsUnderMercenaryService : null,
+                    IsPlayerKingdomRuler = playerKingdom != null && playerClan != null
+                        ? (bool?)ReferenceEquals(playerKingdom.RulingClan, playerClan)
+                        : null,
+                    PlayerClanStrength = playerClan != null ? SafeReadFloat(() => playerClan.CurrentTotalStrength) : null
                 };
 
                 var army = mainParty?.Army;
@@ -86,6 +94,38 @@ namespace CalradiaAI.GameBridge
                 }
 
                 data.Settlements = collected;
+
+                // Schema V7: Collect live kingdom military, territorial, and diplomatic registries on the main thread.
+                var allKingdoms = Kingdom.All;
+                if (allKingdoms != null)
+                {
+                    data.KingdomRegistryAvailable = true;
+                    var collectedKingdoms = new List<RawKingdomInfo>(allKingdoms.Count);
+                    for (var i = 0; i < allKingdoms.Count; i++)
+                    {
+                        var kingdom = allKingdoms[i];
+                        if (kingdom == null || string.IsNullOrWhiteSpace(kingdom.StringId))
+                        {
+                            continue;
+                        }
+
+                        try
+                        {
+                            collectedKingdoms.Add(ReadKingdom(kingdom, playerKingdom, playerFaction));
+                        }
+                        catch
+                        {
+                            data.HadKingdomReadErrors = true;
+                        }
+                    }
+
+                    data.Kingdoms = collectedKingdoms;
+                }
+                else
+                {
+                    data.KingdomRegistryAvailable = false;
+                }
+
                 return data;
             }
             catch (Exception ex)
@@ -93,6 +133,309 @@ namespace CalradiaAI.GameBridge
                 readError = ex.Message;
                 return null;
             }
+        }
+
+        private static RawKingdomInfo ReadKingdom(
+            Kingdom kingdom,
+            Kingdom playerKingdom,
+            IFaction playerFaction)
+        {
+            var missingFields = new List<string>();
+            var isPlayerKingdom = playerKingdom != null && ReferenceEquals(kingdom, playerKingdom);
+
+            float? currentTotalStrength = SafeReadFloat(() => kingdom.CurrentTotalStrength);
+            if (!currentTotalStrength.HasValue)
+            {
+                missingFields.Add("currentTotalStrength");
+            }
+
+            int? clanCount = null;
+            var clans = kingdom.Clans;
+            if (clans != null)
+            {
+                clanCount = clans.Count;
+            }
+            else
+            {
+                missingFields.Add("clans");
+            }
+
+            // Active lord war parties belonging to this kingdom.
+            int? activeLordPartyCount = null;
+            int? activeLordPartyTroops = null;
+            var warParties = kingdom.WarPartyComponents;
+            if (warParties != null)
+            {
+                var partyCount = 0;
+                var totalTroops = 0;
+                for (var i = 0; i < warParties.Count; i++)
+                {
+                    var wp = warParties[i];
+                    var mp = wp?.MobileParty;
+                    if (mp == null || !mp.IsActive)
+                    {
+                        continue;
+                    }
+
+                    partyCount++;
+                    if (mp.MemberRoster != null)
+                    {
+                        totalTroops += Math.Max(0, mp.MemberRoster.TotalManCount);
+                    }
+                }
+
+                activeLordPartyCount = partyCount;
+                activeLordPartyTroops = totalTroops;
+            }
+            else
+            {
+                missingFields.Add("warParties");
+            }
+
+            // Active kingdom armies — strictly distinguish null (registry unavailable) from 0 (empty list).
+            int? activeArmyCount = null;
+            int? activeArmyTotalTroops = null;
+            int? activeArmyTotalHealthy = null;
+            float? activeArmyTotalStrength = null;
+            var armySummaries = new List<RawKingdomArmyInfo>();
+
+            var armies = kingdom.Armies;
+            if (armies != null)
+            {
+                activeArmyCount = armies.Count;
+                var totalMen = 0;
+                var totalHealthy = 0;
+                var totalStrength = 0f;
+                var anyStrength = false;
+
+                for (var i = 0; i < armies.Count; i++)
+                {
+                    var army = armies[i];
+                    if (army == null)
+                    {
+                        continue;
+                    }
+
+                    var men = Math.Max(0, army.TotalManCount);
+                    var healthy = Math.Max(0, Math.Min(men, army.TotalHealthyMembers));
+                    var str = SafeReadFloat(() => army.CalculateCurrentStrength());
+                    totalMen += men;
+                    totalHealthy += healthy;
+                    if (str.HasValue)
+                    {
+                        totalStrength += str.Value;
+                        anyStrength = true;
+                    }
+
+                    var targetSettlement = army.AiBehaviorObject as Settlement;
+                    armySummaries.Add(new RawKingdomArmyInfo
+                    {
+                        ArmyName = army.Name?.ToString(),
+                        LeaderName = army.LeaderParty?.LeaderHero?.Name?.ToString() ?? army.LeaderParty?.Name?.ToString(),
+                        PartyCount = army.Parties != null ? army.Parties.Count : army.LeaderPartyAndAttachedPartiesCount,
+                        TotalManCount = men,
+                        TotalHealthyMembers = healthy,
+                        TotalStrength = str,
+                        Cohesion = SafeReadFloat(() => army.Cohesion),
+                        TargetName = targetSettlement?.Name?.ToString()
+                    });
+                }
+
+                activeArmyTotalTroops = totalMen;
+                activeArmyTotalHealthy = totalHealthy;
+                activeArmyTotalStrength = armies.Count == 0 ? 0f : (anyStrength ? (float?)totalStrength : null);
+            }
+            else
+            {
+                missingFields.Add("armies");
+            }
+
+            // Territorial holdings (fortified fiefs: towns & castles).
+            int? townCount = null;
+            int? castleCount = null;
+            var settlementSample = new List<string>();
+            var fiefs = kingdom.Fiefs;
+            if (fiefs != null)
+            {
+                var towns = 0;
+                var castles = 0;
+                for (var i = 0; i < fiefs.Count; i++)
+                {
+                    var fief = fiefs[i];
+                    if (fief == null) continue;
+                    if (fief.IsTown)
+                    {
+                        towns++;
+                        if (settlementSample.Count < SnapshotConstants.MaxKingdomSettlementSample && fief.Name != null)
+                        {
+                            settlementSample.Add(fief.Name.ToString());
+                        }
+                    }
+                    else if (fief.IsCastle)
+                    {
+                        castles++;
+                    }
+                }
+
+                // Fill remaining sample slots with castle names if kingdom has fewer than cap towns.
+                if (settlementSample.Count < SnapshotConstants.MaxKingdomSettlementSample)
+                {
+                    for (var i = 0; i < fiefs.Count && settlementSample.Count < SnapshotConstants.MaxKingdomSettlementSample; i++)
+                    {
+                        var fief = fiefs[i];
+                        if (fief != null && fief.IsCastle && fief.Name != null)
+                        {
+                            settlementSample.Add(fief.Name.ToString());
+                        }
+                    }
+                }
+
+                townCount = towns;
+                castleCount = castles;
+            }
+            else
+            {
+                missingFields.Add("fiefs");
+            }
+
+            // Diplomatic wars (verified Kingdom.FactionsAtWarWith).
+            var warKingdomIds = new List<string>();
+            var warKingdomNames = new List<string>();
+            int? minorFactionWars = null;
+            var factionsAtWar = kingdom.FactionsAtWarWith;
+            if (factionsAtWar != null)
+            {
+                var minorCount = 0;
+                for (var i = 0; i < factionsAtWar.Count; i++)
+                {
+                    var enemy = factionsAtWar[i];
+                    if (enemy == null || enemy.IsEliminated)
+                    {
+                        continue;
+                    }
+
+                    if (enemy is Kingdom enemyKingdom && !ReferenceEquals(enemyKingdom, kingdom))
+                    {
+                        if (!string.IsNullOrWhiteSpace(enemyKingdom.StringId))
+                        {
+                            warKingdomIds.Add(enemyKingdom.StringId);
+                        }
+                        var enemyName = enemyKingdom.Name?.ToString();
+                        if (!string.IsNullOrWhiteSpace(enemyName))
+                        {
+                            warKingdomNames.Add(enemyName);
+                        }
+                    }
+                    else if (!enemy.IsBanditFaction)
+                    {
+                        minorCount++;
+                    }
+                }
+
+                minorFactionWars = minorCount;
+            }
+            else
+            {
+                missingFields.Add("diplomacy");
+            }
+
+            // Formal alliances (verified native Bannerlord v1.4.8 Kingdom.AlliedKingdoms).
+            var alliedIds = new List<string>();
+            var alliedNames = new List<string>();
+            var alliedKingdoms = kingdom.AlliedKingdoms;
+            if (alliedKingdoms != null)
+            {
+                for (var i = 0; i < alliedKingdoms.Count; i++)
+                {
+                    var ally = alliedKingdoms[i];
+                    if (ally == null || ally.IsEliminated || ReferenceEquals(ally, kingdom))
+                    {
+                        continue;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(ally.StringId))
+                    {
+                        alliedIds.Add(ally.StringId);
+                    }
+                    var allyName = ally.Name?.ToString();
+                    if (!string.IsNullOrWhiteSpace(allyName))
+                    {
+                        alliedNames.Add(allyName);
+                    }
+                }
+            }
+            else
+            {
+                missingFields.Add("alliances");
+            }
+
+            // Player stance against this kingdom.
+            bool? isAtWarWithPlayer = null;
+            bool? isAlliedWithPlayer = null;
+            RawKingdomWarStanceInfo playerStance = null;
+
+            if (playerFaction != null)
+            {
+                if (isPlayerKingdom || ReferenceEquals(playerFaction, kingdom))
+                {
+                    isAtWarWithPlayer = false;
+                    isAlliedWithPlayer = false;
+                }
+                else
+                {
+                    isAtWarWithPlayer = FactionManager.IsAtWarAgainstFaction(playerFaction, kingdom);
+                    if (playerKingdom != null)
+                    {
+                        isAlliedWithPlayer = playerKingdom.IsAllyWith(kingdom);
+                    }
+
+                    var stance = kingdom.GetStanceWith(playerFaction);
+                    if (stance != null)
+                    {
+                        playerStance = new RawKingdomWarStanceInfo
+                        {
+                            PlayerSideCasualties = SafeReadInt(() => stance.GetCasualties(playerFaction)),
+                            TargetSideCasualties = SafeReadInt(() => stance.GetCasualties(kingdom)),
+                            PlayerSideSuccessfulSieges = SafeReadInt(() => stance.GetSuccessfulSieges(playerFaction)),
+                            TargetSideSuccessfulSieges = SafeReadInt(() => stance.GetSuccessfulSieges(kingdom)),
+                            DailyTributePaidByPlayer = SafeReadInt(() => stance.GetDailyTributeToPay(playerFaction))
+                        };
+                    }
+                }
+            }
+
+            return new RawKingdomInfo
+            {
+                KingdomId = kingdom.StringId,
+                Name = kingdom.Name?.ToString(),
+                InformalName = kingdom.InformalName?.ToString(),
+                CultureId = kingdom.Culture?.StringId,
+                LeaderName = kingdom.Leader?.Name?.ToString(),
+                RulingClanName = kingdom.RulingClan?.Name?.ToString(),
+                IsEliminated = kingdom.IsEliminated,
+                IsPlayerKingdom = isPlayerKingdom,
+                CurrentTotalStrength = currentTotalStrength,
+                ClanCount = clanCount,
+                ActiveLordPartyCount = activeLordPartyCount,
+                ActiveLordPartyTroopCount = activeLordPartyTroops,
+                ActiveArmyCount = activeArmyCount,
+                ActiveArmyTotalTroopCount = activeArmyTotalTroops,
+                ActiveArmyTotalHealthyCount = activeArmyTotalHealthy,
+                ActiveArmyTotalStrength = activeArmyTotalStrength,
+                Armies = armySummaries,
+                TownCount = townCount,
+                CastleCount = castleCount,
+                SettlementNamesSample = settlementSample,
+                AtWarWithKingdomIds = warKingdomIds,
+                AtWarWithKingdomNames = warKingdomNames,
+                AtWarWithMinorFactionCount = minorFactionWars,
+                AlliedKingdomIds = alliedIds,
+                AlliedKingdomNames = alliedNames,
+                IsAtWarWithPlayer = isAtWarWithPlayer,
+                IsAlliedWithPlayer = isAlliedWithPlayer,
+                PlayerStance = playerStance,
+                MissingFields = missingFields
+            };
         }
 
         private static RawSettlementInfo ReadFortifiedSettlement(

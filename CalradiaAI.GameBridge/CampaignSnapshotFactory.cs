@@ -206,6 +206,41 @@ namespace CalradiaAI.GameBridge
                 });
         }
 
+        public static CampaignSnapshot CreateActiveV7Snapshot(
+            string sessionId,
+            DateTimeOffset capturedAtUtc,
+            string gameState,
+            string playerName,
+            string clanName,
+            string culture,
+            int? gold,
+            int? troopCount,
+            PartyRosterSnapshot roster,
+            PrisonerRosterSnapshot prisonerRoster,
+            WorldContextSnapshot worldContext)
+        {
+            return CreateActiveDetailedSnapshot(
+                SnapshotConstants.SchemaVersionV7,
+                sessionId,
+                capturedAtUtc,
+                gameState,
+                playerName,
+                clanName,
+                culture,
+                gold,
+                troopCount,
+                roster,
+                prisonerRoster,
+                worldContext ?? new WorldContextSnapshot
+                {
+                    CaptureStatus = WorldContextCaptureStatus.Unavailable,
+                    Settlements = Array.Empty<SettlementStatusSnapshot>(),
+                    DiagnosticCodes = new[] { WorldContextDiagnosticCodes.WorldContextUnavailable },
+                    KingdomCaptureStatus = WorldContextCaptureStatus.Unavailable,
+                    Kingdoms = Array.Empty<KingdomStatusSnapshot>()
+                });
+        }
+
         private static CampaignSnapshot CreateActiveDetailedSnapshot(
             int schemaVersion,
             string sessionId,

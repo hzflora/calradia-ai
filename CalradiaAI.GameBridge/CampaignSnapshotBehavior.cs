@@ -306,9 +306,10 @@ namespace CalradiaAI.GameBridge
             var worldContext = WorldContextCollector.BuildWorldContextSnapshot(
                 raw: rawWorld,
                 sourceAvailable: rawWorld != null && worldReadError == null,
-                unavailableReason: worldReadError);
+                unavailableReason: worldReadError,
+                includeV7Kingdoms: true);
 
-            return CampaignSnapshotFactory.CreateActiveV6Snapshot(
+            return CampaignSnapshotFactory.CreateActiveV7Snapshot(
                 sessionId: _sessionId,
                 capturedAtUtc: DateTimeOffset.UtcNow,
                 gameState: SnapshotConstants.GameStateCampaign,

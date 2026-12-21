@@ -63,6 +63,11 @@ namespace CalradiaAI.Contracts
         public const string SettlementsTruncated = "SettlementsTruncated";
         public const string SettlementReadPartial = "SettlementReadPartial";
         public const string DiplomacyUnavailable = "DiplomacyUnavailable";
+        public const string KingdomsUnavailable = "KingdomsUnavailable";
+        public const string KingdomReadPartial = "KingdomReadPartial";
+        public const string KingdomsTruncated = "KingdomsTruncated";
+        public const string KingdomArmiesUnavailable = "KingdomArmiesUnavailable";
+        public const string KingdomDiplomacyUnavailable = "KingdomDiplomacyUnavailable";
     }
 
     public static class SettlementTypes
@@ -120,8 +125,73 @@ namespace CalradiaAI.Contracts
     }
 
     /// <summary>
-    /// Live campaign world, diplomacy, player/allied army strength, and global fortified settlement state
-    /// introduced in Schema V6 (present only when schemaVersion &gt;= 6; omitted/rejected for V1-V5).
+    /// Snapshot of an active Bannerlord <c>Army</c> belonging to a kingdom (Schema V7+).
+    /// </summary>
+    public sealed class KingdomArmySnapshot
+    {
+        public string? ArmyName { get; set; }
+        public string? LeaderName { get; set; }
+        public int PartyCount { get; set; }
+        public int TotalManCount { get; set; }
+        public int TotalHealthyMembers { get; set; }
+        public float? TotalStrength { get; set; }
+        public float? Cohesion { get; set; }
+        public string? TargetName { get; set; }
+    }
+
+    /// <summary>
+    /// Verified war/peace stance summary from Bannerlord <c>StanceLink</c> between the player's faction
+    /// and a target kingdom (Schema V7+). Null fields indicate unavailable values, never fabricated zeros.
+    /// </summary>
+    public sealed class KingdomWarStanceSnapshot
+    {
+        public int? PlayerSideCasualties { get; set; }
+        public int? TargetSideCasualties { get; set; }
+        public int? PlayerSideSuccessfulSieges { get; set; }
+        public int? TargetSideSuccessfulSieges { get; set; }
+        public int? DailyTributePaidByPlayer { get; set; }
+    }
+
+    /// <summary>
+    /// Live Bannerlord <c>Kingdom</c> military, territorial, and diplomatic summary (Schema V7+).
+    /// Strictly distinguishes null (unavailable/inaccessible runtime registry) from genuine numeric 0.
+    /// </summary>
+    public sealed class KingdomStatusSnapshot
+    {
+        public string KingdomId { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public string? InformalName { get; set; }
+        public string? CultureId { get; set; }
+        public string? LeaderName { get; set; }
+        public string? RulingClanName { get; set; }
+        public bool IsEliminated { get; set; }
+        public bool IsPlayerKingdom { get; set; }
+        public float? CurrentTotalStrength { get; set; }
+        public int? ClanCount { get; set; }
+        public int? ActiveLordPartyCount { get; set; }
+        public int? ActiveLordPartyTroopCount { get; set; }
+        public int? ActiveArmyCount { get; set; }
+        public int? ActiveArmyTotalTroopCount { get; set; }
+        public int? ActiveArmyTotalHealthyCount { get; set; }
+        public float? ActiveArmyTotalStrength { get; set; }
+        public IReadOnlyList<KingdomArmySnapshot> Armies { get; set; } = Array.Empty<KingdomArmySnapshot>();
+        public int? TownCount { get; set; }
+        public int? CastleCount { get; set; }
+        public IReadOnlyList<string> SettlementNamesSample { get; set; } = Array.Empty<string>();
+        public IReadOnlyList<string> AtWarWithKingdomIds { get; set; } = Array.Empty<string>();
+        public IReadOnlyList<string> AtWarWithKingdomNames { get; set; } = Array.Empty<string>();
+        public int? AtWarWithMinorFactionCount { get; set; }
+        public IReadOnlyList<string> AlliedKingdomIds { get; set; } = Array.Empty<string>();
+        public IReadOnlyList<string> AlliedKingdomNames { get; set; } = Array.Empty<string>();
+        public bool? IsAtWarWithPlayer { get; set; }
+        public bool? IsAlliedWithPlayer { get; set; }
+        public KingdomWarStanceSnapshot? PlayerStance { get; set; }
+        public IReadOnlyList<string> MissingFields { get; set; } = Array.Empty<string>();
+    }
+
+    /// <summary>
+    /// Live campaign world, diplomacy, player/allied army strength, global fortified settlement state (V6+),
+    /// and kingdom-level military/territorial/diplomatic intelligence (V7+).
     /// Null metrics strictly indicate unavailable/uncollected data; real numeric 0 remains 0.
     /// </summary>
     public sealed class WorldContextSnapshot
@@ -136,5 +206,14 @@ namespace CalradiaAI.Contracts
         public AttachedArmySnapshot? AttachedArmy { get; set; }
         public IReadOnlyList<SettlementStatusSnapshot> Settlements { get; set; } = Array.Empty<SettlementStatusSnapshot>();
         public IReadOnlyList<string> DiagnosticCodes { get; set; } = Array.Empty<string>();
+
+        // Schema V7+ kingdom-level strategic telemetry (must remain null and omitted from JSON for V6).
+        public string? PlayerKingdomId { get; set; }
+        public string? PlayerKingdomName { get; set; }
+        public bool? IsPlayerMercenary { get; set; }
+        public bool? IsPlayerKingdomRuler { get; set; }
+        public float? PlayerClanStrength { get; set; }
+        public WorldContextCaptureStatus? KingdomCaptureStatus { get; set; }
+        public IReadOnlyList<KingdomStatusSnapshot>? Kingdoms { get; set; }
     }
 }
