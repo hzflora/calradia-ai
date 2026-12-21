@@ -166,3 +166,145 @@ Before marking Phase 10 `[x]` in `ROADMAP.md`, install the newly built Release `
 - **Live In-Game Verification Pending:** Visual polish, animation smoothness across arbitrary UI scales/aspect ratios, and live Bannerlord `Kingdom.All` runtime values require owner execution inside Bannerlord `v1.4.8.119303`.
 - **Per-Army Troop Type Breakdown:** Bannerlord `Army` exposes aggregate troop/healthy/strength/cohesion/target metrics cleanly without iterating every attached lord party's individual troop-tree roster on every 4-second snapshot tick (avoiding main-thread frame spikes and payload bloat).
 - **Non-`MapScreen` Campaign Screens:** The floating button is intentionally scoped to `MapScreen` to stay completely unobtrusive during battles, taverns, inventory, and encyclopedia screens; `F10` and `F8` remain available wherever campaign context is active.
+
+---
+
+## Installation & Deployment (PowerShell)
+
+### 1. Processes to Close Before Installation
+1. **Mount & Blade II: Bannerlord** and the Bannerlord Launcher (`Bannerlord`, `Bannerlord.Native`, `TaleWorlds.MountAndBlade.Launcher`) **must be completely closed** before updating files in `Modules\CalradiaAI.GameBridge`.
+2. **CalradiaAI.Web** (`CalradiaAI.Web.exe` or `dotnet ... CalradiaAI.Web.dll`) **must be stopped and restarted** after deployment so the companion server loads the updated V7 `CalradiaAI.Contracts.dll`, `CalradiaAI.Advisor.dll`, and `CalradiaAI.Web.dll` binaries (no separate Web copy step is needed—it runs directly from its Release build directory).
+3. User configuration (`%LOCALAPPDATA%\CalradiaAI\ui-config.json`), `GEMINI_API_KEY`, `CalradiaAI/settings.json`, Whisper/Piper models, GameData cache, and Bannerlord campaign saves are **never modified or overwritten**.
+
+### 2. Exact Deployment Artifact Manifest (Verified Against Release Outputs)
+> Note: `CalradiaAI.GameBridge\install-gamebridge.ps1` intentionally aborts if `Modules\CalradiaAI.GameBridge` already exists (fresh-install guard). Use the update-safe PowerShell script below to back up existing files with a timestamp, deploy the exact 8 GameBridge files without wildcards, and verify every file by SHA-256 hash.
+
+| # | Artifact | Source (`D:\repo\CalradiaAI-Starter\...`) | Destination (`D:\SteamLibrary\steamapps\common\Mount & Blade II Bannerlord\Modules\CalradiaAI.GameBridge\...`) | Release Size & SHA-256 |
+|---|---|---|---|---|
+| 1 | `CalradiaAI.GameBridge.dll` | `CalradiaAI.GameBridge\bin\Release\netstandard2.0\CalradiaAI.GameBridge.dll` | `bin\Win64_Shipping_Client\CalradiaAI.GameBridge.dll` | `269,824 B` · `9CD0D05AD9BDCC7A43B30BC629FC19AC3E1599835EB4E9F3F465F5B1481043F9` |
+| 2 | `CalradiaAI.Contracts.dll` | `CalradiaAI.GameBridge\bin\Release\netstandard2.0\CalradiaAI.Contracts.dll` | `bin\Win64_Shipping_Client\CalradiaAI.Contracts.dll` | `71,168 B` · `2C335432C7B0C082DB7AC85BC8C56D14AE4E125CF569BD89947C08EB98B663E3` |
+| 3 | `SubModule.xml` | `CalradiaAI.GameBridge\SubModule.xml` | `SubModule.xml` | `899 B` · `017C68BED1CBE9EE29514E074A546D0D16A52C57EDCA82BD288014B1C813D2FB` |
+| 4 | `CalradiaAIAdvisorBrushes.xml` | `CalradiaAI.GameBridge\GUI\Brushes\CalradiaAIAdvisorBrushes.xml` | `GUI\Brushes\CalradiaAIAdvisorBrushes.xml` | `6,029 B` · `C633B6500B32A1125027E5CDCC89FC60A240C118EB55691E90800CB2D22CEAEF` |
+| 5 | `CalradiaAIAdvisorOverlay.xml` | `CalradiaAI.GameBridge\GUI\Prefabs\CalradiaAIAdvisorOverlay.xml` | `GUI\Prefabs\CalradiaAIAdvisorOverlay.xml` | `24,859 B` · `015370F1AC7CAD98209EAC7D466640ACE16CE345557FA75A53709A08CB4C20A3` |
+| 6 | `CalradiaAIFloatingButton.xml` *(new)* | `CalradiaAI.GameBridge\GUI\Prefabs\CalradiaAIFloatingButton.xml` | `GUI\Prefabs\CalradiaAIFloatingButton.xml` | `3,030 B` · `91792700C148B6DAD27EBF72A4E63CB33CCB6FDAA4993042EA651F2A277F7A78` |
+| 7 | `CalradiaAIVoiceHud.xml` | `CalradiaAI.GameBridge\GUI\Prefabs\CalradiaAIVoiceHud.xml` | `GUI\Prefabs\CalradiaAIVoiceHud.xml` | `3,673 B` · `84F21DEC1EBBA178A57133F8BB3292B6890D4428E05AF7F4A2D6D2119985CC2B` |
+| 8 | `CalradiaAISettingsOverlay.xml` | `CalradiaAI.GameBridge\GUI\Prefabs\CalradiaAISettingsOverlay.xml` | `GUI\Prefabs\CalradiaAISettingsOverlay.xml` | `17,577 B` · `E68C24E13BF76D923DE51C74CB4F890D4EBA5A7F1689BD99C0824B5EE89336AD` |
+
+- **Web Companion Binaries (restart required, no copy needed):**
+  - `D:\repo\CalradiaAI-Starter\CalradiaAI.Web\bin\Release\net10.0\CalradiaAI.Web.dll` (`411,136 B`, SHA-256 `36CC2AA123D999AF3494B1EB0DE8A9040E1AD3C82C4E2DA60E2ED9860C60F5CC`)
+  - `D:\repo\CalradiaAI-Starter\CalradiaAI.Web\bin\Release\net10.0\CalradiaAI.Advisor.dll` (`351,232 B`, SHA-256 `F5F7E2980ED7BDE9FA542EBDFC570D1E71EEB539C193679D474A7DC08EC4FE32`)
+  - `D:\repo\CalradiaAI-Starter\CalradiaAI.Web\bin\Release\net10.0\CalradiaAI.Contracts.dll` (`71,168 B`, SHA-256 `2C335432C7B0C082DB7AC85BC8C56D14AE4E125CF569BD89947C08EB98B663E3`)
+
+### 3. Ready-to-Run Update & Verification Script (PowerShell 5.1+)
+
+```powershell
+$ErrorActionPreference = 'Stop'
+
+$RepoRoot    = 'D:\repo\CalradiaAI-Starter'
+$GameRoot    = 'D:\SteamLibrary\steamapps\common\Mount & Blade II Bannerlord'
+$ModulesRoot = Join-Path $GameRoot 'Modules'
+$TargetMod   = Join-Path $ModulesRoot 'CalradiaAI.GameBridge'
+
+# 1. Abort if Bannerlord or launcher processes are still running
+$runningGame = Get-Process -ErrorAction SilentlyContinue | Where-Object {
+    $_.ProcessName -match 'Bannerlord|TaleWorlds'
+}
+if ($runningGame) {
+    $names = ($runningGame | Select-Object -ExpandProperty ProcessName -Unique) -join ', '
+    throw "Bannerlord süreçleri hâlâ çalışıyor ($names). Güncellemeden önce oyunu ve başlatıcıyı tamamen kapat."
+}
+
+# 2. Validate repository, game installation, and detect duplicate/ambiguous CalradiaAI module folders
+if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) { throw "Repo dizini bulunamadı: $RepoRoot" }
+if (-not (Test-Path -LiteralPath $ModulesRoot -PathType Container)) { throw "Bannerlord Modules dizini bulunamadı: $ModulesRoot" }
+
+$matchingMods = @(Get-ChildItem -LiteralPath $ModulesRoot -Directory | Where-Object { $_.Name -match 'Calradia' })
+if ($matchingMods.Count -gt 1) {
+    $found = ($matchingMods | Select-Object -ExpandProperty Name) -join ', '
+    throw "Modules altında birden fazla CalradiaAI klasörü bulundu ($found). Belirsizlik nedeniyle işlem durduruldu."
+}
+if ($matchingMods.Count -eq 1 -and $matchingMods[0].Name -ne 'CalradiaAI.GameBridge') {
+    throw "Beklenmeyen CalradiaAI modül klasörü adı: $($matchingMods[0].Name). İşlem durduruldu."
+}
+
+# 3. Exact narrow file-by-file deployment manifest (no wildcards)
+$fileMap = @(
+    @{ Src = 'CalradiaAI.GameBridge\bin\Release\netstandard2.0\CalradiaAI.GameBridge.dll'; Dst = 'bin\Win64_Shipping_Client\CalradiaAI.GameBridge.dll' }
+    @{ Src = 'CalradiaAI.GameBridge\bin\Release\netstandard2.0\CalradiaAI.Contracts.dll';  Dst = 'bin\Win64_Shipping_Client\CalradiaAI.Contracts.dll' }
+    @{ Src = 'CalradiaAI.GameBridge\SubModule.xml';                                        Dst = 'SubModule.xml' }
+    @{ Src = 'CalradiaAI.GameBridge\GUI\Brushes\CalradiaAIAdvisorBrushes.xml';             Dst = 'GUI\Brushes\CalradiaAIAdvisorBrushes.xml' }
+    @{ Src = 'CalradiaAI.GameBridge\GUI\Prefabs\CalradiaAIAdvisorOverlay.xml';             Dst = 'GUI\Prefabs\CalradiaAIAdvisorOverlay.xml' }
+    @{ Src = 'CalradiaAI.GameBridge\GUI\Prefabs\CalradiaAIFloatingButton.xml';             Dst = 'GUI\Prefabs\CalradiaAIFloatingButton.xml' }
+    @{ Src = 'CalradiaAI.GameBridge\GUI\Prefabs\CalradiaAIVoiceHud.xml';                   Dst = 'GUI\Prefabs\CalradiaAIVoiceHud.xml' }
+    @{ Src = 'CalradiaAI.GameBridge\GUI\Prefabs\CalradiaAISettingsOverlay.xml';            Dst = 'GUI\Prefabs\CalradiaAISettingsOverlay.xml' }
+)
+
+foreach ($entry in $fileMap) {
+    $srcPath = Join-Path $RepoRoot $entry.Src
+    if (-not (Test-Path -LiteralPath $srcPath -PathType Leaf)) {
+        throw "Gerekli Release dosyası eksik: $srcPath (Önce Release derlemesi çalıştırın)."
+    }
+}
+
+# 4. Timestamped backup of any existing destination files (never deletes existing module or user config)
+$timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$backupRoot = Join-Path $env:LOCALAPPDATA "CalradiaAI\Backups\Bannerlord\CalradiaAI.GameBridge_$timestamp"
+$backedUp = 0
+
+foreach ($entry in $fileMap) {
+    $dstPath = Join-Path $TargetMod $entry.Dst
+    if (Test-Path -LiteralPath $dstPath -PathType Leaf) {
+        $bakPath = Join-Path $backupRoot $entry.Dst
+        $bakDir  = Split-Path -Parent $bakPath
+        if (-not (Test-Path -LiteralPath $bakDir -PathType Container)) {
+            New-Item -ItemType Directory -Path $bakDir -Force | Out-Null
+        }
+        Copy-Item -LiteralPath $dstPath -Destination $bakPath -Force
+        $backedUp++
+    }
+}
+if ($backedUp -gt 0) {
+    Write-Host "Yedek alındı ($backedUp dosya): $backupRoot" -ForegroundColor Cyan
+}
+
+# 5. Copy exact files and verify every single SHA-256 hash
+foreach ($entry in $fileMap) {
+    $srcPath = Join-Path $RepoRoot $entry.Src
+    $dstPath = Join-Path $TargetMod $entry.Dst
+    $dstDir  = Split-Path -Parent $dstPath
+    if (-not (Test-Path -LiteralPath $dstDir -PathType Container)) {
+        New-Item -ItemType Directory -Path $dstDir -Force | Out-Null
+    }
+
+    Copy-Item -LiteralPath $srcPath -Destination $dstPath -Force
+
+    $srcHash = (Get-FileHash -LiteralPath $srcPath -Algorithm SHA256).Hash
+    $dstHash = (Get-FileHash -LiteralPath $dstPath -Algorithm SHA256).Hash
+    if ($srcHash -ne $dstHash) {
+        throw "SHA-256 doğrulaması başarısız: $($entry.Dst) (Kaynak=$srcHash, Hedef=$dstHash)"
+    }
+    Write-Host ("OK  {0}  SHA256={1}" -f $entry.Dst, $dstHash) -ForegroundColor Green
+}
+
+Write-Host "`nCalradiaAI.GameBridge dağıtımı ve SHA-256 doğrulaması başarıyla tamamlandı." -ForegroundColor Green
+```
+
+### 4. Restart & Verify CalradiaAI.Web Companion
+
+```powershell
+# Stop any previous CalradiaAI.Web instance if running, then start the newly built Release binary:
+$webProcs = Get-Process -Name 'CalradiaAI.Web' -ErrorAction SilentlyContinue
+if ($webProcs) {
+    $webProcs | Stop-Process -Force
+    Start-Sleep -Seconds 1
+}
+
+# Start CalradiaAI.Web in Release mode (uses existing GEMINI_API_KEY environment variable):
+dotnet run --project D:\repo\CalradiaAI-Starter\CalradiaAI.Web\CalradiaAI.Web.csproj -c Release --no-build
+```
+
+In a second PowerShell window, verify Web V7 readiness (`latestSchemaVersion` must report `7` and `maxV7PayloadBytes` must report `786432`):
+
+```powershell
+Invoke-RestMethod -Uri 'http://127.0.0.1:5187/api/health' | Select-Object status, latestSchemaVersion, maxV7PayloadBytes, connectionStatus
+```
