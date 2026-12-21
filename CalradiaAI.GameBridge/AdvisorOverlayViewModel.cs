@@ -16,6 +16,7 @@ namespace CalradiaAI.GameBridge
         private readonly Action _onRefreshStatus;
         private readonly Action _onClearHistory;
         private readonly Action _onOpenSettings;
+        private readonly Action _onPrivacyDisclosureToggled;
         private readonly MBBindingList<AdvisorChatMessageItemViewModel> _messages = new MBBindingList<AdvisorChatMessageItemViewModel>();
         private int _syncedMessagesRevision = -1;
 
@@ -26,7 +27,8 @@ namespace CalradiaAI.GameBridge
             Action onClose,
             Action onRefreshStatus,
             Action onClearHistory,
-            Action onOpenSettings = null)
+            Action onOpenSettings = null,
+            Action onPrivacyDisclosureToggled = null)
         {
             _state = state ?? throw new ArgumentNullException(nameof(state));
             _onSend = onSend ?? throw new ArgumentNullException(nameof(onSend));
@@ -35,6 +37,7 @@ namespace CalradiaAI.GameBridge
             _onRefreshStatus = onRefreshStatus ?? throw new ArgumentNullException(nameof(onRefreshStatus));
             _onClearHistory = onClearHistory ?? throw new ArgumentNullException(nameof(onClearHistory));
             _onOpenSettings = onOpenSettings ?? (() => { });
+            _onPrivacyDisclosureToggled = onPrivacyDisclosureToggled ?? (() => { });
         }
 
         [DataSourceProperty]
@@ -146,6 +149,24 @@ namespace CalradiaAI.GameBridge
         public string PrivacyDisclosureText => _state.PrivacyDisclosureText;
 
         [DataSourceProperty]
+        public string PrivacyDisclosureHeaderText => _state.PrivacyDisclosureHeaderText;
+
+        [DataSourceProperty]
+        public string PrivacyDisclosureShortSummaryText => _state.PrivacyDisclosureShortSummaryText;
+
+        [DataSourceProperty]
+        public string PrivacyDisclosureToggleText => _state.PrivacyDisclosureToggleText;
+
+        [DataSourceProperty]
+        public string PrivacyInfoIconText => "i";
+
+        [DataSourceProperty]
+        public bool IsPrivacyDisclosureExpanded => _state.IsPrivacyDisclosureExpanded;
+
+        [DataSourceProperty]
+        public bool ShowPrivacyShortSummary => _state.ShowPrivacyShortSummary;
+
+        [DataSourceProperty]
         public bool UseCampaignContext => _state.UseCampaignContext;
 
         [DataSourceProperty]
@@ -171,6 +192,11 @@ namespace CalradiaAI.GameBridge
             OnPropertyChangedWithValue(_state.ProgressStatusText, nameof(ProgressStatusText));
             OnPropertyChangedWithValue(_state.VoiceStatusText, nameof(VoiceStatusText));
             OnPropertyChangedWithValue(_state.PrivacyDisclosureText, nameof(PrivacyDisclosureText));
+            OnPropertyChangedWithValue(_state.PrivacyDisclosureHeaderText, nameof(PrivacyDisclosureHeaderText));
+            OnPropertyChangedWithValue(_state.PrivacyDisclosureShortSummaryText, nameof(PrivacyDisclosureShortSummaryText));
+            OnPropertyChangedWithValue(_state.PrivacyDisclosureToggleText, nameof(PrivacyDisclosureToggleText));
+            OnPropertyChangedWithValue(_state.IsPrivacyDisclosureExpanded, nameof(IsPrivacyDisclosureExpanded));
+            OnPropertyChangedWithValue(_state.ShowPrivacyShortSummary, nameof(ShowPrivacyShortSummary));
             OnPropertyChangedWithValue(_state.UseCampaignContext, nameof(UseCampaignContext));
             OnPropertyChangedWithValue(_state.VoiceOutputEnabled, nameof(VoiceOutputEnabled));
             OnPropertyChangedWithValue(_state.IsBusy, nameof(IsBusy));
@@ -265,6 +291,13 @@ namespace CalradiaAI.GameBridge
         {
             _state.ToggleVoiceOutput();
             SyncAllProperties();
+        }
+
+        public void ExecuteTogglePrivacyDisclosure()
+        {
+            _state.TogglePrivacyDisclosure();
+            SyncAllProperties();
+            _onPrivacyDisclosureToggled();
         }
     }
 }

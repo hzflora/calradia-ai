@@ -62,7 +62,8 @@ namespace CalradiaAI.GameBridge
         public const float MaxDrawerWidth = 600f;
         public const float MinDrawerHeight = 620f;
         public const float MaxDrawerHeight = 860f;
-        public const float NonTimelineVerticalChromeHeight = 256f;
+        public const float NonTimelineVerticalChromeHeight = 310f;
+        public const float PrivacyDisclosureExpandedExtraHeight = 90f;
 
         private readonly float _durationSeconds;
         private AdvisorDrawerPhase _phase;
@@ -177,7 +178,10 @@ namespace CalradiaAI.GameBridge
             return BuildFrame(slideTravelDistance, shouldDetachNow: false);
         }
 
-        public static DrawerDimensions ComputeResponsiveDimensions(float virtualViewportWidth, float virtualViewportHeight)
+        public static DrawerDimensions ComputeResponsiveDimensions(
+            float virtualViewportWidth,
+            float virtualViewportHeight,
+            bool isPrivacyDisclosureExpanded = false)
         {
             var vw = virtualViewportWidth > 320f ? virtualViewportWidth : 1920f;
             var vh = virtualViewportHeight > 240f ? virtualViewportHeight : 1080f;
@@ -189,9 +193,10 @@ namespace CalradiaAI.GameBridge
 
             // Target 78% of viewport height clamped to [620, 860] logical pixels with clean top/bottom breathing room.
             var height = Clamp(vh * 0.78f, MinDrawerHeight, MaxDrawerHeight);
-            height = Math.Min(height, Math.Max(460f, vh - 80f));
+            height = Math.Min(height, Math.Max(480f, vh - 80f));
 
-            var timelineHeight = Math.Max(260f, height - NonTimelineVerticalChromeHeight);
+            var chrome = NonTimelineVerticalChromeHeight + (isPrivacyDisclosureExpanded ? PrivacyDisclosureExpandedExtraHeight : 0f);
+            var timelineHeight = Math.Max(220f, height - chrome);
 
             return new DrawerDimensions
             {

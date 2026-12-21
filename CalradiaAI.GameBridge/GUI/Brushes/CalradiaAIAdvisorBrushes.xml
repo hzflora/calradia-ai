@@ -97,9 +97,33 @@
     </Styles>
   </Brush>
 
-  <Brush Name="CalradiaAI.Privacy.Text" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left" TextVerticalAlignment="Center">
+  <Brush Name="CalradiaAI.Privacy.Text" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left" TextVerticalAlignment="Top">
     <Styles>
-      <Style Name="Default" FontColor="#8D9BB0FF" FontSize="14" />
+      <Style Name="Default" FontColor="#B6C3D4FF" FontSize="15" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Privacy.Header.Text" Font="FiraSansExtraCondensed-Medium" TextHorizontalAlignment="Left" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#DFC086FF" FontSize="14" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Privacy.Summary.Text" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#94A4BAFF" FontSize="14" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Privacy.InfoIcon.Text" Font="Galahad" TextHorizontalAlignment="Center" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#F0D093FF" FontSize="13" />
+    </Styles>
+  </Brush>
+
+  <Brush Name="CalradiaAI.Privacy.Toggle.Text" Font="FiraSansExtraCondensed-Medium" TextHorizontalAlignment="Center" TextVerticalAlignment="Center">
+    <Styles>
+      <Style Name="Default" FontColor="#ECD2A2FF" FontSize="14" />
     </Styles>
   </Brush>
 

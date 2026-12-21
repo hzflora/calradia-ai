@@ -47,6 +47,7 @@ namespace CalradiaAI.GameBridge
         private DrawerDimensions _drawerDimensions;
         private float _lastAppliedViewportWidth;
         private float _lastAppliedViewportHeight;
+        private bool _lastAppliedPrivacyExpanded;
         private string _pendingCloseReason;
 
         private AdvisorOverlayConfig _config;
@@ -1128,7 +1129,8 @@ namespace CalradiaAI.GameBridge
                     onClose: () => RequestCloseOverlayAnimated("Kapat düğmesiyle kapatıldı."),
                     onRefreshStatus: HandleRefreshStatusRequested,
                     onClearHistory: HandleClearHistoryRequested,
-                    onOpenSettings: OpenSettingsOverlay);
+                    onOpenSettings: OpenSettingsOverlay,
+                    onPrivacyDisclosureToggled: () => UpdateResponsiveDrawerDimensionsIfNeeded(force: true));
 
                 _layer = new GauntletLayer(LayerName, LayerLocalOrder, false);
                 _movieIdentifier = _layer.LoadMovie(MovieName, _viewModel);
@@ -1204,7 +1206,7 @@ namespace CalradiaAI.GameBridge
             }
         }
 
-        private void UpdateResponsiveDrawerDimensionsIfNeeded()
+        private void UpdateResponsiveDrawerDimensionsIfNeeded(bool force = false)
         {
             if (_layer == null || _layer.UIContext == null || _layer.UIContext.Root == null)
             {
@@ -1217,16 +1219,20 @@ namespace CalradiaAI.GameBridge
                 var invScale = _layer.UIContext.InverseScale > 0.01f ? _layer.UIContext.InverseScale : 1f;
                 var virtualW = root.SuggestedWidth > 100f ? root.SuggestedWidth : (1920f * invScale > 320f ? 1920f : 1920f);
                 var virtualH = root.SuggestedHeight > 100f ? root.SuggestedHeight : 1080f;
+                var privacyExpanded = _state.IsPrivacyDisclosureExpanded;
 
-                if (Math.Abs(virtualW - _lastAppliedViewportWidth) < 4f &&
-                    Math.Abs(virtualH - _lastAppliedViewportHeight) < 4f)
+                if (!force &&
+                    Math.Abs(virtualW - _lastAppliedViewportWidth) < 4f &&
+                    Math.Abs(virtualH - _lastAppliedViewportHeight) < 4f &&
+                    privacyExpanded == _lastAppliedPrivacyExpanded)
                 {
                     return;
                 }
 
                 _lastAppliedViewportWidth = virtualW;
                 _lastAppliedViewportHeight = virtualH;
-                _drawerDimensions = AdvisorDrawerAnimator.ComputeResponsiveDimensions(virtualW, virtualH);
+                _lastAppliedPrivacyExpanded = privacyExpanded;
+                _drawerDimensions = AdvisorDrawerAnimator.ComputeResponsiveDimensions(virtualW, virtualH, privacyExpanded);
 
                 var drawerPanel = root.FindChild("DrawerPanel", true);
                 if (drawerPanel != null)

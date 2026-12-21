@@ -17,8 +17,8 @@
             <ListPanel WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" MarginLeft="18" MarginRight="18" MarginTop="14" MarginBottom="14" StackLayout.LayoutMethod="VerticalTopToBottom">
               <Children>
 
-                <!-- A. Compact Header Row 1: Title + Utility Controls & X Close (36px) -->
-                <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="36">
+                <!-- A. Compact Header Row 1: Title + Utility Controls & X Close (34px) -->
+                <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="34">
                   <Children>
                     <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" MarginRight="206" VerticalAlignment="Center" Brush="CalradiaAI.Drawer.Title.Text" Text="@TitleText" DoNotAcceptEvents="true" />
 
@@ -48,6 +48,9 @@
                     </ListPanel>
                   </Children>
                 </Widget>
+
+                <!-- A1b. Clean Single-Line Shortcut Subtitle (18px, unobstructed full width) -->
+                <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="18" Brush="CalradiaAI.Header.Subtitle.Text" Text="@SubtitleText" DoNotAcceptEvents="true" />
 
                 <!-- A2. Compact Pill & Live Stage Row (24px): Mode Pill + Active Model Badge + Right-Aligned Stage -->
                 <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="24" MarginTop="2">
@@ -99,8 +102,8 @@
                   </Children>
                 </ListPanel>
 
-                <!-- C. Independent Scrollable Conversation Timeline (544px default; adjusted dynamically to viewport) -->
-                <Widget Id="TimelineContainer" WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="544" MarginBottom="10">
+                <!-- C. Independent Scrollable Conversation Timeline (490px default; shrinks cleanly when privacy disclosure expands) -->
+                <Widget Id="TimelineContainer" WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="490" MarginBottom="10">
                   <Children>
                     <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="BlankWhiteSquare_9" Color="#090E16F4" DoNotAcceptEvents="true" />
                     <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="WhiteFrame_9" Color="#4F4332FF" AlphaFactor="0.55" DoNotAcceptEvents="true" />
@@ -198,8 +201,8 @@
                   </Children>
                 </Widget>
 
-                <!-- D. Fixed Bottom Composer (62px) -->
-                <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="62" MarginBottom="6">
+                <!-- D. Fixed Bottom Composer (62px, visually separated from footer) -->
+                <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="62" MarginBottom="8">
                   <Children>
                     <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" MarginRight="104">
                       <Children>
@@ -226,16 +229,57 @@
                   </Children>
                 </Widget>
 
-                <!-- Slim Shortcut Hint & Free-Tier Gemini API Disclosure Footer (34px) -->
-                <ListPanel WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="34" StackLayout.LayoutMethod="VerticalTopToBottom" DoNotAcceptEvents="true">
+                <!-- E. Dedicated Single-Line Push-to-Talk Hint (18px, never shares row with disclosure) -->
+                <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="18" MarginBottom="6" Brush="CalradiaAI.Header.Subtitle.Text" Text="@PushToTalkHintText" DoNotAcceptEvents="true" />
+
+                <!-- F. Visually Separated Expandable Data & Privacy Disclosure Footer (zero overlap, multiline safe) -->
+                <ListPanel Id="PrivacyDisclosureContainer" WidthSizePolicy="StretchToParent" HeightSizePolicy="CoverChildren" Sprite="BlankWhiteSquare_9" Color="#0A101AE8" StackLayout.LayoutMethod="VerticalTopToBottom">
                   <Children>
-                    <ListPanel WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="16" StackLayout.LayoutMethod="HorizontalLeftToRight" DoNotAcceptEvents="true">
+                    <!-- Subtle gold hairline top border separating disclosure from composer -->
+                    <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="1" Sprite="BlankWhiteSquare_9" Color="#6B583B88" DoNotAcceptEvents="true" />
+
+                    <!-- Compact Always-Visible Header Row (32px Fixed) -->
+                    <Widget Id="PrivacyDisclosureHeader" WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="32" MarginLeft="10" MarginRight="8" MarginTop="2" MarginBottom="2">
                       <Children>
-                        <TextWidget WidthSizePolicy="CoverChildren" HeightSizePolicy="StretchToParent" MarginRight="10" Brush="CalradiaAI.Header.Subtitle.Text" Text="@PushToTalkHintText" DoNotAcceptEvents="true" />
-                        <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Brush="CalradiaAI.Header.Subtitle.Text" Text="@SubtitleText" DoNotAcceptEvents="true" />
+                        <ListPanel WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" MarginRight="68" VerticalAlignment="Center" StackLayout.LayoutMethod="HorizontalLeftToRight" DoNotAcceptEvents="true">
+                          <Children>
+                            <!-- Info icon badge ("i") -->
+                            <Widget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="18" SuggestedHeight="18" VerticalAlignment="Center" MarginRight="7" Sprite="BlankWhiteSquare_9" Color="#262016EE" DoNotAcceptEvents="true">
+                              <Children>
+                                <TextWidget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="18" SuggestedHeight="18" Brush="CalradiaAI.Privacy.InfoIcon.Text" Text="@PrivacyInfoIconText" DoNotAcceptEvents="true" />
+                              </Children>
+                            </Widget>
+                            <TextWidget WidthSizePolicy="CoverChildren" HeightSizePolicy="Fixed" SuggestedHeight="24" VerticalAlignment="Center" MarginRight="8" Brush="CalradiaAI.Privacy.Header.Text" Text="@PrivacyDisclosureHeaderText" DoNotAcceptEvents="true" />
+                            <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="24" VerticalAlignment="Center" Brush="CalradiaAI.Privacy.Summary.Text" Text="@PrivacyDisclosureShortSummaryText" IsVisible="@ShowPrivacyShortSummary" DoNotAcceptEvents="true" />
+                          </Children>
+                        </ListPanel>
+
+                        <ButtonWidget Id="PrivacyDisclosureToggleButton" WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="60" SuggestedHeight="22" HorizontalAlignment="Right" VerticalAlignment="Center" Brush="Popup.Cancel.Button" Command.Click="ExecuteTogglePrivacyDisclosure" DoNotPassEventsToChildren="true">
+                          <Children>
+                            <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Brush="CalradiaAI.Privacy.Toggle.Text" Text="@PrivacyDisclosureToggleText" DoNotAcceptEvents="true" />
+                          </Children>
+                        </ButtonWidget>
                       </Children>
-                    </ListPanel>
-                    <RichTextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="18" Brush="CalradiaAI.Privacy.Text" Text="@PrivacyDisclosureText" CanBreakWords="true" DoNotAcceptEvents="true" />
+                    </Widget>
+
+                    <!-- Expanded Full Multiline Disclosure Panel (86px bounded scrollable region, Top-aligned, CanBreakWords) -->
+                    <Widget Id="PrivacyDisclosureBody" WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="86" MarginLeft="10" MarginRight="10" MarginTop="2" MarginBottom="4" IsVisible="@IsPrivacyDisclosureExpanded">
+                      <Children>
+                        <ScrollablePanel Id="PrivacyScrollPanel" WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" AutoHideScrollBars="true" ClipRect="PrivacyClipRect" InnerPanel="PrivacyClipRect\PrivacyInnerPanel">
+                          <Children>
+                            <Widget Id="PrivacyClipRect" WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" ClipContents="true">
+                              <Children>
+                                <ListPanel Id="PrivacyInnerPanel" WidthSizePolicy="StretchToParent" HeightSizePolicy="CoverChildren" StackLayout.LayoutMethod="VerticalTopToBottom">
+                                  <Children>
+                                    <RichTextWidget Id="PrivacyDisclosureRichText" WidthSizePolicy="StretchToParent" HeightSizePolicy="CoverChildren" MarginTop="2" MarginBottom="6" Brush="CalradiaAI.Privacy.Text" Text="@PrivacyDisclosureText" CanBreakWords="true" DoNotAcceptEvents="true" />
+                                  </Children>
+                                </ListPanel>
+                              </Children>
+                            </Widget>
+                          </Children>
+                        </ScrollablePanel>
+                      </Children>
+                    </Widget>
                   </Children>
                 </ListPanel>
 

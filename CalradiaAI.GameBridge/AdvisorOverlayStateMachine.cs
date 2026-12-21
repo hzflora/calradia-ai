@@ -53,6 +53,12 @@ namespace CalradiaAI.GameBridge
         public bool UseCampaignContext { get; private set; }
         public bool VoiceOutputEnabled { get; private set; }
         public bool BackendReachable { get; private set; }
+        public bool IsPrivacyDisclosureExpanded { get; private set; }
+
+        public string PrivacyDisclosureHeaderText => "Veri ve Gizlilik Bilgisi";
+        public string PrivacyDisclosureShortSummaryText => "Ücretsiz Gemini API · Google'a gönderilir";
+        public string PrivacyDisclosureToggleText => IsPrivacyDisclosureExpanded ? "Gizle" : "Detay";
+        public bool ShowPrivacyShortSummary => !IsPrivacyDisclosureExpanded;
 
         public AdvisorChatMessageModel[] Messages => _messages;
         public bool HasMessages => _messages != null && _messages.Length > 0;
@@ -292,6 +298,11 @@ namespace CalradiaAI.GameBridge
             ContextStatusText = UseCampaignContext
                 ? "Bağlam: Canlı kampanya bağlamı etkin."
                 : "Bağlam: Kampanya bağlamı kapalı (genel mod).";
+        }
+
+        public void TogglePrivacyDisclosure()
+        {
+            IsPrivacyDisclosureExpanded = !IsPrivacyDisclosureExpanded;
         }
 
         public void ToggleVoiceOutput()
