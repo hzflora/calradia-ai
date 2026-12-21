@@ -17,6 +17,8 @@ namespace CalradiaAI.GameBridge
         private readonly Action _onClearHistory;
         private readonly Action _onOpenSettings;
         private readonly Action _onPrivacyDisclosureToggled;
+        private readonly Action _onConfirmVoice;
+        private readonly Action _onRejectVoice;
         private readonly MBBindingList<AdvisorChatMessageItemViewModel> _messages = new MBBindingList<AdvisorChatMessageItemViewModel>();
         private int _syncedMessagesRevision = -1;
 
@@ -28,7 +30,9 @@ namespace CalradiaAI.GameBridge
             Action onRefreshStatus,
             Action onClearHistory,
             Action onOpenSettings = null,
-            Action onPrivacyDisclosureToggled = null)
+            Action onPrivacyDisclosureToggled = null,
+            Action onConfirmVoice = null,
+            Action onRejectVoice = null)
         {
             _state = state ?? throw new ArgumentNullException(nameof(state));
             _onSend = onSend ?? throw new ArgumentNullException(nameof(onSend));
@@ -38,6 +42,8 @@ namespace CalradiaAI.GameBridge
             _onClearHistory = onClearHistory ?? throw new ArgumentNullException(nameof(onClearHistory));
             _onOpenSettings = onOpenSettings ?? (() => { });
             _onPrivacyDisclosureToggled = onPrivacyDisclosureToggled ?? (() => { });
+            _onConfirmVoice = onConfirmVoice ?? (() => { });
+            _onRejectVoice = onRejectVoice ?? (() => { });
         }
 
         [DataSourceProperty]
@@ -167,6 +173,18 @@ namespace CalradiaAI.GameBridge
         public bool ShowPrivacyShortSummary => _state.ShowPrivacyShortSummary;
 
         [DataSourceProperty]
+        public bool HasPendingVoiceConfirmation => _state.HasPendingVoiceConfirmation;
+
+        [DataSourceProperty]
+        public string VoiceConfirmationPromptText => _state.VoiceConfirmationPromptText;
+
+        [DataSourceProperty]
+        public string VoiceConfirmationYesText => _state.VoiceConfirmationYesText;
+
+        [DataSourceProperty]
+        public string VoiceConfirmationNoText => _state.VoiceConfirmationNoText;
+
+        [DataSourceProperty]
         public bool UseCampaignContext => _state.UseCampaignContext;
 
         [DataSourceProperty]
@@ -197,6 +215,8 @@ namespace CalradiaAI.GameBridge
             OnPropertyChangedWithValue(_state.PrivacyDisclosureToggleText, nameof(PrivacyDisclosureToggleText));
             OnPropertyChangedWithValue(_state.IsPrivacyDisclosureExpanded, nameof(IsPrivacyDisclosureExpanded));
             OnPropertyChangedWithValue(_state.ShowPrivacyShortSummary, nameof(ShowPrivacyShortSummary));
+            OnPropertyChangedWithValue(_state.HasPendingVoiceConfirmation, nameof(HasPendingVoiceConfirmation));
+            OnPropertyChangedWithValue(_state.VoiceConfirmationPromptText, nameof(VoiceConfirmationPromptText));
             OnPropertyChangedWithValue(_state.UseCampaignContext, nameof(UseCampaignContext));
             OnPropertyChangedWithValue(_state.VoiceOutputEnabled, nameof(VoiceOutputEnabled));
             OnPropertyChangedWithValue(_state.IsBusy, nameof(IsBusy));
@@ -299,5 +319,8 @@ namespace CalradiaAI.GameBridge
             SyncAllProperties();
             _onPrivacyDisclosureToggled();
         }
+
+        public void ExecuteConfirmVoiceInterpretation() => _onConfirmVoice();
+        public void ExecuteRejectVoiceInterpretation() => _onRejectVoice();
     }
 }

@@ -201,6 +201,28 @@
                   </Children>
                 </Widget>
 
+                <!-- C2. Inline Speech Recovery Confirmation Banner (visible ONLY for medium-confidence voice interpretations) -->
+                <ListPanel Id="VoiceConfirmationBanner" WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="60" MarginBottom="8" Sprite="BlankWhiteSquare_9" Color="#1F1A11F2" StackLayout.LayoutMethod="VerticalTopToBottom" IsVisible="@HasPendingVoiceConfirmation">
+                  <Children>
+                    <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="2" Sprite="BlankWhiteSquare_9" Color="#C69D59DD" DoNotAcceptEvents="true" />
+                    <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="24" MarginLeft="10" MarginRight="10" MarginTop="4" Brush="CalradiaAI.Privacy.Header.Text" Text="@VoiceConfirmationPromptText" DoNotAcceptEvents="true" />
+                    <ListPanel WidthSizePolicy="CoverChildren" HeightSizePolicy="Fixed" SuggestedHeight="24" MarginLeft="10" MarginBottom="4" StackLayout.LayoutMethod="HorizontalLeftToRight">
+                      <Children>
+                        <ButtonWidget Id="VoiceConfirmYesButton" WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="128" SuggestedHeight="24" MarginRight="8" Brush="Popup.Done.Button.NineGrid" Command.Click="ExecuteConfirmVoiceInterpretation" DoNotPassEventsToChildren="true">
+                          <Children>
+                            <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Brush="CalradiaAI.Button.Compact.Text" Text="@VoiceConfirmationYesText" DoNotAcceptEvents="true" />
+                          </Children>
+                        </ButtonWidget>
+                        <ButtonWidget Id="VoiceConfirmNoButton" WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="148" SuggestedHeight="24" Brush="Popup.Cancel.Button" Command.Click="ExecuteRejectVoiceInterpretation" DoNotPassEventsToChildren="true">
+                          <Children>
+                            <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Brush="CalradiaAI.Button.Compact.Text" Text="@VoiceConfirmationNoText" DoNotAcceptEvents="true" />
+                          </Children>
+                        </ButtonWidget>
+                      </Children>
+                    </ListPanel>
+                  </Children>
+                </ListPanel>
+
                 <!-- D. Fixed Bottom Composer (62px, visually separated from footer) -->
                 <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="62" MarginBottom="8">
                   <Children>

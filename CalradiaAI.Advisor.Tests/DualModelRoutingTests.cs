@@ -83,7 +83,7 @@ internal static class DualModelRoutingTests
         var flashLite = new GeminiFlashLiteAdvisor(new GeminiFlashLiteOptions(), client);
 
         Require(gemma.ModelId == "gemma-4-26b-a4b-it", $"Unexpected Gemma model ID: {gemma.ModelId}");
-        Require(gemma.DefaultThinkingLevel == "HIGH", "Gemma default thinking level must be HIGH.");
+        Require(gemma.DefaultThinkingLevel == "MINIMAL", "Gemma default thinking level must be MINIMAL (v0.5.0.0 latency optimization).");
         Require(flashLite.ModelId == "gemini-3.5-flash-lite", $"Unexpected Flash-Lite model ID: {flashLite.ModelId}");
         Require(flashLite.DefaultThinkingLevel == "MINIMAL", "Flash-Lite default thinking level must be MINIMAL.");
 
@@ -137,8 +137,8 @@ internal static class DualModelRoutingTests
         using var gemmaReqDoc = JsonDocument.Parse(requests[0].Body);
         var gemmaGenCfg = gemmaReqDoc.RootElement.GetProperty("generationConfig");
         Require(gemmaGenCfg.GetProperty("maxOutputTokens").GetInt32() == 2048, "Gemma maxOutputTokens must be 2048.");
-        Require(gemmaGenCfg.GetProperty("thinkingConfig").GetProperty("thinkingLevel").GetString() == "HIGH",
-            "Gemma thinkingLevel must be HIGH.");
+        Require(gemmaGenCfg.GetProperty("thinkingConfig").GetProperty("thinkingLevel").GetString() == "MINIMAL",
+            "Gemma default thinkingLevel must be MINIMAL.");
         var contents = gemmaReqDoc.RootElement.GetProperty("contents");
         // History had 4 turns with trailing identical user message -> must NOT duplicate into 5!
         Require(contents.GetArrayLength() == 4, $"Duplicate trailing user message detected: {contents.GetArrayLength()} contents.");
@@ -269,17 +269,17 @@ internal static class DualModelRoutingTests
                 c6.RequiresStrategicRecommendation && AdvisorIntentClassifier.ShouldRouteToStrategicModel(c6),
             "Tree-wide + live army recommendation must route to Gemma 4 26B.");
 
-        // 7. Multi-entity + ambiguous troop query ("Vlandiya öncüsü / eşkıya hangi birliklere yükseltilebilir?") -> Gemma 4 26B
+        // 7. Pure static multi-entity + ambiguous troop query ("Vlandiya öncüsü / eşkıya hangi birliklere yükseltilebilir?") -> Flash-Lite (v0.5.0.0: no strategic trade-off)
         var multiAmbCtx = BuildEnvelopeWithTroops(resolvedCount: 1, ambiguous: true, cultureGroup: false);
         var c7 = AdvisorIntentClassifier.Classify("Vlandiya öncüsü / eşkıya hangi birliklere yükseltilebilir?", multiAmbCtx);
-        Require(c7.ContainsMultipleEntities && c7.ContainsAmbiguousEntities && AdvisorIntentClassifier.ShouldRouteToStrategicModel(c7),
-            "Multi-entity + ambiguous query must route to Gemma 4 26B.");
+        Require(c7.ContainsMultipleEntities && c7.ContainsAmbiguousEntities && !AdvisorIntentClassifier.ShouldRouteToStrategicModel(c7),
+            "Pure static multi-entity lookup without strategic request must route to Flash-Lite.");
 
-        // 8. Culture-group upgrade ("Dağ Haydutları hangi birliklere yükseltilebilir?") -> Gemma 4 26B
+        // 8. Pure static culture-group upgrade ("Dağ Haydutları hangi birliklere yükseltilebilir?") -> Flash-Lite (v0.5.0.0)
         var cultureCtx = BuildEnvelopeWithTroops(resolvedCount: 3, ambiguous: false, cultureGroup: true);
         var c8 = AdvisorIntentClassifier.Classify("Dağ Haydutları hangi birliklere yükseltilebilir?", cultureCtx);
-        Require(c8.ContainsMultipleEntities && AdvisorIntentClassifier.ShouldRouteToStrategicModel(c8),
-            "Culture-group upgrade query must route to Gemma 4 26B.");
+        Require(c8.ContainsMultipleEntities && !AdvisorIntentClassifier.ShouldRouteToStrategicModel(c8),
+            "Pure static culture-group upgrade lookup must route to Flash-Lite.");
 
         // 9. Follow-up handling: contextual strategic follow-up stays on Gemma, summary follow-up goes fast,
         // and a brand-new simple question after Gemma switches back to Flash-Lite (NO sticky lock!).
@@ -298,12 +298,11 @@ internal static class DualModelRoutingTests
                 !AdvisorIntentClassifier.ShouldRouteToStrategicModel(newSimpleAfterStrategic),
             "New simple question after a Gemma turn must NOT be stuck on Gemma.");
 
-        // 10. Unknown/low-confidence defaults safely to Gemma 4 26B.
+        // 10. Unknown without strategic signals routes to Flash-Lite (v0.5.0.0 prevents over-routing to Gemma).
         var unknown = AdvisorIntentClassifier.Classify("Kalradya'da işler biraz karışık gibi görünüyor.", liveCampaign);
         Require(unknown.IntentType == AdvisorIntentType.Unknown &&
-                unknown.ClassificationConfidence < AdvisorIntentClassifier.StrategicConfidenceThreshold &&
-                AdvisorIntentClassifier.ShouldRouteToStrategicModel(unknown),
-            "Low-confidence unknown query must default safely to Gemma 4 26B.");
+                !AdvisorIntentClassifier.ShouldRouteToStrategicModel(unknown),
+            "Unknown query without strategic signals must route to Flash-Lite.");
     }
 
     private static void CheckRouterDeterministicAndSingleModelModes()

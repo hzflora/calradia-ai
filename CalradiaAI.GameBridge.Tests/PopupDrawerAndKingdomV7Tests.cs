@@ -15,7 +15,7 @@ internal static class PopupDrawerAndKingdomV7Tests
         ("Girdi önceliği: F8, ESC, F10 ve yüzer düğme tüm kombinasyonlarda deterministik çalışır", CheckInputPriorityCombinations),
         ("Gauntlet XML yapısal denetimi: baloncuklarda StretchToParent yüksekliği yok, yüzer düğme passthrough köklü", CheckGauntletPrefabLayoutInvariants),
         ("Veri ve Gizlilik alt bilgisi: açılır/kapanır durum, çok satırlı sarma, çakışmasız düzen ve Türkçe bütünlüğü", CheckPrivacyDisclosureFooterLayoutAndState),
-        ("Sürüm senkronizasyonu: tüm ürün bildirimleri v0.4.0.0 ile uyumlu ve eski v0.3.0.0 kalıntısı yok", CheckReleaseVersionSynchronization),
+        ("Sürüm senkronizasyonu: tüm ürün bildirimleri v0.5.0.0 ile uyumlu ve eski v0.4.0.0/v0.3.0.0 kalıntısı yok", CheckReleaseVersionSynchronization),
         ("GameBridge V7 krallık toplayıcısı: null vs 0 ayrımı, eksik alanlar ve V6 uyumluluğu korunur", CheckKingdomV7CollectorAndFactory)
     };
 
@@ -295,30 +295,32 @@ internal static class PopupDrawerAndKingdomV7Tests
 
     private static void CheckReleaseVersionSynchronization()
     {
-        const string expectedVersion = "0.4.0.0";
-        const string expectedTag = "v0.4.0.0";
+        const string expectedVersion = "0.5.0.0";
+        const string expectedTag = "v0.5.0.0";
 
         Require(ModIdentity.Version == expectedVersion, "ModIdentity.Version mismatch.");
         Require(ModIdentity.VersionTag == expectedTag, "ModIdentity.VersionTag mismatch.");
         Require(ModIdentity.LoadedNotificationTr.Contains("CalradiaAI " + expectedTag, StringComparison.Ordinal),
-            "Module loaded notification must show CalradiaAI v0.4.0.0.");
+            "Module loaded notification must show CalradiaAI v0.5.0.0.");
 
         var sm = new AdvisorOverlayStateMachine(new AdvisorOverlayConfig());
         Require(sm.TitleText.Contains(expectedTag, StringComparison.Ordinal) &&
+                !sm.TitleText.Contains("v0.4.0.0", StringComparison.Ordinal) &&
                 !sm.TitleText.Contains("v0.3.0.0", StringComparison.Ordinal),
-            "F10 header title must display v0.4.0.0 without stale v0.3.0.0.");
+            "F10 header title must display v0.5.0.0 without stale older version tags.");
 
         var repoRoot = FindRepoRoot();
 
         // SubModule.xml
         var subDoc = XDocument.Load(Path.Combine(repoRoot, "CalradiaAI.GameBridge", "SubModule.xml"));
         Require(subDoc.Root?.Element("Version")?.Attribute("value")?.Value == expectedTag,
-            "SubModule.xml Version must be v0.4.0.0.");
+            "SubModule.xml Version must be v0.5.0.0.");
 
-        // GameBridge, Web, and WPF .csproj version metadata
+        // GameBridge, Contracts, Web, and WPF .csproj version metadata
         foreach (var relProj in new[]
         {
             Path.Combine("CalradiaAI.GameBridge", "CalradiaAI.GameBridge.csproj"),
+            Path.Combine("CalradiaAI.Contracts", "CalradiaAI.Contracts.csproj"),
             Path.Combine("CalradiaAI.Web", "CalradiaAI.Web.csproj"),
             Path.Combine("CalradiaAI", "CalradiaAI.csproj")
         })
@@ -334,8 +336,9 @@ internal static class PopupDrawerAndKingdomV7Tests
         // install-gamebridge.ps1
         var installScript = File.ReadAllText(Path.Combine(repoRoot, "CalradiaAI.GameBridge", "install-gamebridge.ps1"));
         Require(installScript.Contains(expectedTag, StringComparison.Ordinal) &&
+                !installScript.Contains("v0.4.0.0", StringComparison.Ordinal) &&
                 !installScript.Contains("v0.3.0.0", StringComparison.Ordinal),
-            "install-gamebridge.ps1 must reference v0.4.0.0 with no stale v0.3.0.0.");
+            "install-gamebridge.ps1 must reference v0.5.0.0 with no stale older tags.");
     }
 
     private static void CheckKingdomV7CollectorAndFactory()

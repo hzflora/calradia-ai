@@ -54,11 +54,16 @@ namespace CalradiaAI.GameBridge
         public bool VoiceOutputEnabled { get; private set; }
         public bool BackendReachable { get; private set; }
         public bool IsPrivacyDisclosureExpanded { get; private set; }
+        public bool HasPendingVoiceConfirmation { get; private set; }
+        public string VoiceConfirmationPromptText { get; private set; }
+        public string PendingVoiceConfirmationSessionId { get; private set; }
 
         public string PrivacyDisclosureHeaderText => "Veri ve Gizlilik Bilgisi";
         public string PrivacyDisclosureShortSummaryText => "Ücretsiz Gemini API · Google'a gönderilir";
         public string PrivacyDisclosureToggleText => IsPrivacyDisclosureExpanded ? "Gizle" : "Detay";
         public bool ShowPrivacyShortSummary => !IsPrivacyDisclosureExpanded;
+        public string VoiceConfirmationYesText => "Evet, devam et";
+        public string VoiceConfirmationNoText => "Hayır, tekrar konuş";
 
         public AdvisorChatMessageModel[] Messages => _messages;
         public bool HasMessages => _messages != null && _messages.Length > 0;
@@ -121,6 +126,8 @@ namespace CalradiaAI.GameBridge
             ProgressStatusText = "Hazır.";
             VoiceStatusText = VoiceEnabled ? "Ses: Hazır" : "Ses: Devre dışı";
             PrivacyDisclosureText = CompanionAdvisorClient.DefaultPrivacyNoticeTr;
+            VoiceConfirmationPromptText = string.Empty;
+            PendingVoiceConfirmationSessionId = string.Empty;
             BackendReachable = false;
             _trackedVoiceSessionId = string.Empty;
             _lastRenderedVoiceAnswerSessionId = string.Empty;
@@ -609,6 +616,25 @@ namespace CalradiaAI.GameBridge
             _isVoiceRecording = false;
             _isVoiceSpeaking = false;
 
+            if (status.ConfirmationRequired &&
+                string.Equals(status.State, "AwaitingConfirmation", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(status.ConfirmationPromptTr))
+            {
+                HasPendingVoiceConfirmation = true;
+                VoiceConfirmationPromptText = status.ConfirmationPromptTr;
+                PendingVoiceConfirmationSessionId = !string.IsNullOrWhiteSpace(status.PendingConfirmationSessionId)
+                    ? status.PendingConfirmationSessionId
+                    : status.SessionId;
+                VoiceStatusText = "Ses: Onay bekleniyor";
+                ProgressStatusText = status.ConfirmationPromptTr;
+                _lastAppliedVoiceSequence = status.Sequence;
+                return;
+            }
+
+            HasPendingVoiceConfirmation = false;
+            VoiceConfirmationPromptText = string.Empty;
+            PendingVoiceConfirmationSessionId = string.Empty;
+
             if (string.Equals(status.State, "Cancelled", StringComparison.OrdinalIgnoreCase))
             {
                 VoiceStatusText = "Ses: İptal edildi";
@@ -691,9 +717,19 @@ namespace CalradiaAI.GameBridge
             _isVoiceBusy = false;
             _isVoiceRecording = false;
             _isVoiceSpeaking = false;
+            HasPendingVoiceConfirmation = false;
+            VoiceConfirmationPromptText = string.Empty;
+            PendingVoiceConfirmationSessionId = string.Empty;
             _trackedVoiceSessionId = string.Empty;
             VoiceStatusText = "Ses: İptal edildi";
             ProgressStatusText = "İstek iptal edildi.";
+        }
+
+        public void ClearPendingVoiceConfirmation()
+        {
+            HasPendingVoiceConfirmation = false;
+            VoiceConfirmationPromptText = string.Empty;
+            PendingVoiceConfirmationSessionId = string.Empty;
         }
 
         public void MarkHistoryCleared(bool backendCleared)

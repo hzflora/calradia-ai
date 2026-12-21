@@ -66,7 +66,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Piper TTS Markdown temizleme biçimlendiricisi (SpeechTextFormatter)", CheckSpeechTextFormatter),
     ("Whisper CLI argüman üretimi, CPU varsayılanı, VAD geri dönüşü, SHA256 doğrulama ve WER/CER", CheckWhisperConfigBackendsIntegrityAndMetrics),
     ("Bannerlord Türkçe Whisper sözlük sağlayıcısı, uzunluk sınırı, 1583 birlik koruması, ham transkript ve desteklenmeyen --prompt geri dönüşü", CheckBannerlordWhisperVocabularyAndFallback),
-    ("Ses yakalama tanıları, mikrofon kimliği ve F8 bağlam korumalı inceleme akışı", CheckAudioDiagnosticsMicAndReviewWorkflow)
+    ("Ses yakalama tanıları, mikrofon kimliği ve F8 bağlam korumalı inceleme akışı", CheckAudioDiagnosticsMicAndReviewWorkflow),
+    ("v0.5.0.0 Konuşma tanıları: PcmSpeechDetector kırpma/sessiz/baş-son kesilme, Whisper -ojf JSON güven ayrıştırma ve 2. geçiş sözlüğü", CheckV050SpeechDiagnosticsAndWhisperJsonParsing)
 };
 foreach (var test in tests)
 {
@@ -1111,6 +1112,84 @@ static async Task CheckBannerlordWhisperVocabularyAndFallback()
 static void Require(bool condition, string message)
 {
     if (!condition) throw new InvalidOperationException(message);
+}
+
+static Task CheckV050SpeechDiagnosticsAndWhisperJsonParsing()
+{
+    // 1. PcmSpeechDetector start-truncation, end-truncation, quiet recording, and severe clipping checks
+    var startTrunc = new PcmSpeechDetector();
+    var buf1 = new byte[16000 * 2]; // 1s
+    for (var i = 0; i < 8000; i++) BinaryPrimitives.WriteInt16LittleEndian(buf1.AsSpan(i * 2), 4000);
+    startTrunc.Add(buf1);
+    Require(startTrunc.IsLikelyStartTruncated && !startTrunc.IsLikelyEndTruncated,
+        "Speech beginning immediately at sample 0 must be flagged IsLikelyStartTruncated.");
+
+    var endTrunc = new PcmSpeechDetector();
+    var buf2 = new byte[16000 * 2];
+    for (var i = 8000; i < 16000; i++) BinaryPrimitives.WriteInt16LittleEndian(buf2.AsSpan(i * 2), 4000);
+    endTrunc.Add(buf2);
+    Require(!endTrunc.IsLikelyStartTruncated && endTrunc.IsLikelyEndTruncated,
+        "Speech ending at final sample must be flagged IsLikelyEndTruncated.");
+
+    var clipped = new PcmSpeechDetector();
+    var buf3 = new byte[16000 * 2];
+    for (var i = 2000; i < 12000; i++) BinaryPrimitives.WriteInt16LittleEndian(buf3.AsSpan(i * 2), short.MaxValue);
+    clipped.Add(buf3);
+    Require(clipped.IsSeverelyClipped && clipped.ClippingPercentage > 1.5,
+        "Hard-clipped PCM must be flagged IsSeverelyClipped.");
+
+    var quiet = new PcmSpeechDetector();
+    var buf4 = new byte[16000 * 2];
+    for (var i = 2000; i < 12000; i++) BinaryPrimitives.WriteInt16LittleEndian(buf4.AsSpan(i * 2), 250);
+    quiet.Add(buf4);
+    Require(quiet.IsQuietRecording && !quiet.IsSeverelyClipped,
+        "Very low-amplitude audible speech must be flagged IsQuietRecording.");
+
+    // 2. Whisper -ojf full JSON parsing (token probabilities + no_speech_prob + low-confidence token count)
+    const string sampleOjf = """
+    {
+      "transcription": [
+        {
+          "text": " Legeda şeyhini salalım mı?",
+          "no_speech_prob": 0.08,
+          "tokens": [
+            { "text": " Leg", "p": 0.41 },
+            { "text": "eda", "p": 0.38 },
+            { "text": " şeyhini", "p": 0.44 },
+            { "text": " salalım", "p": 0.52 },
+            { "text": " mı?", "p": 0.89 },
+            { "text": "[_BEG_]", "p": 0.99 }
+          ]
+        }
+      ]
+    }
+    """;
+
+    var parsed = SpeechServices.ParseWhisperJsonFull(sampleOjf);
+    Require(parsed is not null, "Valid -ojf JSON must parse cleanly.");
+    Require(parsed!.RawTranscript == "Legeda şeyhini salalım mı?", $"Transcript mismatch: '{parsed.RawTranscript}'");
+    Require(parsed.UsedJsonOutput && parsed.SegmentCount == 1, "Expected UsedJsonOutput=true and SegmentCount=1.");
+    Require(parsed.AverageTokenProbability.HasValue && parsed.AverageTokenProbability.Value > 0.40 && parsed.AverageTokenProbability.Value < 0.65,
+        $"Unexpected avg token prob: {parsed.AverageTokenProbability}");
+    Require(parsed.MinTokenProbability.HasValue && parsed.MinTokenProbability.Value <= 0.40,
+        $"Unexpected min token prob: {parsed.MinTokenProbability}");
+    Require(parsed.NoSpeechProbability.HasValue && Math.Abs(parsed.NoSpeechProbability.Value - 0.08) < 0.001,
+        $"NoSpeechProbability mismatch: {parsed.NoSpeechProbability}");
+
+    // Malformed JSON never throws
+    var bad = SpeechServices.ParseWhisperJsonFull("{broken json");
+    Require(bad is null, "Malformed JSON must degrade safely to null.");
+
+    // 3. Targeted second-pass prompt is bounded <= 400 chars and includes candidates
+    var secondPassPrompt = BannerlordTurkishVocabularyProvider.BuildTargetedSecondPassPrompt(
+        ["Lageta", "Poros", "Vlandiya Öncüsü", "Eşkıya"],
+        maxLength: 400);
+    Require(secondPassPrompt.Length <= 400 &&
+            secondPassPrompt.Contains("Lageta", StringComparison.Ordinal) &&
+            secondPassPrompt.Contains("Poros", StringComparison.Ordinal),
+        "Targeted second-pass prompt must be bounded and contain candidate terms.");
+
+    return Task.CompletedTask;
 }
 
 sealed class FakeWhisperFallbackRunner : ISpeechProcessRunner

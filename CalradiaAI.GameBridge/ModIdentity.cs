@@ -10,7 +10,7 @@ namespace CalradiaAI.GameBridge
     {
         public const string DisplayName = "CalradiaAI — Sefer Danışmanı";
         public const string ModuleId = "CalradiaAI.GameBridge";
-        public const string Version = "0.4.0.0";
+        public const string Version = "0.5.0.0";
         public const string VersionTag = "v" + Version;
         public const string LoadedNotificationTr = "CalradiaAI " + VersionTag + " — Sefer Danışmanı yüklendi.";
     }

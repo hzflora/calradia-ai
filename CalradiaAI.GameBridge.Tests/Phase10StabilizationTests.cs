@@ -20,7 +20,7 @@ internal static class Phase10StabilizationTests
         ("Phase 10.1 SpeechServices distinguishes Whisper executable missing, model missing, launch failure, and ready diagnostics", CheckWhisperGranularAvailabilityAndLaunchFailure),
         ("Phase 10.1 VoiceSessionService runtime config defers during active recording, validates paths, and mic test never calls Whisper/Gemini", CheckRuntimeConfigDeferralAndLocalMicTest),
         ("Phase 10.1 VoiceHudStateMachine & CalradiaAIVoiceHud.xml enforce truthful recording timer, error badge, auto-hide, and zero input capture", CheckVoiceHudLifecycleAndXml),
-        ("Phase 10.1 ModuleLoadNotifier emits v0.4.0.0 notification once safely, and SubModule.xml declares v0.4.0.0 + optional MCM", CheckModuleIdentityAndSingleNotification),
+        ("Phase 10.1 ModuleLoadNotifier emits v0.5.0.0 notification once safely, and SubModule.xml declares v0.5.0.0 + optional MCM", CheckModuleIdentityAndSingleNotification),
         ("Phase 10.1 AdvisorOverlayConfig v2 atomic persistence, v1 migration, unknown-field preservation, secret stripping, and missing-MCM fallback", CheckConfigPersistenceAndOptionalMcm)
     ];
 
@@ -296,8 +296,8 @@ internal static class Phase10StabilizationTests
 
     private static void CheckModuleIdentityAndSingleNotification()
     {
-        Require(ModIdentity.Version == "0.4.0.0" && ModIdentity.VersionTag == "v0.4.0.0",
-            "Mod sürüm kimliği 0.4.0.0 olmalıdır.");
+        Require(ModIdentity.Version == "0.5.0.0" && ModIdentity.VersionTag == "v0.5.0.0",
+            "Mod sürüm kimliği 0.5.0.0 olmalıdır.");
         Require(ModIdentity.DisplayName == "CalradiaAI — Sefer Danışmanı",
             "Mod görünen adı güncellenmemiş.");
 
@@ -306,8 +306,8 @@ internal static class Phase10StabilizationTests
         var emitted = new List<string>();
         Require(notifier.TryNotifyOnce(emitted.Add), "İlk bildirim başarısız.");
         Require(!notifier.TryNotifyOnce(emitted.Add), "İkinci bildirim tekrar edilmemeliydi.");
-        Require(emitted.Count == 1 && emitted[0].Contains("v0.4.0.0", StringComparison.Ordinal),
-            "Bildirim tam 1 kez ve v0.4.0.0 içerecek şekilde gönderilmeliydi.");
+        Require(emitted.Count == 1 && emitted[0].Contains("v0.5.0.0", StringComparison.Ordinal),
+            "Bildirim tam 1 kez ve v0.5.0.0 içerecek şekilde gönderilmeliydi.");
 
         // Safe when display sink throws
         var throwingNotifier = new ModuleLoadNotifier();
@@ -325,8 +325,8 @@ internal static class Phase10StabilizationTests
             "SubModule.xml Name değeri yanlış.");
         Require(moduleEl.Element("Id")?.Attribute("value")?.Value == "CalradiaAI.GameBridge",
             "SubModule.xml Id sabit kalmalıdır.");
-        Require(moduleEl.Element("Version")?.Attribute("value")?.Value == "v0.4.0.0",
-            "SubModule.xml Version v0.4.0.0 olmalıdır.");
+        Require(moduleEl.Element("Version")?.Attribute("value")?.Value == "v0.5.0.0",
+            "SubModule.xml Version v0.5.0.0 olmalıdır.");
 
         var deps = moduleEl.Element("DependedModules")?.Elements("DependedModule").ToList() ?? [];
         var nativeDep = deps.FirstOrDefault(e => e.Attribute("Id")?.Value == "Native");

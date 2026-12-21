@@ -231,7 +231,11 @@ namespace CalradiaAI.GameBridge
             try
             {
                 var uiConfig = AdvisorOverlayConfig.LoadOrDefault(logger: _logger);
-                _overlayController = new AdvisorOverlayController(uiConfig, new CompanionAdvisorClient(), _logger);
+                _overlayController = new AdvisorOverlayController(
+                    uiConfig,
+                    new CompanionAdvisorClient(),
+                    _logger,
+                    onRequestImmediateSnapshotRefresh: () => _activeBehavior?.RequestImmediateRefresh());
                 _logger?.Info(
                     "Yerel oyun içi danışman arayüzü hazırlandı. Panel=" + uiConfig.FormatShortcutLabel() +
                     " | Bas-Konuş=" + uiConfig.FormatPushToTalkShortcutLabel());

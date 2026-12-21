@@ -18,6 +18,9 @@
     <Compile Include="..\CalradiaAI.GameBridge\PartyRosterCollector.cs" Link="PartyRosterCollector.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\PrisonerRosterCollector.cs" Link="PrisonerRosterCollector.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\WorldContextCollector.cs" Link="WorldContextCollector.cs" />
+    <Compile Include="..\CalradiaAI.GameBridge\PartyUpgradeCollector.cs" Link="PartyUpgradeCollector.cs" />
+    <Compile Include="..\CalradiaAI.GameBridge\PrisonerRecruitmentCollector.cs" Link="PrisonerRecruitmentCollector.cs" />
+    <Compile Include="..\CalradiaAI.GameBridge\BattleSnapshotCollector.cs" Link="BattleSnapshotCollector.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\CampaignSnapshotFactory.cs" Link="CampaignSnapshotFactory.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\SnapshotJsonSerializer.cs" Link="SnapshotJsonSerializer.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\SnapshotTransport.cs" Link="SnapshotTransport.cs" />

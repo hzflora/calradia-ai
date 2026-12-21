@@ -84,9 +84,17 @@ namespace CalradiaAI.GameBridge
                 var isCancelled = string.Equals(e.Stage, "Cancelled", StringComparison.OrdinalIgnoreCase);
                 var isPending = !isCompleted && !isFailed && !isCancelled;
 
-                // 1. User message bubble (or active voice capture placeholder before transcript arrives)
-                if (!string.IsNullOrWhiteSpace(e.UserQuestion))
+                // 1. User message bubble (preserving raw transcript verbatim and displaying normalized interpretation separately)
+                var rawDisplay = !string.IsNullOrWhiteSpace(e.RawTranscript) ? e.RawTranscript : e.UserQuestion;
+                if (!string.IsNullOrWhiteSpace(rawDisplay))
                 {
+                    var body = InGameMarkdownFormatter.FormatUserQuestion(rawDisplay);
+                    if (!string.IsNullOrWhiteSpace(e.NormalizedInterpretation) &&
+                        !string.Equals(e.NormalizedInterpretation.Trim(), rawDisplay.Trim(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        body += "\nCalradiaAI'nin anladığı: " + InGameMarkdownFormatter.FormatUserQuestion(e.NormalizedInterpretation);
+                    }
+
                     messages.Add(new AdvisorChatMessageModel(
                         key: id + ":user",
                         isUserMessage: true,
@@ -95,7 +103,7 @@ namespace CalradiaAI.GameBridge
                         senderLabel: "Sen",
                         badgeText: sourceLabel,
                         timingText: string.Empty,
-                        bodyText: InGameMarkdownFormatter.FormatUserQuestion(e.UserQuestion)));
+                        bodyText: body));
                 }
                 else if (isPending)
                 {
@@ -168,6 +176,21 @@ namespace CalradiaAI.GameBridge
                         timingText: string.Empty,
                         bodyText: "İşlem iptal edildi."));
                 }
+                else if (string.Equals(e.Stage, "AwaitingConfirmation", StringComparison.OrdinalIgnoreCase))
+                {
+                    var prompt = string.IsNullOrWhiteSpace(e.ConfirmationPromptTr)
+                        ? e.StatusLabelTr
+                        : e.ConfirmationPromptTr;
+                    messages.Add(new AdvisorChatMessageModel(
+                        key: id + ":assistant",
+                        isUserMessage: false,
+                        isPending: true,
+                        isError: false,
+                        senderLabel: "Danışman",
+                        badgeText: "Onay bekleniyor",
+                        timingText: string.Empty,
+                        bodyText: InGameMarkdownFormatter.FormatForOverlay(prompt)));
+                }
                 else if (!string.IsNullOrWhiteSpace(e.UserQuestion))
                 {
                     // Question already shown above; show ONE clean restrained status line on the assistant bubble.
@@ -193,6 +216,7 @@ namespace CalradiaAI.GameBridge
             if (string.Equals(stage, "Recording", StringComparison.OrdinalIgnoreCase)) return "Dinleniyor";
             if (string.Equals(stage, "ProcessingAudio", StringComparison.OrdinalIgnoreCase)) return "Ses işleniyor";
             if (string.Equals(stage, "Transcribing", StringComparison.OrdinalIgnoreCase)) return "Metne dönüştürülüyor";
+            if (string.Equals(stage, "AwaitingConfirmation", StringComparison.OrdinalIgnoreCase)) return "Onay bekleniyor";
             if (string.Equals(stage, "Thinking", StringComparison.OrdinalIgnoreCase)) return "Danışman düşünüyor";
             if (string.Equals(stage, "Speaking", StringComparison.OrdinalIgnoreCase)) return "Yanıt seslendiriliyor";
             if (string.Equals(stage, "Completed", StringComparison.OrdinalIgnoreCase)) return "Yanıt hazır";
@@ -222,6 +246,7 @@ namespace CalradiaAI.GameBridge
             if (string.Equals(stage, "Recording", StringComparison.OrdinalIgnoreCase)) return "Kayıt";
             if (string.Equals(stage, "AudioValidation", StringComparison.OrdinalIgnoreCase)) return "Ses";
             if (string.Equals(stage, "Whisper", StringComparison.OrdinalIgnoreCase)) return "Whisper";
+            if (string.Equals(stage, "SpeechRecovery", StringComparison.OrdinalIgnoreCase)) return "Konuşma Anlama";
             if (string.Equals(stage, "Advisor", StringComparison.OrdinalIgnoreCase)) return "Danışman";
             if (string.Equals(stage, "Piper", StringComparison.OrdinalIgnoreCase)) return "Piper";
             return stage;

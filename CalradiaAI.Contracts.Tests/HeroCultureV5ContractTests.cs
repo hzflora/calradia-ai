@@ -82,9 +82,9 @@ internal static class HeroCultureV5ContractTests
 
     private static void TestOlderVersionsUnchangedAndRejectRuntimeCulture()
     {
-        Require(SnapshotConstants.LatestSchemaVersion == 7, "LatestSchemaVersion must be 7.");
-        Require(SnapshotConstants.SupportedSchemaVersions.SequenceEqual(new[] { 1, 2, 3, 4, 5, 6, 7 }),
-            "SupportedSchemaVersions must be [1, 2, 3, 4, 5, 6, 7].");
+        Require(SnapshotConstants.LatestSchemaVersion == 8, "LatestSchemaVersion must be 8.");
+        Require(SnapshotConstants.SupportedSchemaVersions.SequenceEqual(new[] { 1, 2, 3, 4, 5, 6, 7, 8 }),
+            "SupportedSchemaVersions must be [1, 2, 3, 4, 5, 6, 7, 8].");
 
         var v4 = new CampaignSnapshot
         {

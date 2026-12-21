@@ -64,6 +64,7 @@ namespace CalradiaAI.GameBridge
         public const float MaxDrawerHeight = 860f;
         public const float NonTimelineVerticalChromeHeight = 310f;
         public const float PrivacyDisclosureExpandedExtraHeight = 90f;
+        public const float VoiceConfirmationBannerExtraHeight = 68f;
 
         private readonly float _durationSeconds;
         private AdvisorDrawerPhase _phase;
@@ -181,7 +182,8 @@ namespace CalradiaAI.GameBridge
         public static DrawerDimensions ComputeResponsiveDimensions(
             float virtualViewportWidth,
             float virtualViewportHeight,
-            bool isPrivacyDisclosureExpanded = false)
+            bool isPrivacyDisclosureExpanded = false,
+            bool hasPendingVoiceConfirmation = false)
         {
             var vw = virtualViewportWidth > 320f ? virtualViewportWidth : 1920f;
             var vh = virtualViewportHeight > 240f ? virtualViewportHeight : 1080f;
@@ -195,8 +197,10 @@ namespace CalradiaAI.GameBridge
             var height = Clamp(vh * 0.78f, MinDrawerHeight, MaxDrawerHeight);
             height = Math.Min(height, Math.Max(480f, vh - 80f));
 
-            var chrome = NonTimelineVerticalChromeHeight + (isPrivacyDisclosureExpanded ? PrivacyDisclosureExpandedExtraHeight : 0f);
-            var timelineHeight = Math.Max(220f, height - chrome);
+            var chrome = NonTimelineVerticalChromeHeight +
+                         (isPrivacyDisclosureExpanded ? PrivacyDisclosureExpandedExtraHeight : 0f) +
+                         (hasPendingVoiceConfirmation ? VoiceConfirmationBannerExtraHeight : 0f);
+            var timelineHeight = Math.Max(200f, height - chrome);
 
             return new DrawerDimensions
             {

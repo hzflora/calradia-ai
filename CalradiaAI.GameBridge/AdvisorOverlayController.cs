@@ -33,6 +33,7 @@ namespace CalradiaAI.GameBridge
 
         private readonly ICompanionAdvisorClient _client;
         private readonly GameBridgeLogger _logger;
+        private readonly Action _onRequestImmediateSnapshotRefresh;
         private readonly AdvisorOverlayStateMachine _state;
         private readonly VoiceHudController _voiceHud;
         private readonly FloatingAdvisorButtonController _floatingButton;
@@ -48,6 +49,7 @@ namespace CalradiaAI.GameBridge
         private float _lastAppliedViewportWidth;
         private float _lastAppliedViewportHeight;
         private bool _lastAppliedPrivacyExpanded;
+        private bool _lastAppliedVoiceConfirmationVisible;
         private string _pendingCloseReason;
 
         private AdvisorOverlayConfig _config;
@@ -70,6 +72,7 @@ namespace CalradiaAI.GameBridge
         private CancellationTokenSource _voicePollCts;
         private string _activeVoiceSessionId;
         private string _lastCompletedVoiceToastSessionId;
+        private string _lastConfirmationToastSessionId;
         private long _lastRequestedHistoryVersion;
         private bool _voiceStartInFlight;
         private bool _voiceStopPending;
@@ -85,11 +88,13 @@ namespace CalradiaAI.GameBridge
         public AdvisorOverlayController(
             AdvisorOverlayConfig config,
             ICompanionAdvisorClient client,
-            GameBridgeLogger logger)
+            GameBridgeLogger logger,
+            Action onRequestImmediateSnapshotRefresh = null)
         {
             _config = config ?? new AdvisorOverlayConfig();
             _client = client ?? new CompanionAdvisorClient();
             _logger = logger;
+            _onRequestImmediateSnapshotRefresh = onRequestImmediateSnapshotRefresh;
             _state = new AdvisorOverlayStateMachine(_config);
             _voiceHud = new VoiceHudController(logger);
             _drawerAnimator = new AdvisorDrawerAnimator();
@@ -103,6 +108,7 @@ namespace CalradiaAI.GameBridge
             _ptt = new PushToTalkStateMachine(_config.MaxRecordingSeconds);
             _activeVoiceSessionId = string.Empty;
             _lastCompletedVoiceToastSessionId = string.Empty;
+            _lastConfirmationToastSessionId = string.Empty;
             _lastRequestedHistoryVersion = -1;
         }
 
@@ -754,6 +760,7 @@ namespace CalradiaAI.GameBridge
         private void StopPushToTalkRecording(DateTimeOffset utcNow)
         {
             _logger?.Info("[Interaction:" + _activeVoiceSessionId + "] PTT tuşu bırakıldı; kayıt durduruluyor.");
+            _onRequestImmediateSnapshotRefresh?.Invoke();
             _state.MarkVoiceStopping();
             _viewModel?.SyncAllProperties();
             _voiceHud.ShowProcessing("Kayıt durduruluyor", utcNow, autoExpire: false);
@@ -858,6 +865,7 @@ namespace CalradiaAI.GameBridge
                                 ClearVoicePollReference(pollCts);
                             }
 
+                            UpdateResponsiveDrawerDimensionsIfNeeded();
                             _viewModel?.SyncAllProperties();
                         });
 
@@ -916,6 +924,27 @@ namespace CalradiaAI.GameBridge
             if (string.Equals(status.State, "Cancelled", StringComparison.OrdinalIgnoreCase))
             {
                 _voiceHud.Hide();
+                return;
+            }
+
+            if (string.Equals(status.State, "AwaitingConfirmation", StringComparison.OrdinalIgnoreCase))
+            {
+                if (IsOpen)
+                {
+                    _voiceHud.Hide();
+                }
+                else
+                {
+                    _voiceHud.ShowProcessing("Onay bekleniyor (F10)", now, autoExpire: false);
+                    if (!string.Equals(_lastConfirmationToastSessionId, status.SessionId, StringComparison.Ordinal))
+                    {
+                        _lastConfirmationToastSessionId = status.SessionId;
+                        var prompt = string.IsNullOrWhiteSpace(status.ConfirmationPromptTr)
+                            ? "CalradiaAI: Söylediğini doğrula (F10)."
+                            : "CalradiaAI: " + status.ConfirmationPromptTr + " (F10)";
+                        TryDisplayBannerlordToast(prompt, isError: false);
+                    }
+                }
                 return;
             }
 
@@ -1122,6 +1151,8 @@ namespace CalradiaAI.GameBridge
 
             try
             {
+                _onRequestImmediateSnapshotRefresh?.Invoke();
+
                 _viewModel = new AdvisorOverlayViewModel(
                     _state,
                     onSend: HandleSendRequested,
@@ -1130,7 +1161,9 @@ namespace CalradiaAI.GameBridge
                     onRefreshStatus: HandleRefreshStatusRequested,
                     onClearHistory: HandleClearHistoryRequested,
                     onOpenSettings: OpenSettingsOverlay,
-                    onPrivacyDisclosureToggled: () => UpdateResponsiveDrawerDimensionsIfNeeded(force: true));
+                    onPrivacyDisclosureToggled: () => UpdateResponsiveDrawerDimensionsIfNeeded(force: true),
+                    onConfirmVoice: HandleConfirmVoiceRequested,
+                    onRejectVoice: HandleRejectVoiceRequested);
 
                 _layer = new GauntletLayer(LayerName, LayerLocalOrder, false);
                 _movieIdentifier = _layer.LoadMovie(MovieName, _viewModel);
@@ -1220,11 +1253,13 @@ namespace CalradiaAI.GameBridge
                 var virtualW = root.SuggestedWidth > 100f ? root.SuggestedWidth : (1920f * invScale > 320f ? 1920f : 1920f);
                 var virtualH = root.SuggestedHeight > 100f ? root.SuggestedHeight : 1080f;
                 var privacyExpanded = _state.IsPrivacyDisclosureExpanded;
+                var voiceConfirmVisible = _state.HasPendingVoiceConfirmation;
 
                 if (!force &&
                     Math.Abs(virtualW - _lastAppliedViewportWidth) < 4f &&
                     Math.Abs(virtualH - _lastAppliedViewportHeight) < 4f &&
-                    privacyExpanded == _lastAppliedPrivacyExpanded)
+                    privacyExpanded == _lastAppliedPrivacyExpanded &&
+                    voiceConfirmVisible == _lastAppliedVoiceConfirmationVisible)
                 {
                     return;
                 }
@@ -1232,7 +1267,12 @@ namespace CalradiaAI.GameBridge
                 _lastAppliedViewportWidth = virtualW;
                 _lastAppliedViewportHeight = virtualH;
                 _lastAppliedPrivacyExpanded = privacyExpanded;
-                _drawerDimensions = AdvisorDrawerAnimator.ComputeResponsiveDimensions(virtualW, virtualH, privacyExpanded);
+                _lastAppliedVoiceConfirmationVisible = voiceConfirmVisible;
+                _drawerDimensions = AdvisorDrawerAnimator.ComputeResponsiveDimensions(
+                    virtualW,
+                    virtualH,
+                    privacyExpanded,
+                    voiceConfirmVisible);
 
                 var drawerPanel = root.FindChild("DrawerPanel", true);
                 if (drawerPanel != null)
@@ -1497,6 +1537,8 @@ namespace CalradiaAI.GameBridge
                 return;
             }
 
+            _onRequestImmediateSnapshotRefresh?.Invoke();
+
             var inputUnicode = UnicodeIntegrityDiagnostics.Inspect(question);
             if (inputUnicode.HasSuspectedCorruption)
             {
@@ -1579,7 +1621,69 @@ namespace CalradiaAI.GameBridge
             CancelActiveVoice(sendBackendCancel: true, waitBriefly: false);
             CancelActiveRequest();
             _state.MarkCancelled();
+            UpdateResponsiveDrawerDimensionsIfNeeded();
             _viewModel?.SyncAllProperties();
+        }
+
+        private void HandleConfirmVoiceRequested()
+        {
+            if (_disposed || !_state.HasPendingVoiceConfirmation)
+            {
+                return;
+            }
+
+            var sessionId = _state.PendingVoiceConfirmationSessionId;
+            _logger?.Info("[Interaction:" + sessionId + "] Kullanıcı sesli yorumlamayı onayladı.");
+            _onRequestImmediateSnapshotRefresh?.Invoke();
+
+            Task.Run(async () =>
+            {
+                var res = await _client.ConfirmVoiceInterpretationAsync(sessionId, CancellationToken.None).ConfigureAwait(false);
+                EnqueueMainThread(() =>
+                {
+                    TriggerHistorySyncIfNewer(res.HistoryVersion, force: true);
+                    if (res.BackendReachable && res.Accepted)
+                    {
+                        _activeVoiceSessionId = res.SessionId ?? sessionId ?? string.Empty;
+                        EnsureVoiceStatusPollingRunning();
+                    }
+                    else
+                    {
+                        var err = !res.BackendReachable
+                            ? "Web bağlantısı yok"
+                            : (string.IsNullOrWhiteSpace(res.ErrorMessageTr) ? res.StatusLabelTr : res.ErrorMessageTr);
+                        _voiceHud.ShowError(err, DateTimeOffset.UtcNow);
+                    }
+
+                    UpdateResponsiveDrawerDimensionsIfNeeded(force: true);
+                    _viewModel?.SyncAllProperties();
+                });
+            });
+        }
+
+        private void HandleRejectVoiceRequested()
+        {
+            if (_disposed || !_state.HasPendingVoiceConfirmation)
+            {
+                return;
+            }
+
+            var sessionId = _state.PendingVoiceConfirmationSessionId;
+            _logger?.Info("[Interaction:" + sessionId + "] Kullanıcı sesli yorumlamayı reddetti.");
+
+            Task.Run(async () =>
+            {
+                var res = await _client.RejectVoiceInterpretationAsync(sessionId, CancellationToken.None).ConfigureAwait(false);
+                EnqueueMainThread(() =>
+                {
+                    _voiceHud.Hide();
+                    _activeVoiceSessionId = string.Empty;
+                    _state.ClearPendingVoiceConfirmation();
+                    TriggerHistorySyncIfNewer(res.HistoryVersion, force: true);
+                    UpdateResponsiveDrawerDimensionsIfNeeded(force: true);
+                    _viewModel?.SyncAllProperties();
+                });
+            });
         }
 
         private void HandleClearHistoryRequested()

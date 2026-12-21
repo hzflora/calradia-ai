@@ -114,6 +114,11 @@ namespace CalradiaAI.GameBridge
         public string ResolutionSummaryTr { get; }
         public string ModelLabelTr { get; }
         public bool UsedFallback { get; }
+        public string RawTranscript { get; }
+        public string NormalizedInterpretation { get; }
+        public string DetectedIntent { get; }
+        public bool ConfirmationRequired { get; }
+        public string ConfirmationPromptTr { get; }
 
         public CompanionConversationEntry(
             string interactionId,
@@ -129,7 +134,12 @@ namespace CalradiaAI.GameBridge
             long elapsedMilliseconds,
             string resolutionSummaryTr = "",
             string modelLabelTr = "",
-            bool usedFallback = false)
+            bool usedFallback = false,
+            string rawTranscript = "",
+            string normalizedInterpretation = "",
+            string detectedIntent = "",
+            bool confirmationRequired = false,
+            string confirmationPromptTr = "")
         {
             InteractionId = interactionId ?? string.Empty;
             Source = string.IsNullOrWhiteSpace(source) ? "Yazılı" : source;
@@ -145,6 +155,11 @@ namespace CalradiaAI.GameBridge
             ResolutionSummaryTr = resolutionSummaryTr ?? string.Empty;
             ModelLabelTr = modelLabelTr ?? string.Empty;
             UsedFallback = usedFallback;
+            RawTranscript = rawTranscript ?? string.Empty;
+            NormalizedInterpretation = normalizedInterpretation ?? string.Empty;
+            DetectedIntent = detectedIntent ?? string.Empty;
+            ConfirmationRequired = confirmationRequired;
+            ConfirmationPromptTr = confirmationPromptTr ?? string.Empty;
         }
     }
 
@@ -205,6 +220,10 @@ namespace CalradiaAI.GameBridge
         public string PrivacyNoticeTr { get; }
         public long HistoryVersion { get; }
         public string ErrorStage { get; }
+        public string NormalizedInterpretation { get; }
+        public bool ConfirmationRequired { get; }
+        public string ConfirmationPromptTr { get; }
+        public string PendingConfirmationSessionId { get; }
 
         public CompanionVoiceStatusResult(
             bool backendReachable,
@@ -244,7 +263,11 @@ namespace CalradiaAI.GameBridge
             string piperVoicePath = "",
             bool piperVoiceExists = false,
             long historyVersion = 0,
-            string errorStage = "")
+            string errorStage = "",
+            string normalizedInterpretation = "",
+            bool confirmationRequired = false,
+            string confirmationPromptTr = "",
+            string pendingConfirmationSessionId = "")
         {
             BackendReachable = backendReachable;
             State = state ?? "Idle";
@@ -290,6 +313,10 @@ namespace CalradiaAI.GameBridge
             PrivacyNoticeTr = privacyNoticeTr ?? CompanionAdvisorClient.DefaultPrivacyNoticeTr;
             HistoryVersion = historyVersion;
             ErrorStage = errorStage ?? string.Empty;
+            NormalizedInterpretation = normalizedInterpretation ?? string.Empty;
+            ConfirmationRequired = confirmationRequired;
+            ConfirmationPromptTr = confirmationPromptTr ?? string.Empty;
+            PendingConfirmationSessionId = pendingConfirmationSessionId ?? string.Empty;
         }
     }
 
@@ -387,6 +414,8 @@ namespace CalradiaAI.GameBridge
             CancellationToken cancellationToken);
         Task<CompanionVoiceActionResult> StopVoiceRecordingAsync(string sessionId, CancellationToken cancellationToken);
         Task<CompanionVoiceActionResult> StopVoicePlaybackAsync(CancellationToken cancellationToken);
+        Task<CompanionVoiceActionResult> ConfirmVoiceInterpretationAsync(string sessionId, CancellationToken cancellationToken);
+        Task<CompanionVoiceActionResult> RejectVoiceInterpretationAsync(string sessionId, CancellationToken cancellationToken);
         Task<CompanionVoiceActionResult> CancelVoiceAsync(CancellationToken cancellationToken);
         Task<CompanionVoiceConfigApplyResult> ApplyVoiceConfigAsync(
             AdvisorOverlayConfig config,
@@ -639,7 +668,12 @@ namespace CalradiaAI.GameBridge
                                 elapsedMilliseconds: GetLong(f, "elapsedMilliseconds", 0),
                                 resolutionSummaryTr: GetString(f, "resolutionSummaryTr", string.Empty),
                                 modelLabelTr: GetString(f, "modelLabelTr", string.Empty),
-                                usedFallback: GetBool(f, "usedFallback", false));
+                                usedFallback: GetBool(f, "usedFallback", false),
+                                rawTranscript: GetString(f, "rawTranscript", string.Empty),
+                                normalizedInterpretation: GetString(f, "normalizedInterpretation", string.Empty),
+                                detectedIntent: GetString(f, "detectedIntent", string.Empty),
+                                confirmationRequired: GetBool(f, "confirmationRequired", false),
+                                confirmationPromptTr: GetString(f, "confirmationPromptTr", string.Empty));
                         }
 
                         return new CompanionConversationHistoryResult(true, version, entries);
@@ -777,7 +811,11 @@ namespace CalradiaAI.GameBridge
                             piperVoicePath: GetString(fields, "piperVoicePath", string.Empty),
                             piperVoiceExists: GetBool(fields, "piperVoiceExists", false),
                             historyVersion: GetLong(fields, "historyVersion", 0),
-                            errorStage: GetString(fields, "errorStage", string.Empty));
+                            errorStage: GetString(fields, "errorStage", string.Empty),
+                            normalizedInterpretation: GetString(fields, "normalizedInterpretation", string.Empty),
+                            confirmationRequired: GetBool(fields, "confirmationRequired", false),
+                            confirmationPromptTr: GetString(fields, "confirmationPromptTr", string.Empty),
+                            pendingConfirmationSessionId: GetString(fields, "pendingConfirmationSessionId", string.Empty));
                     }
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -812,6 +850,18 @@ namespace CalradiaAI.GameBridge
         public async Task<CompanionVoiceActionResult> StopVoicePlaybackAsync(CancellationToken cancellationToken)
         {
             return await SendVoiceActionAsync("/api/voice/stop-playback", "{}", cancellationToken).ConfigureAwait(false);
+        }
+
+        public async Task<CompanionVoiceActionResult> ConfirmVoiceInterpretationAsync(string sessionId, CancellationToken cancellationToken)
+        {
+            var payload = BuildVoiceStopJson(sessionId);
+            return await SendVoiceActionAsync("/api/voice/confirm", payload, cancellationToken).ConfigureAwait(false);
+        }
+
+        public async Task<CompanionVoiceActionResult> RejectVoiceInterpretationAsync(string sessionId, CancellationToken cancellationToken)
+        {
+            var payload = BuildVoiceStopJson(sessionId);
+            return await SendVoiceActionAsync("/api/voice/reject", payload, cancellationToken).ConfigureAwait(false);
         }
 
         public async Task<CompanionVoiceActionResult> CancelVoiceAsync(CancellationToken cancellationToken)

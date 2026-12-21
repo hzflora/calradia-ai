@@ -20,7 +20,7 @@ internal static class KingdomV7ContractTests
 
     private static void TestV7ValidRoundTrip()
     {
-        Require(SnapshotConstants.LatestSchemaVersion == 7, "LatestSchemaVersion must be 7.");
+        Require(SnapshotConstants.LatestSchemaVersion == 8, "LatestSchemaVersion must be 8.");
         Require(SnapshotConstants.MaxV7PayloadBytes == 768 * 1024, "MaxV7PayloadBytes must be 768 KiB.");
         Require(SnapshotConstants.GetMaxPayloadBytesForVersion(SnapshotConstants.SchemaVersionV7) == SnapshotConstants.MaxV7PayloadBytes,
             "V7 payload cap mismatch.");

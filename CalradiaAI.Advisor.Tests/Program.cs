@@ -21,6 +21,7 @@ var tests = new (string Name, Action Run)[]
 }
 .Concat(DualModelRoutingTests.GetTests())
 .Concat(KingdomRoutingAndContextTests.GetTests())
+.Concat(V050RoutingAndLatencyTests.GetTests())
 .ToArray();
 
 foreach (var test in tests)

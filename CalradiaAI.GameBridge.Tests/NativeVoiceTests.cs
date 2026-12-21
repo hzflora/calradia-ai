@@ -236,8 +236,8 @@ internal static class NativeVoiceTests
             var start = harness.Service.StartRecording();
             harness.Service.StopRecordingAsync(start.SessionId).GetAwaiter().GetResult();
             Require(enteredGemini.Wait(TimeSpan.FromSeconds(3)), "Gemini aşamasına girilmedi.");
-            Require(harness.Service.GetStatus().StatusLabelTr == "Gemini yanıtı hazırlanıyor",
-                "Gemini durum etiketi yanlış.");
+            Require(harness.Service.GetStatus().StatusLabelTr == VoiceSessionService.LabelThinking,
+                "Danışman düşünme durum etiketi yanlış.");
 
             var cancel = harness.Service.CancelAsync().GetAwaiter().GetResult();
             Require(cancel.State == "Cancelled" && cancel.StatusLabelTr == "İptal edildi",
