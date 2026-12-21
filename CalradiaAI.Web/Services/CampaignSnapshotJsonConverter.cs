@@ -90,14 +90,14 @@ public sealed class CampaignSnapshotJsonConverter : JsonConverter<CampaignSnapsh
             }
             else
             {
-                WriteWorldContext(writer, value.WorldContext);
+                WriteWorldContext(writer, value.WorldContext, includeKingdoms: value.SchemaVersion >= SnapshotConstants.SchemaVersionV7);
             }
         }
 
         writer.WriteEndObject();
     }
 
-    private static void WriteWorldContext(Utf8JsonWriter writer, WorldContextSnapshot world)
+    private static void WriteWorldContext(Utf8JsonWriter writer, WorldContextSnapshot world, bool includeKingdoms)
     {
         writer.WriteStartObject();
         writer.WriteString("captureStatus", WorldContextCaptureStatuses.ToWireString(world.CaptureStatus));
@@ -192,7 +192,138 @@ public sealed class CampaignSnapshotJsonConverter : JsonConverter<CampaignSnapsh
             writer.WriteEndArray();
         }
 
+        if (includeKingdoms)
+        {
+            WriteNullableString(writer, "playerKingdomId", world.PlayerKingdomId);
+            WriteNullableString(writer, "playerKingdomName", world.PlayerKingdomName);
+            WriteNullableBool(writer, "isPlayerMercenary", world.IsPlayerMercenary);
+            WriteNullableBool(writer, "isPlayerKingdomRuler", world.IsPlayerKingdomRuler);
+            WriteNullableFloat(writer, "playerClanStrength", world.PlayerClanStrength);
+            WriteNullableString(
+                writer,
+                "kingdomCaptureStatus",
+                world.KingdomCaptureStatus.HasValue
+                    ? WorldContextCaptureStatuses.ToWireString(world.KingdomCaptureStatus.Value)
+                    : null);
+
+            writer.WritePropertyName("kingdoms");
+            if (world.Kingdoms is null)
+            {
+                writer.WriteNullValue();
+            }
+            else
+            {
+                writer.WriteStartArray();
+                for (var i = 0; i < world.Kingdoms.Count; i++)
+                {
+                    var k = world.Kingdoms[i];
+                    if (k is null)
+                    {
+                        writer.WriteNullValue();
+                        continue;
+                    }
+
+                    writer.WriteStartObject();
+                    writer.WriteString("kingdomId", k.KingdomId);
+                    writer.WriteString("name", k.Name);
+                    WriteNullableString(writer, "informalName", k.InformalName);
+                    WriteNullableString(writer, "cultureId", k.CultureId);
+                    WriteNullableString(writer, "leaderName", k.LeaderName);
+                    WriteNullableString(writer, "rulingClanName", k.RulingClanName);
+                    writer.WriteBoolean("isEliminated", k.IsEliminated);
+                    writer.WriteBoolean("isPlayerKingdom", k.IsPlayerKingdom);
+                    WriteNullableFloat(writer, "currentTotalStrength", k.CurrentTotalStrength);
+                    WriteNullableInt(writer, "clanCount", k.ClanCount);
+                    WriteNullableInt(writer, "activeLordPartyCount", k.ActiveLordPartyCount);
+                    WriteNullableInt(writer, "activeLordPartyTroopCount", k.ActiveLordPartyTroopCount);
+                    WriteNullableInt(writer, "activeArmyCount", k.ActiveArmyCount);
+                    WriteNullableInt(writer, "activeArmyTotalTroopCount", k.ActiveArmyTotalTroopCount);
+                    WriteNullableInt(writer, "activeArmyTotalHealthyCount", k.ActiveArmyTotalHealthyCount);
+                    WriteNullableFloat(writer, "activeArmyTotalStrength", k.ActiveArmyTotalStrength);
+
+                    writer.WritePropertyName("armies");
+                    if (k.Armies is null)
+                    {
+                        writer.WriteNullValue();
+                    }
+                    else
+                    {
+                        writer.WriteStartArray();
+                        for (var a = 0; a < k.Armies.Count; a++)
+                        {
+                            var army = k.Armies[a];
+                            if (army is null)
+                            {
+                                writer.WriteNullValue();
+                                continue;
+                            }
+
+                            writer.WriteStartObject();
+                            WriteNullableString(writer, "armyName", army.ArmyName);
+                            WriteNullableString(writer, "leaderName", army.LeaderName);
+                            writer.WriteNumber("partyCount", army.PartyCount);
+                            writer.WriteNumber("totalManCount", army.TotalManCount);
+                            writer.WriteNumber("totalHealthyMembers", army.TotalHealthyMembers);
+                            WriteNullableFloat(writer, "totalStrength", army.TotalStrength);
+                            WriteNullableFloat(writer, "cohesion", army.Cohesion);
+                            WriteNullableString(writer, "targetName", army.TargetName);
+                            writer.WriteEndObject();
+                        }
+                        writer.WriteEndArray();
+                    }
+
+                    WriteNullableInt(writer, "townCount", k.TownCount);
+                    WriteNullableInt(writer, "castleCount", k.CastleCount);
+                    WriteStringArray(writer, "settlementNamesSample", k.SettlementNamesSample);
+                    WriteStringArray(writer, "atWarWithKingdomIds", k.AtWarWithKingdomIds);
+                    WriteStringArray(writer, "atWarWithKingdomNames", k.AtWarWithKingdomNames);
+                    WriteNullableInt(writer, "atWarWithMinorFactionCount", k.AtWarWithMinorFactionCount);
+                    WriteStringArray(writer, "alliedKingdomIds", k.AlliedKingdomIds);
+                    WriteStringArray(writer, "alliedKingdomNames", k.AlliedKingdomNames);
+                    WriteNullableBool(writer, "isAtWarWithPlayer", k.IsAtWarWithPlayer);
+                    WriteNullableBool(writer, "isAlliedWithPlayer", k.IsAlliedWithPlayer);
+
+                    writer.WritePropertyName("playerStance");
+                    if (k.PlayerStance is null)
+                    {
+                        writer.WriteNullValue();
+                    }
+                    else
+                    {
+                        writer.WriteStartObject();
+                        WriteNullableInt(writer, "playerSideCasualties", k.PlayerStance.PlayerSideCasualties);
+                        WriteNullableInt(writer, "targetSideCasualties", k.PlayerStance.TargetSideCasualties);
+                        WriteNullableInt(writer, "playerSideSuccessfulSieges", k.PlayerStance.PlayerSideSuccessfulSieges);
+                        WriteNullableInt(writer, "targetSideSuccessfulSieges", k.PlayerStance.TargetSideSuccessfulSieges);
+                        WriteNullableInt(writer, "dailyTributePaidByPlayer", k.PlayerStance.DailyTributePaidByPlayer);
+                        writer.WriteEndObject();
+                    }
+
+                    WriteStringArray(writer, "missingFields", k.MissingFields);
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+            }
+        }
+
         writer.WriteEndObject();
+    }
+
+    private static void WriteStringArray(Utf8JsonWriter writer, string propertyName, IReadOnlyList<string>? values)
+    {
+        writer.WritePropertyName(propertyName);
+        if (values is null)
+        {
+            writer.WriteNullValue();
+            return;
+        }
+
+        writer.WriteStartArray();
+        for (var i = 0; i < values.Count; i++)
+        {
+            writer.WriteStringValue(values[i]);
+        }
+        writer.WriteEndArray();
     }
 
     private static void WritePrisonerRoster(Utf8JsonWriter writer, PrisonerRosterSnapshot prisonerRoster, bool includeHeroIdentity, bool includeRuntimeCulture)

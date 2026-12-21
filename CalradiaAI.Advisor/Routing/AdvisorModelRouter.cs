@@ -401,6 +401,7 @@ public sealed class AdvisorModelRouter : IMultiModelAdvisorProvider, IDisposable
         var liveChars = breakdown?.LiveCampaignChars ?? 0;
         var gameDataChars = breakdown?.GameDataChars ?? 0;
         var settleChars = breakdown?.SettlementChars ?? 0;
+        var kingdomChars = breakdown?.KingdomChars ?? 0;
         var questionChars = currentQuestion?.Length ?? 0;
         var totalEstimated = promptResult.SystemPrompt.Length + historyChars + questionChars;
 
@@ -415,7 +416,8 @@ public sealed class AdvisorModelRouter : IMultiModelAdvisorProvider, IDisposable
             CurrentQuestionChars: questionChars,
             TotalEstimatedPromptChars: totalEstimated,
             HistoryTurnCount: history.Count / 2,
-            IsLocalSizeEstimate: true);
+            IsLocalSizeEstimate: true,
+            KingdomChars: kingdomChars);
     }
 
     private async Task<ModelInvocationResult> InvokeWithBudgetAsync(

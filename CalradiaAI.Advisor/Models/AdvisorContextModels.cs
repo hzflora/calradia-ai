@@ -40,7 +40,8 @@ public sealed record AdvisorContextEnvelope(
     IReadOnlyList<AdvisorContextDiagnostic> Diagnostics,
     bool IsTruncated,
     IReadOnlyList<string> TruncationNotes,
-    AdvisorSettlementContext? Settlement = null);
+    AdvisorSettlementContext? Settlement = null,
+    AdvisorKingdomContext? Kingdom = null);
 
 public sealed record AdvisorCampaignContext(
     bool HasActiveCampaign,
@@ -301,3 +302,79 @@ public sealed record AdvisorSettlementContext(
     IReadOnlyList<string> MissingFieldsTr,
     IReadOnlyList<string> AmbiguousCandidateNamesTr,
     string StatusMessageTr);
+
+public sealed record AdvisorKingdomArmySummary(
+    string? ArmyName,
+    string? LeaderName,
+    int PartyCount,
+    int TotalManCount,
+    int TotalHealthyMembers,
+    float? TotalStrength,
+    float? Cohesion,
+    string? TargetName);
+
+public sealed record AdvisorKingdomWarStance(
+    int? PlayerSideCasualties,
+    int? TargetSideCasualties,
+    int? PlayerSideSuccessfulSieges,
+    int? TargetSideSuccessfulSieges,
+    int? DailyTributePaidByPlayer);
+
+public sealed record AdvisorKingdomSummary(
+    string KingdomId,
+    string Name,
+    string? InformalName,
+    string? CultureId,
+    string? LeaderName,
+    string? RulingClanName,
+    bool IsEliminated,
+    bool IsPlayerKingdom,
+    float? CurrentTotalStrength,
+    int? ClanCount,
+    int? ActiveLordPartyCount,
+    int? ActiveLordPartyTroopCount,
+    int? ActiveArmyCount,
+    int? ActiveArmyTotalTroopCount,
+    int? ActiveArmyTotalHealthyCount,
+    float? ActiveArmyTotalStrength,
+    IReadOnlyList<AdvisorKingdomArmySummary> Armies,
+    int? TownCount,
+    int? CastleCount,
+    IReadOnlyList<string> SettlementNamesSample,
+    IReadOnlyList<string> AtWarWithKingdomIds,
+    IReadOnlyList<string> AtWarWithKingdomNames,
+    int? AtWarWithMinorFactionCount,
+    IReadOnlyList<string> AlliedKingdomIds,
+    IReadOnlyList<string> AlliedKingdomNames,
+    bool? IsAtWarWithPlayer,
+    bool? IsAlliedWithPlayer,
+    AdvisorKingdomWarStance? PlayerStance,
+    IReadOnlyList<string> MissingFieldsTr);
+
+public sealed record AdvisorKingdomContext(
+    bool HasKingdomIntent,
+    bool IsStrategicWarDecision,
+    string ResolutionStatus,
+    string? RawTargetExpression,
+    bool IsKingdomDataAvailable,
+    DateTimeOffset? SnapshotCapturedAtUtc,
+    double? SnapshotAgeSeconds,
+    bool IsSnapshotStale,
+    string? PlayerKingdomId,
+    string? PlayerKingdomName,
+    bool? IsPlayerMercenary,
+    bool? IsPlayerKingdomRuler,
+    float? PlayerClanStrength,
+    int? PlayerPartyTroopCount,
+    int? PlayerPartyHealthyCount,
+    float? PlayerPartyStrength,
+    string? AttachedArmyName,
+    int? AttachedArmyTotalManCount,
+    float? AttachedArmyStrength,
+    AdvisorKingdomSummary? PlayerKingdom,
+    AdvisorKingdomSummary? TargetKingdom,
+    IReadOnlyList<AdvisorKingdomSummary> RelevantKingdoms,
+    IReadOnlyList<string> AmbiguousCandidateNamesTr,
+    IReadOnlyList<string> MissingFieldsTr,
+    string StatusMessageTr,
+    string? TransparencySummaryTr = null);

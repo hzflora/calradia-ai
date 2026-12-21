@@ -23,6 +23,74 @@ public static class AdvisorIntentClassifier
         @"(?:/|\\|\bveya\b|\bya da\b|\bvs\.?\b|\bile\b.*\bkarşılaştır|\bve\b.*\bkarşılaştır)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static readonly string[] KingdomWarDecisionPhrases =
+    [
+        "savaş açmalı",
+        "savas acmali",
+        "savaş açayım",
+        "savas acayim",
+        "savaş ilan etmeli",
+        "savas ilan etmeli",
+        "savaşa girersek",
+        "savasa girersek",
+        "savaşa girmeli",
+        "savasa girmeli",
+        "savaşmak mantıklı",
+        "savasmak mantikli",
+        "savaşmak daha mantıklı",
+        "savasmak daha mantikli",
+        "hangi krallıkla savaş",
+        "hangi krallikla savas",
+        "düşmanlarımızla savaşmaya devam",
+        "dusmanlarimizla savasmaya devam",
+        "barış yapmalı",
+        "baris yapmali",
+        "barış imzalamalı",
+        "baris imzalamali",
+        "ateşkes",
+        "ateskes",
+        "ikinci cephe",
+        "yeni cephe",
+        "krallığımızın toplam askeri gücü",
+        "kralligimizin toplam askeri gucu",
+        "krallığımızın askeri gücü",
+        "kralligimizin askeri gucu",
+        "krallık gücü",
+        "krallik gucu",
+        "diplomatik durum",
+        "savaşı sürdürmeli",
+        "savasi surdurmeli"
+    ];
+
+    private static readonly string[] KingdomTerms =
+    [
+        "imparatorlu",
+        "batı imparator",
+        "bati imparator",
+        "kuzey imparator",
+        "güney imparator",
+        "guney imparator",
+        "vlandiya",
+        "vlandia",
+        "batanya",
+        "battania",
+        "sturgiya",
+        "sturgia",
+        "kuzait",
+        "khuzait",
+        "aseray",
+        "aserai",
+        "krallık",
+        "krallik",
+        "krallığ",
+        "krallig",
+        "düşmanlarımız",
+        "dusmanlarimiz",
+        "müttefik",
+        "muttefik",
+        "diplomasi"
+    ];
+
     private static readonly string[] SiegeFeasibilityPhrases =
     [
         "saldırsam",
@@ -328,9 +396,10 @@ public static class AdvisorIntentClassifier
         var normalized = NormalizeForMatch(raw);
         var wordCount = CountWords(normalized);
 
-        // Inspect deterministic context signals already retrieved by CalradiaAI.Web / GameData / Settlement services.
+        // Inspect deterministic context signals already retrieved by CalradiaAI.Web / GameData / Settlement / Kingdom services.
         var gameData = context?.GameData;
         var settlement = context?.Settlement;
+        var kingdom = context?.Kingdom;
         var hasActiveCampaign = context?.Campaign?.HasActiveCampaign == true;
 
         var hasMatchedTroops = gameData is { MatchedTroops.Count: > 0 };
@@ -344,7 +413,10 @@ public static class AdvisorIntentClassifier
         var hasAmbiguousSettlement = settlement is not null &&
                                      (string.Equals(settlement.ResolutionStatus, "Ambiguous", StringComparison.OrdinalIgnoreCase) ||
                                       settlement.AmbiguousCandidateNamesTr.Count > 0);
-        var containsAmbiguousEntities = hasAmbiguousTroop || hasAmbiguousSettlement;
+        var hasAmbiguousKingdom = kingdom is not null &&
+                                  (string.Equals(kingdom.ResolutionStatus, "Ambiguous", StringComparison.OrdinalIgnoreCase) ||
+                                   kingdom.AmbiguousCandidateNamesTr.Count > 0);
+        var containsAmbiguousEntities = hasAmbiguousTroop || hasAmbiguousSettlement || hasAmbiguousKingdom;
 
         var distinctResolvedTroopCount = gameData?.MatchedTroops.Count ?? 0;
         var entityResolutionCount = gameData?.EntityResolutions?.Count ?? 0;
@@ -359,6 +431,9 @@ public static class AdvisorIntentClassifier
             hasTreeWideKeyword ||
             MultiEntitySeparatorRegex.IsMatch(raw);
 
+        var mentionsKingdomWarDecision = ContainsAny(normalized, KingdomWarDecisionPhrases) ||
+                                         (kingdom?.IsStrategicWarDecision == true);
+        var mentionsKingdom = (kingdom?.HasKingdomIntent == true) || ContainsAny(normalized, KingdomTerms);
         var mentionsSiegeFeasibility = ContainsAny(normalized, SiegeFeasibilityPhrases);
         var mentionsStrategicRecommendation = ContainsAny(normalized, StrategicRecommendationPhrases);
         var mentionsArmyContext = ContainsAny(normalized, ArmyContextPhrases);
@@ -415,10 +490,12 @@ public static class AdvisorIntentClassifier
         // 2. General game mechanic question (e.g., "Bannerlord'da kuşatma kulesi nasıl yapılır?")
         // Must take precedence before settlement term matching so "kuşatma kulesi" is not misread as live siege feasibility.
         if (mentionsGameMechanic &&
+            !mentionsKingdomWarDecision &&
             !mentionsSiegeFeasibility &&
             !mentionsArmyContext &&
             !mentionsStrategicRecommendation &&
             settlement?.HasSettlementIntent != true &&
+            kingdom?.IsStrategicWarDecision != true &&
             !mentionsUpgradeIntent &&
             !hasScreenshot)
         {
@@ -433,6 +510,58 @@ public static class AdvisorIntentClassifier
                 ConversationComplexity: AdvisorConversationComplexity.Low,
                 ClassificationConfidence: 0.92,
                 RoutingReason: "Direct Bannerlord game-mechanic explanation without campaign reasoning.");
+        }
+
+        // 2b. Kingdom-level war declaration, diplomacy, and strategic military balance decision.
+        // ALWAYS routes to Gemma 4 26B A4B (never Flash-Lite).
+        var isKingdomStrategicQuestion =
+            mentionsKingdomWarDecision ||
+            (mentionsKingdom &&
+             (mentionsStrategicRecommendation ||
+              hasAmbiguousKingdom ||
+              normalized.Contains("savaş aç", StringComparison.Ordinal) ||
+              normalized.Contains("savas ac", StringComparison.Ordinal) ||
+              normalized.Contains("savaşa gir", StringComparison.Ordinal) ||
+              normalized.Contains("savasa gir", StringComparison.Ordinal) ||
+              normalized.Contains("güçlü müyüz", StringComparison.Ordinal) ||
+              normalized.Contains("guclu muyuz", StringComparison.Ordinal) ||
+              normalized.Contains("askeri gücü", StringComparison.Ordinal) ||
+              normalized.Contains("askeri gucu", StringComparison.Ordinal)));
+
+        if (isKingdomStrategicQuestion && !mentionsUpgradeIntent && settlement?.HasSettlementIntent != true)
+        {
+            return new AdvisorIntentClassification(
+                IntentType: AdvisorIntentType.KingdomWarDecision,
+                RequiresStaticGameData: false,
+                RequiresLiveCampaignData: true,
+                RequiresMultiSourceReasoning: true,
+                ContainsMultipleEntities: containsMultipleEntities || (kingdom?.RelevantKingdoms?.Count > 1),
+                ContainsAmbiguousEntities: containsAmbiguousEntities,
+                RequiresStrategicRecommendation: true,
+                ConversationComplexity: AdvisorConversationComplexity.High,
+                ClassificationConfidence: 0.95,
+                RoutingReason: "Kingdom war-declaration or strategic diplomacy decision routed to Gemma 4 26B.");
+        }
+
+        // 2c. Simple factual kingdom lookup (e.g., "Vlandiya'nın kaç şehri var?", "Batı İmparatorluğu kiminle savaşta?", "Hangi krallıktayım?")
+        if (kingdom is { HasKingdomIntent: true, IsStrategicWarDecision: false } &&
+            mentionsDirectLiveFact &&
+            !mentionsStrategicRecommendation &&
+            !mentionsSiegeFeasibility &&
+            !containsAmbiguousEntities &&
+            !hasScreenshot)
+        {
+            return new AdvisorIntentClassification(
+                IntentType: AdvisorIntentType.LiveCampaignFact,
+                RequiresStaticGameData: false,
+                RequiresLiveCampaignData: true,
+                RequiresMultiSourceReasoning: false,
+                ContainsMultipleEntities: false,
+                ContainsAmbiguousEntities: false,
+                RequiresStrategicRecommendation: false,
+                ConversationComplexity: AdvisorConversationComplexity.Low,
+                ClassificationConfidence: 0.90,
+                RoutingReason: "Simple factual live kingdom lookup routed to fast advisor.");
         }
 
         // 3. Siege / assault feasibility (settlement + attack/feasibility/army comparison).
@@ -706,6 +835,7 @@ public static class AdvisorIntentClassifier
 
         return classification.IntentType switch
         {
+            AdvisorIntentType.KingdomWarDecision => true,
             AdvisorIntentType.SiegeFeasibility => true,
             AdvisorIntentType.ArmyAnalysis => true,
             AdvisorIntentType.TacticalRecommendation => true,

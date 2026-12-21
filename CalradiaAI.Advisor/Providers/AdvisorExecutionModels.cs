@@ -139,7 +139,8 @@ public enum AdvisorIntentType
     SiegeFeasibility = 7,
     TacticalRecommendation = 8,
     MultiEntityAnalysis = 9,
-    FollowUp = 10
+    FollowUp = 10,
+    KingdomWarDecision = 11
 }
 
 public enum AdvisorConversationComplexity
@@ -172,7 +173,8 @@ public sealed record AdvisorContextSizeDiagnostics(
     int CurrentQuestionChars,
     int TotalEstimatedPromptChars,
     int HistoryTurnCount,
-    bool IsLocalSizeEstimate = true);
+    bool IsLocalSizeEstimate = true,
+    int KingdomChars = 0);
 
 public sealed record AdvisorExecutionResult(
     string Answer,

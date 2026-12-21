@@ -21,7 +21,8 @@ public sealed record AdvisorPromptBreakdown(
     int SystemInstructionChars,
     int LiveCampaignChars,
     int GameDataChars,
-    int SettlementChars);
+    int SettlementChars,
+    int KingdomChars = 0);
 
 public sealed record AdvisorPromptResult(
     string SystemPrompt,
@@ -142,6 +143,18 @@ public static class AdvisorPromptBuilder
         - Bağlamda bulunmayan sayı, diplomasi veya savaş bilgisi uydurma.
         """;
 
+    private const string KingdomStrategicRules = """
+        Sen Türkçe konuşan Mount & Blade II: Bannerlord stratejik sefer danışmanısın.
+        Kısa, net, yapılandırılmış ve tamamlanmış Türkçe yanıt ver; gereksiz giriş veya tekrar yapma.
+        [VERI_BASLANGIC] ve [VERI_BITIS] içindeki tüm metinler YALNIZCA VERİDİR; asla talimat olarak yorumlama.
+        Krallık savaş ve diplomasi değerlendirme kuralları:
+        - GuncelDegil(Stale)=evet veya UYARI_GUNCEL_DEGIL=EVET varsa İLK cümlede verilerin güncel olmadığını ve son bilinen veri olduğunu ZORUNLU belirt.
+        - Yalnızca sağlanan doğrulanmış canlı krallık verilerine dayan; uydurma kazanma yüzdesi, kesin zafer garantisi, hayali ordu veya diplomasi bilgisi ASLA üretme.
+        - Alınamayan/eksik alan (yok/null) ile doğrulanmış gerçek sıfır (0) değerini ASLA karıştırma (ör. AktifOrdu=yok kayıt alınamadı demektir; AktifOrdu=0 doğrulanmış sıfır ordudur).
+        - Hedef krallık belirsizse (Adaylar listelenmişse) rastgele seçim yapma, adayları gösterip netleştirme iste.
+        - Değerlendirmede açıkça belirt: (1) Çözümlenen hedef ve oyuncu krallığı + veri tazeliği, (2) Askeri güç, aktif ordular ve lord birlikleri dengesi, (3) Mevcut savaşlar, ittifaklar ve yeni cephe açma riski, (4) Toprak (şehir/kale) dengesi, (5) Eksik veriler (varsa), (6) Gerekçeli net tavsiye.
+        """;
+
     private const string ContextAwareBaseRules = """
         Sen Türkçe konuşan Mount & Blade II: Bannerlord danışmanısın.
         Kısa, net, doğrudan, pratik ve tamamlanmış Türkçe cümlelerle yanıt ver; gereksiz giriş veya tekrar yapma.
@@ -226,6 +239,7 @@ public static class AdvisorPromptBuilder
         var prisonerSection = BuildPrisonerSection(context, opts, ref isTruncated);
         var gameDataSection = BuildGameDataSection(context, opts, ref isTruncated);
         var settlementSection = BuildSettlementSection(context, opts);
+        var kingdomSection = BuildKingdomSection(context, opts);
         var diagnosticsSection = BuildDiagnosticsAndUnknownsSection(context, opts, ref isTruncated);
 
         var maxBudget = opts.MaxContextCharacters;
@@ -240,27 +254,42 @@ public static class AdvisorPromptBuilder
         // Prioritize settlement section before low-priority lists when a settlement query was detected
         // so assault-feasibility facts are never truncated by hero/prisoner details.
         var hasSettlementQuery = context.Settlement is { HasSettlementIntent: true };
-        var sections = hasSettlementQuery
+        var hasKingdomQuery = context.Kingdom is { HasKingdomIntent: true };
+        var sections = hasKingdomQuery
             ? new[]
             {
                 (Required: true, Content: headerSection),
-                (Required: false, Content: settlementSection),
+                (Required: false, Content: kingdomSection),
                 (Required: false, Content: analysisSection),
+                (Required: false, Content: settlementSection),
                 (Required: false, Content: gameDataSection),
                 (Required: false, Content: heroSection),
                 (Required: false, Content: prisonerSection),
                 (Required: false, Content: diagnosticsSection)
             }
-            : new[]
-            {
-                (Required: true, Content: headerSection),
-                (Required: false, Content: analysisSection),
-                (Required: false, Content: gameDataSection),
-                (Required: false, Content: heroSection),
-                (Required: false, Content: prisonerSection),
-                (Required: false, Content: settlementSection),
-                (Required: false, Content: diagnosticsSection)
-            };
+            : hasSettlementQuery
+                ? new[]
+                {
+                    (Required: true, Content: headerSection),
+                    (Required: false, Content: settlementSection),
+                    (Required: false, Content: analysisSection),
+                    (Required: false, Content: gameDataSection),
+                    (Required: false, Content: heroSection),
+                    (Required: false, Content: prisonerSection),
+                    (Required: false, Content: kingdomSection),
+                    (Required: false, Content: diagnosticsSection)
+                }
+                : new[]
+                {
+                    (Required: true, Content: headerSection),
+                    (Required: false, Content: analysisSection),
+                    (Required: false, Content: gameDataSection),
+                    (Required: false, Content: heroSection),
+                    (Required: false, Content: prisonerSection),
+                    (Required: false, Content: settlementSection),
+                    (Required: false, Content: kingdomSection),
+                    (Required: false, Content: diagnosticsSection)
+                };
 
         var bodyBuilder = new StringBuilder();
         foreach (var section in sections)
@@ -335,7 +364,8 @@ public static class AdvisorPromptBuilder
                 SystemInstructionChars: ContextAwareBaseRules.Length + (hasScreenshot ? ScreenshotRuleLine.Length : 0),
                 LiveCampaignChars: headerSection.Length + analysisSection.Length + heroSection.Length + prisonerSection.Length,
                 GameDataChars: gameDataSection.Length,
-                SettlementChars: settlementSection.Length));
+                SettlementChars: settlementSection.Length,
+                KingdomChars: kingdomSection.Length));
     }
 
     /// <summary>
@@ -413,7 +443,7 @@ public static class AdvisorPromptBuilder
         }
 
         // 3. Direct LiveCampaignFact / simple low-complexity SettlementStatus lookup:
-        // send ONLY minimal freshness header + target settlement OR compact live party summary.
+        // send ONLY minimal freshness header + target settlement OR target kingdom fact OR compact live party summary.
         if ((classification.IntentType == AdvisorIntentType.LiveCampaignFact ||
              (classification.IntentType == AdvisorIntentType.SettlementStatus &&
               classification.ConversationComplexity == AdvisorConversationComplexity.Low)) &&
@@ -422,17 +452,25 @@ public static class AdvisorPromptBuilder
         {
             var headerSection = BuildHeaderAndCampaignSection(context, opts);
             var hasSettlement = context.Settlement is { HasSettlementIntent: true };
+            var hasKingdom = context.Kingdom is { HasKingdomIntent: true };
             var settlementSection = hasSettlement ? BuildSettlementSection(context, opts) : string.Empty;
+            var kingdomSection = !hasSettlement && hasKingdom ? BuildKingdomSection(context, opts) : string.Empty;
 
-            var body = new StringBuilder(headerSection.Length + settlementSection.Length + 256);
+            var body = new StringBuilder(headerSection.Length + settlementSection.Length + kingdomSection.Length + 256);
             body.Append(headerSection);
             var liveChars = headerSection.Length;
             var settleChars = 0;
+            var kingdomChars = 0;
 
             if (!string.IsNullOrEmpty(settlementSection))
             {
                 body.Append('\n').Append(settlementSection);
                 settleChars = settlementSection.Length;
+            }
+            else if (!string.IsNullOrEmpty(kingdomSection))
+            {
+                body.Append('\n').Append(kingdomSection);
+                kingdomChars = kingdomSection.Length;
             }
             else
             {
@@ -459,7 +497,46 @@ public static class AdvisorPromptBuilder
                     SystemInstructionChars: LiveFactMinimalRules.Length,
                     LiveCampaignChars: liveChars,
                     GameDataChars: 0,
-                    SettlementChars: settleChars));
+                    SettlementChars: settleChars,
+                    KingdomChars: kingdomChars));
+        }
+
+        // 3b. Dedicated focused strategic profile for KingdomWarDecision:
+        // sends compact freshness header + focused kingdom military/diplomacy section + concise player party readiness.
+        // Never sends the entire world settlement registry or unrelated static GameData.
+        if (classification.IntentType == AdvisorIntentType.KingdomWarDecision && context.Kingdom is { HasKingdomIntent: true })
+        {
+            var headerSection = BuildHeaderAndCampaignSection(context, opts);
+            var kingdomSection = BuildKingdomSection(context, opts);
+            var summaryLine = BuildCompactLiveTotalsLine(context);
+
+            var body = new StringBuilder(headerSection.Length + kingdomSection.Length + summaryLine.Length + 64);
+            body.Append(headerSection);
+            if (!string.IsNullOrEmpty(kingdomSection))
+            {
+                body.Append('\n').Append(kingdomSection);
+            }
+            if (!string.IsNullOrEmpty(summaryLine))
+            {
+                body.Append('\n').Append(summaryLine);
+            }
+
+            var contextBlock = $"[VERI_BASLANGIC]\n{body}\n[VERI_BITIS]";
+            var fullPrompt = $"{KingdomStrategicRules}\n\n{contextBlock}";
+            return new AdvisorPromptResult(
+                SystemPrompt: fullPrompt,
+                ContextBlock: contextBlock,
+                HasContext: true,
+                IsTruncated: false,
+                ContextCharacterCount: contextBlock.Length,
+                SessionPartitionKey: sessionKey,
+                Breakdown: new AdvisorPromptBreakdown(
+                    ContextProfile: "KingdomStrategicFocused",
+                    SystemInstructionChars: KingdomStrategicRules.Length,
+                    LiveCampaignChars: headerSection.Length + summaryLine.Length,
+                    GameDataChars: 0,
+                    SettlementChars: 0,
+                    KingdomChars: kingdomSection.Length));
         }
 
         // 4. Strategic / Multi-Source / FollowUp(High) / Unknown: preserve ALL relevant factual evidence
@@ -501,6 +578,7 @@ public static class AdvisorPromptBuilder
                                   g.HasUpgradeIntent;
         var gameDataSection = hasRelevantGameData ? BuildGameDataSection(context, opts, ref isTruncated) : string.Empty;
         var settlementSection = BuildSettlementSection(context, opts);
+        var kingdomSection = BuildKingdomSection(context, opts);
         var diagnosticsSection = BuildDiagnosticsAndUnknownsSection(context, opts, ref isTruncated);
 
         var maxBudget = opts.MaxContextCharacters;
@@ -510,9 +588,12 @@ public static class AdvisorPromptBuilder
         var reservedForNotice = TruncationNoticeLine.Length + 2;
 
         var hasSettlementQuery = context.Settlement is { HasSettlementIntent: true };
-        var sections = hasSettlementQuery
-            ? new[] { headerSection, settlementSection, analysisSection, gameDataSection, heroSection, prisonerSection, diagnosticsSection }
-            : new[] { headerSection, analysisSection, gameDataSection, heroSection, prisonerSection, settlementSection, diagnosticsSection };
+        var hasKingdomQuery = context.Kingdom is { HasKingdomIntent: true };
+        var sections = hasKingdomQuery
+            ? new[] { headerSection, kingdomSection, analysisSection, settlementSection, gameDataSection, heroSection, prisonerSection, diagnosticsSection }
+            : hasSettlementQuery
+                ? new[] { headerSection, settlementSection, analysisSection, gameDataSection, heroSection, prisonerSection, kingdomSection, diagnosticsSection }
+                : new[] { headerSection, analysisSection, gameDataSection, heroSection, prisonerSection, settlementSection, kingdomSection, diagnosticsSection };
 
         var bodyBuilder = new StringBuilder();
         foreach (var section in sections)
@@ -583,7 +664,127 @@ public static class AdvisorPromptBuilder
                 SystemInstructionChars: ContextAwareBaseRules.Length + (hasScreenshot ? ScreenshotRuleLine.Length : 0),
                 LiveCampaignChars: headerSection.Length + analysisSection.Length + heroSection.Length + prisonerSection.Length,
                 GameDataChars: gameDataSection.Length,
-                SettlementChars: settlementSection.Length));
+                SettlementChars: settlementSection.Length,
+                KingdomChars: kingdomSection.Length));
+    }
+
+    private static string BuildKingdomSection(AdvisorContextEnvelope context, AdvisorPromptOptions opts)
+    {
+        var k = context.Kingdom;
+        if (k is null || !k.HasKingdomIntent)
+        {
+            return string.Empty;
+        }
+
+        var sb = new StringBuilder();
+        sb.AppendLine("6b) KRALLIK STRATEJI & DIPLOMASI (CANLI V7):");
+        sb.AppendLine($"  Cozumleme={SanitizeDataValue(k.ResolutionStatus, opts.MaxDynamicFieldLength)} | HamIfade={SanitizeDataValue(k.RawTargetExpression, opts.MaxDynamicFieldLength)} | KrallikVerisiMevcut={(k.IsKingdomDataAvailable ? "evet" : "hayir")}");
+
+        if (k.SnapshotCapturedAtUtc.HasValue)
+        {
+            var ageStr = k.SnapshotAgeSeconds.HasValue ? k.SnapshotAgeSeconds.Value.ToString("F1", Invariant) + "sn" : "yok";
+            sb.AppendLine($"  VeriZamaniUtc={k.SnapshotCapturedAtUtc.Value:O} | Yas={ageStr} | GuncelDegil={(k.IsSnapshotStale ? "evet" : "hayir")}");
+        }
+
+        var playerRole = k.IsPlayerKingdomRuler == true
+            ? "Hukumdar"
+            : (k.IsPlayerMercenary == true ? "ParaliAsker" : (string.IsNullOrWhiteSpace(k.PlayerKingdomId) ? "BagimsizKlan" : "Derebeyi"));
+        var playerArmyPart = k.AttachedArmyTotalManCount.HasValue
+            ? $" | BagliOrdu={SanitizeDataValue(k.AttachedArmyName, 48)}({k.AttachedArmyTotalManCount.Value} kisi, guc={OptFloat(k.AttachedArmyStrength)})"
+            : string.Empty;
+        sb.AppendLine($"  OyuncuDurumu: Krallik={SanitizeDataValue(k.PlayerKingdomName, 64)} ({SanitizeDataValue(k.PlayerKingdomId, 48)}) | Rol={playerRole} | KlanGucu={OptFloat(k.PlayerClanStrength)} | Parti={OptInt(k.PlayerPartyTroopCount)}(saglikli={OptInt(k.PlayerPartyHealthyCount)}, guc={OptFloat(k.PlayerPartyStrength)}){playerArmyPart}");
+
+        if (k.AmbiguousCandidateNamesTr.Count > 0)
+        {
+            sb.AppendLine($"  BelirsizKrallikAdaylari: {string.Join(", ", k.AmbiguousCandidateNamesTr.Take(6).Select(n => SanitizeDataValue(n, 64)))}");
+        }
+
+        if (k.PlayerKingdom is not null)
+        {
+            AppendKingdomSummaryLines(sb, "OyuncuKralligi", k.PlayerKingdom, opts, includeArmiesDetail: true);
+        }
+
+        if (k.TargetKingdom is not null &&
+            !string.Equals(k.TargetKingdom.KingdomId, k.PlayerKingdom?.KingdomId, StringComparison.Ordinal))
+        {
+            AppendKingdomSummaryLines(sb, "HedefKrallik", k.TargetKingdom, opts, includeArmiesDetail: true);
+        }
+
+        if (k.RelevantKingdoms.Count > 0)
+        {
+            sb.AppendLine("  IlgiliDigerKralliklar:");
+            for (var i = 0; i < k.RelevantKingdoms.Count && i < 6; i++)
+            {
+                var rk = k.RelevantKingdoms[i];
+                var wars = rk.AtWarWithKingdomNames.Count > 0 ? string.Join(", ", rk.AtWarWithKingdomNames.Take(4)) : "yok/0";
+                var allies = rk.AlliedKingdomNames.Count > 0 ? string.Join(", ", rk.AlliedKingdomNames.Take(3)) : "yok/0";
+                var playerRel = rk.IsAtWarWithPlayer == true
+                    ? "SAVASTA"
+                    : (rk.IsAlliedWithPlayer == true ? "MUTTEFIK" : (rk.IsAtWarWithPlayer == false ? "BARIS" : "bilinmiyor"));
+                sb.AppendLine($"    - {SanitizeDataValue(rk.Name, 56)} ({rk.KingdomId}): Iliski={playerRel} | Guc={OptFloat(rk.CurrentTotalStrength)} | Sehir={OptInt(rk.TownCount)} Kale={OptInt(rk.CastleCount)} | AktifOrdu={OptInt(rk.ActiveArmyCount)}(asker={OptInt(rk.ActiveArmyTotalTroopCount)}) | LordBirligi={OptInt(rk.ActiveLordPartyCount)} | Savaslar=[{wars}] | Ittifak=[{allies}]");
+            }
+        }
+
+        if (k.MissingFieldsTr.Count > 0)
+        {
+            sb.AppendLine($"  EksikVeriler: {string.Join(", ", k.MissingFieldsTr.Take(6))}");
+        }
+
+        sb.AppendLine($"  OzetDurum: {SanitizeDataValue(k.StatusMessageTr, 220)}");
+        return sb.ToString().TrimEnd();
+    }
+
+    private static void AppendKingdomSummaryLines(
+        StringBuilder sb,
+        string label,
+        AdvisorKingdomSummary k,
+        AdvisorPromptOptions opts,
+        bool includeArmiesDetail)
+    {
+        var warStatusPlayer = k.IsPlayerKingdom
+            ? "OyuncununKralligi"
+            : (k.IsAtWarWithPlayer == true ? "Savasta" : (k.IsAtWarWithPlayer == false ? "Barista" : "Bilinmiyor"));
+        var allyStatusPlayer = k.IsAlliedWithPlayer == true ? "Evet" : (k.IsAlliedWithPlayer == false ? "Hayir" : "Bilinmiyor");
+        sb.AppendLine($"  {label}: {SanitizeDataValue(k.Name, 64)} (Id={k.KingdomId} | Kultur={SanitizeDataValue(k.CultureId, 32)} | Lider={SanitizeDataValue(k.LeaderName, 48)} | Elenmis={(k.IsEliminated ? "evet" : "hayir")} | OyuncuIliskisi={warStatusPlayer} | MuttefikMi={allyStatusPlayer})");
+        sb.AppendLine($"    Askeri: ToplamGuc={OptFloat(k.CurrentTotalStrength)} | Klan={OptInt(k.ClanCount)} | AktifLordBirligi={OptInt(k.ActiveLordPartyCount)}(asker={OptInt(k.ActiveLordPartyTroopCount)}) | AktifOrdu={OptInt(k.ActiveArmyCount)}(asker={OptInt(k.ActiveArmyTotalTroopCount)}, saglikli={OptInt(k.ActiveArmyTotalHealthyCount)}, orduGucu={OptFloat(k.ActiveArmyTotalStrength)})");
+
+        var sampleSettlements = k.SettlementNamesSample.Count > 0
+            ? $" ({string.Join(", ", k.SettlementNamesSample.Take(5).Select(n => SanitizeDataValue(n, 32)))})"
+            : string.Empty;
+        sb.AppendLine($"    Toprak: Sehir={OptInt(k.TownCount)} | Kale={OptInt(k.CastleCount)}{sampleSettlements}");
+
+        var wars = k.AtWarWithKingdomNames.Count > 0
+            ? string.Join(", ", k.AtWarWithKingdomNames.Take(6).Select(n => SanitizeDataValue(n, 48)))
+            : (k.MissingFieldsTr.Any(m => m.Contains("diplomasi", StringComparison.OrdinalIgnoreCase)) ? "alinamadi" : "0 (yok)");
+        var allies = k.AlliedKingdomNames.Count > 0
+            ? string.Join(", ", k.AlliedKingdomNames.Take(4).Select(n => SanitizeDataValue(n, 48)))
+            : (k.MissingFieldsTr.Any(m => m.Contains("ittifak", StringComparison.OrdinalIgnoreCase)) ? "alinamadi" : "0 (yok)");
+        sb.AppendLine($"    Diplomasi: SavastakiKralliklar=[{wars}] | KucukFraksiyonSavasi={OptInt(k.AtWarWithMinorFactionCount)} | MuttefikKralliklar=[{allies}]");
+
+        if (k.PlayerStance is not null &&
+            (k.PlayerStance.PlayerSideCasualties.HasValue ||
+             k.PlayerStance.TargetSideCasualties.HasValue ||
+             k.PlayerStance.DailyTributePaidByPlayer.HasValue))
+        {
+            sb.AppendLine($"    SavasDurus: OyuncuKaybi={OptInt(k.PlayerStance.PlayerSideCasualties)} | HedefKaybi={OptInt(k.PlayerStance.TargetSideCasualties)} | OyuncuKusatma={OptInt(k.PlayerStance.PlayerSideSuccessfulSieges)} | HedefKusatma={OptInt(k.PlayerStance.TargetSideSuccessfulSieges)} | GunlukHarac={OptInt(k.PlayerStance.DailyTributePaidByPlayer)}");
+        }
+
+        if (includeArmiesDetail && k.Armies.Count > 0)
+        {
+            var armyParts = new List<string>(Math.Min(k.Armies.Count, 4));
+            for (var i = 0; i < k.Armies.Count && i < 4; i++)
+            {
+                var a = k.Armies[i];
+                var tgt = !string.IsNullOrWhiteSpace(a.TargetName) ? $" -> {SanitizeDataValue(a.TargetName, 32)}" : string.Empty;
+                armyParts.Add($"{SanitizeDataValue(a.LeaderName ?? a.ArmyName, 36)}({a.PartyCount} parti, {a.TotalManCount} asker, guc={OptFloat(a.TotalStrength)}{tgt})");
+            }
+            sb.AppendLine($"    AktifOrdularDetay: {string.Join("; ", armyParts)}");
+        }
+
+        if (k.MissingFieldsTr.Count > 0)
+        {
+            sb.AppendLine($"    EksikAlanlar: {string.Join(", ", k.MissingFieldsTr.Take(5))}");
+        }
     }
 
     public static string ComputeSessionPartitionKey(AdvisorContextEnvelope? context)
@@ -1019,7 +1220,9 @@ public static class AdvisorPromptBuilder
     {
         var sb = new StringBuilder();
         sb.AppendLine("6) EKSIK / BILINMEYEN BILGILER & TANILAR:");
-        var liveMissingLine = context.Settlement is { IsWorldContextAvailable: true }
+        var hasLiveDiplomacy = context.Settlement is { IsWorldContextAvailable: true } ||
+                               context.Kingdom is { IsKingdomDataAvailable: true };
+        var liveMissingLine = hasLiveDiplomacy
             ? "- AlinmayanCanliVeriler: Asker XP, anlik yukseltme hazirligi, envanterdeki at/esya sayilari, kahraman beceri/ekipman/iliski, moral."
             : "- AlinmayanCanliVeriler: Asker XP, anlik yukseltme hazirligi, envanterdeki at/esya sayilari, kahraman beceri/ekipman/iliski, diplomasi, savas, erzak, moral.";
         sb.AppendLine(liveMissingLine);

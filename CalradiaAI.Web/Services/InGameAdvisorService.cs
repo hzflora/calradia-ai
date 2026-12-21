@@ -230,7 +230,7 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
 
                 var ctxDiag = execution.ContextSizeDiagnostics;
                 _logger.LogInformation(
-                    "[Interaction:{InteractionId}] Advisor completed | Succeeded=true | Model={ModelId} | Label={ModelLabelTr} | Thinking={ThinkingLevel} | Intent={IntentType} | Profile={ContextProfile} | Sources=Static:{ReqStatic}/Live:{ReqLive}/Multi:{ReqMulti} | Complexity={Complexity} | Confidence={Confidence:F2} | Fallback={UsedFallback} | FallbackFrom={FallbackFrom} | InitialFailure={InitialFailure} | CtxChars=Sys:{SysChars}/Hist:{HistChars}/Live:{LiveChars}/GD:{GameDataChars}/Settle:{SettleChars}/Q:{QChars}/Total:{TotalCtxChars} | PromptTokens={PromptTokens} | OutputTokens={OutputTokens} | ThoughtTokens={ThoughtTokens} | TotalTokens={TotalTokens} | ElapsedMs={ElapsedMs} | ResponseChars={ResponseChars} | Reason={RoutingReason}",
+                    "[Interaction:{InteractionId}] Advisor completed | Succeeded=true | Model={ModelId} | Label={ModelLabelTr} | Thinking={ThinkingLevel} | Intent={IntentType} | Profile={ContextProfile} | Sources=Static:{ReqStatic}/Live:{ReqLive}/Multi:{ReqMulti} | Complexity={Complexity} | Confidence={Confidence:F2} | Fallback={UsedFallback} | FallbackFrom={FallbackFrom} | InitialFailure={InitialFailure} | CtxChars=Sys:{SysChars}/Hist:{HistChars}/Live:{LiveChars}/GD:{GameDataChars}/Settle:{SettleChars}/King:{KingdomChars}/Q:{QChars}/Total:{TotalCtxChars} | PromptTokens={PromptTokens} | OutputTokens={OutputTokens} | ThoughtTokens={ThoughtTokens} | TotalTokens={TotalTokens} | ElapsedMs={ElapsedMs} | ResponseChars={ResponseChars} | Reason={RoutingReason}",
                     effectiveId,
                     execution.ModelId,
                     execution.ModelDisplayLabelTr,
@@ -250,6 +250,7 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
                     ctxDiag?.LiveCampaignChars ?? 0,
                     ctxDiag?.GameDataChars ?? 0,
                     ctxDiag?.SettlementChars ?? 0,
+                    ctxDiag?.KingdomChars ?? 0,
                     ctxDiag?.CurrentQuestionChars ?? 0,
                     ctxDiag?.TotalEstimatedPromptChars ?? 0,
                     execution.Usage?.PromptTokenCount?.ToString() ?? "unknown",
@@ -470,6 +471,12 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
             {
                 parts.Add($"Yerleşim durumu: {s.StatusMessageTr}");
             }
+        }
+
+        var k = envelope.Kingdom;
+        if (k is { HasKingdomIntent: true } && !string.IsNullOrWhiteSpace(k.TransparencySummaryTr))
+        {
+            parts.Add(k.TransparencySummaryTr);
         }
 
         var g = envelope.GameData;

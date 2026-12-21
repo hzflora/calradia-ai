@@ -263,6 +263,76 @@ public sealed class SnapshotStore
             ? Array.AsReadOnly(source.DiagnosticCodes.ToArray())
             : (IReadOnlyList<string>)Array.Empty<string>();
 
+        IReadOnlyList<KingdomStatusSnapshot>? clonedKingdoms = source.Kingdoms is null
+            ? null
+            : source.Kingdoms.Count == 0
+                ? (IReadOnlyList<KingdomStatusSnapshot>)Array.Empty<KingdomStatusSnapshot>()
+                : Array.AsReadOnly(source.Kingdoms.Select(k => new KingdomStatusSnapshot
+                {
+                    KingdomId = k.KingdomId,
+                    Name = k.Name,
+                    InformalName = k.InformalName,
+                    CultureId = k.CultureId,
+                    LeaderName = k.LeaderName,
+                    RulingClanName = k.RulingClanName,
+                    IsEliminated = k.IsEliminated,
+                    IsPlayerKingdom = k.IsPlayerKingdom,
+                    CurrentTotalStrength = k.CurrentTotalStrength,
+                    ClanCount = k.ClanCount,
+                    ActiveLordPartyCount = k.ActiveLordPartyCount,
+                    ActiveLordPartyTroopCount = k.ActiveLordPartyTroopCount,
+                    ActiveArmyCount = k.ActiveArmyCount,
+                    ActiveArmyTotalTroopCount = k.ActiveArmyTotalTroopCount,
+                    ActiveArmyTotalHealthyCount = k.ActiveArmyTotalHealthyCount,
+                    ActiveArmyTotalStrength = k.ActiveArmyTotalStrength,
+                    Armies = k.Armies is { Count: > 0 }
+                        ? Array.AsReadOnly(k.Armies.Select(a => new KingdomArmySnapshot
+                        {
+                            ArmyName = a.ArmyName,
+                            LeaderName = a.LeaderName,
+                            PartyCount = a.PartyCount,
+                            TotalManCount = a.TotalManCount,
+                            TotalHealthyMembers = a.TotalHealthyMembers,
+                            TotalStrength = a.TotalStrength,
+                            Cohesion = a.Cohesion,
+                            TargetName = a.TargetName
+                        }).ToArray())
+                        : (IReadOnlyList<KingdomArmySnapshot>)Array.Empty<KingdomArmySnapshot>(),
+                    TownCount = k.TownCount,
+                    CastleCount = k.CastleCount,
+                    SettlementNamesSample = k.SettlementNamesSample is { Count: > 0 }
+                        ? Array.AsReadOnly(k.SettlementNamesSample.ToArray())
+                        : (IReadOnlyList<string>)Array.Empty<string>(),
+                    AtWarWithKingdomIds = k.AtWarWithKingdomIds is { Count: > 0 }
+                        ? Array.AsReadOnly(k.AtWarWithKingdomIds.ToArray())
+                        : (IReadOnlyList<string>)Array.Empty<string>(),
+                    AtWarWithKingdomNames = k.AtWarWithKingdomNames is { Count: > 0 }
+                        ? Array.AsReadOnly(k.AtWarWithKingdomNames.ToArray())
+                        : (IReadOnlyList<string>)Array.Empty<string>(),
+                    AtWarWithMinorFactionCount = k.AtWarWithMinorFactionCount,
+                    AlliedKingdomIds = k.AlliedKingdomIds is { Count: > 0 }
+                        ? Array.AsReadOnly(k.AlliedKingdomIds.ToArray())
+                        : (IReadOnlyList<string>)Array.Empty<string>(),
+                    AlliedKingdomNames = k.AlliedKingdomNames is { Count: > 0 }
+                        ? Array.AsReadOnly(k.AlliedKingdomNames.ToArray())
+                        : (IReadOnlyList<string>)Array.Empty<string>(),
+                    IsAtWarWithPlayer = k.IsAtWarWithPlayer,
+                    IsAlliedWithPlayer = k.IsAlliedWithPlayer,
+                    PlayerStance = k.PlayerStance is null
+                        ? null
+                        : new KingdomWarStanceSnapshot
+                        {
+                            PlayerSideCasualties = k.PlayerStance.PlayerSideCasualties,
+                            TargetSideCasualties = k.PlayerStance.TargetSideCasualties,
+                            PlayerSideSuccessfulSieges = k.PlayerStance.PlayerSideSuccessfulSieges,
+                            TargetSideSuccessfulSieges = k.PlayerStance.TargetSideSuccessfulSieges,
+                            DailyTributePaidByPlayer = k.PlayerStance.DailyTributePaidByPlayer
+                        },
+                    MissingFields = k.MissingFields is { Count: > 0 }
+                        ? Array.AsReadOnly(k.MissingFields.ToArray())
+                        : (IReadOnlyList<string>)Array.Empty<string>()
+                }).ToArray());
+
         return new WorldContextSnapshot
         {
             CaptureStatus = source.CaptureStatus,
@@ -274,7 +344,14 @@ public sealed class SnapshotStore
             CurrentSettlementName = source.CurrentSettlementName,
             AttachedArmy = clonedArmy,
             Settlements = clonedSettlements,
-            DiagnosticCodes = clonedDiagnostics
+            DiagnosticCodes = clonedDiagnostics,
+            PlayerKingdomId = source.PlayerKingdomId,
+            PlayerKingdomName = source.PlayerKingdomName,
+            IsPlayerMercenary = source.IsPlayerMercenary,
+            IsPlayerKingdomRuler = source.IsPlayerKingdomRuler,
+            PlayerClanStrength = source.PlayerClanStrength,
+            KingdomCaptureStatus = source.KingdomCaptureStatus,
+            Kingdoms = clonedKingdoms
         };
     }
 }
