@@ -59,7 +59,7 @@ if (Test-Path -LiteralPath $destination) {
     throw "Hedef zaten var: $destination. Kurulum mevcut dosyaların üzerine yazmaz."
 }
 
-if ($PSCmdlet.ShouldProcess($destination, 'CalradiaAI v0.5.0.0 (GameBridge DLL, Contracts DLL, SubModule.xml ve Gauntlet GUI dosyaları) kur')) {
+if ($PSCmdlet.ShouldProcess($destination, 'CalradiaAI v0.5.1.0 (GameBridge DLL, Contracts DLL, SubModule.xml ve Gauntlet GUI dosyaları) kur')) {
     $dllDirectory = Join-Path $destination 'bin\Win64_Shipping_Client'
     $destPrefabs = Join-Path $destination 'GUI\Prefabs'
     $destBrushes = Join-Path $destination 'GUI\Brushes'
