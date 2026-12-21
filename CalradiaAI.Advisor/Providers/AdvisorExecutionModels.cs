@@ -161,6 +161,19 @@ public sealed record AdvisorIntentClassification(
     double ClassificationConfidence,
     string RoutingReason);
 
+public sealed record AdvisorContextSizeDiagnostics(
+    string ContextProfile,
+    int SystemInstructionChars,
+    int ConversationHistoryChars,
+    int GameDataChars,
+    int LiveCampaignChars,
+    int SettlementChars,
+    int ToolDeclarationsChars,
+    int CurrentQuestionChars,
+    int TotalEstimatedPromptChars,
+    int HistoryTurnCount,
+    bool IsLocalSizeEstimate = true);
+
 public sealed record AdvisorExecutionResult(
     string Answer,
     string ModelId,
@@ -174,7 +187,8 @@ public sealed record AdvisorExecutionResult(
     long ElapsedMilliseconds,
     AdvisorUsageMetadata? Usage,
     AdvisorIntentClassification IntentClassification,
-    string RoutingReason);
+    string RoutingReason,
+    AdvisorContextSizeDiagnostics? ContextSizeDiagnostics = null);
 
 public sealed record ModelUsageCounterSnapshot(
     string ModelId,
@@ -195,7 +209,9 @@ public sealed record ModelUsageCounterSnapshot(
     int MaxRequestsPerDay,
     long LastLatencyMilliseconds,
     int? LastHttpStatusCode,
-    bool IsLocalApplicationEstimate);
+    bool IsLocalApplicationEstimate,
+    long AverageEstimatedPromptChars = 0,
+    AdvisorContextSizeDiagnostics? LastContextSizeDiagnostics = null);
 
 public sealed record AdvisorUsageReport(
     DateTimeOffset GeneratedAtUtc,

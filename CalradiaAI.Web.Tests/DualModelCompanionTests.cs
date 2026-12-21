@@ -132,14 +132,32 @@ internal static class DualModelCompanionTests
                 new StringContent("""{"routingMode":"Auto"}""", Encoding.UTF8, "application/json"));
             Require(cfgAuto.StatusCode == HttpStatusCode.OK && router.RoutingMode == AdvisorRoutingMode.Auto, "Failed to restore Auto mode.");
 
-            // 2g. GET /api/advisor/usage exposes local estimate notice and separate per-model counters.
+            // 2g. GET /api/advisor/usage exposes local estimate notice, separate per-model counters, and context-size diagnostics.
             var usageJson = await http.GetStringAsync("/api/advisor/usage");
             using (var doc = JsonDocument.Parse(usageJson))
             {
                 Require(doc.RootElement.GetProperty("isLocalApplicationEstimate").GetBoolean(), "Usage report must be marked as local estimate.");
                 var models = doc.RootElement.GetProperty("models");
                 Require(models.GetArrayLength() == 2, "Usage report must include both Gemma 4 26B and Flash-Lite.");
+                var flashModel = models.EnumerateArray().Single(m => m.GetProperty("modelId").GetString() == GeminiFlashLiteOptions.DefaultModelId);
+                Require(flashModel.GetProperty("averageEstimatedPromptChars").GetInt64() > 0, "AverageEstimatedPromptChars missing in usage report.");
+                var ctxDiag = flashModel.GetProperty("lastContextSizeDiagnostics");
+                Require(ctxDiag.GetProperty("isLocalSizeEstimate").GetBoolean() &&
+                        ctxDiag.GetProperty("totalEstimatedPromptChars").GetInt32() > 0,
+                    "LastContextSizeDiagnostics missing in /api/advisor/usage.");
             }
+
+            // 2h. Turkish Unicode integrity end-to-end through POST /api/advisor/ask + GET /api/advisor/history (raw UTF-8 JSON!)
+            const string turkishQuestion = "Vlandiya Öncüsü hangi birliklere yükseltilebilir?";
+            var askTr = await http.PostAsync(
+                "/api/advisor/ask",
+                new StringContent(JsonSerializer.Serialize(new { question = turkishQuestion, useCampaignContext = true }), Encoding.UTF8, "application/json"));
+            Require(askTr.StatusCode == HttpStatusCode.OK, "Turkish ask failed.");
+            var histAfterTrRaw = await http.GetStringAsync("/api/advisor/history");
+            Require(histAfterTrRaw.Contains("Vlandiya Öncüsü", StringComparison.Ordinal),
+                "Web JSON response should emit clean native UTF-8 'Vlandiya Öncüsü' without corrupting or over-escaping.");
+            Require(!histAfterTrRaw.Contains("Vlandiya ?ncüsü", StringComparison.Ordinal),
+                "Corrupted 'Vlandiya ?ncüsü' detected in history JSON.");
         }
         finally
         {

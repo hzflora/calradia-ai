@@ -17,7 +17,9 @@ internal static class DualModelRoutingTests
         ("Router: Auto deterministic routing (0 LLM calls for routing, 0 concurrent requests) & single-model overrides", CheckRouterDeterministicAndSingleModelModes),
         ("Router: shared multi-turn history preserved seamlessly across Gemma -> Flash-Lite -> Gemma switches", CheckCrossModelSharedConversationHistory),
         ("Router: strictly bounded single fallback on 429/503 ONLY (never 400/401/403/404/timeout/cancel, never Helium, 1 history entry)", CheckBoundedCapacityFallbackPolicy),
-        ("Usage tracker: per-model counters, Gemma TPM local headroom fallback trigger, bounded concurrency, unknown usage distinct from zero", CheckUsageTrackerAndTpmHeadroom)
+        ("Usage tracker: per-model counters, Gemma TPM local headroom fallback trigger, bounded concurrency, unknown usage distinct from zero", CheckUsageTrackerAndTpmHeadroom),
+        ("Context minimization: GameMechanic/TroopUpgrade/LiveFact omit unrelated context while Strategic retains full evidence", CheckContextMinimizationProfiles),
+        ("Context-size diagnostics & Gemma 503 reliability: component char breakdown, usage tracker averages, single 503 fallback & unchanged local limits", CheckContextSizeDiagnosticsAndGemma503)
     ];
 
     private static void CheckProvidersAndGenerateContentClient()
@@ -346,8 +348,8 @@ internal static class DualModelRoutingTests
         var t1 = router.AskDetailedAsync("Ordumun en büyük zayıflıkları neler?", null, env).GetAwaiter().GetResult();
         Require(t1.ModelId == Gemma26BOptions.DefaultModelId, "Turn 1 must go to Gemma.");
 
-        // Turn 2: Simple mechanic -> Flash-Lite, MUST receive Turn 1 history!
-        var t2 = router.AskDetailedAsync("Bannerlord'da kuşatma kulesi nasıl yapılır?", null, env).GetAwaiter().GetResult();
+        // Turn 2: Direct live fact -> Flash-Lite, receives the last turn (2 messages) cleanly!
+        var t2 = router.AskDetailedAsync("Poros'un garnizonu kaç asker?", null, BuildEnvelopeWithSettlement("Poros", "town_ES4", false)).GetAwaiter().GetResult();
         Require(t2.ModelId == GeminiFlashLiteOptions.DefaultModelId, "Turn 2 must go to Flash-Lite.");
         Require(flash.Calls[0].History.Count == 2 &&
                 flash.Calls[0].History[0].Role == "user" &&
@@ -359,8 +361,13 @@ internal static class DualModelRoutingTests
         var t3 = router.AskDetailedAsync("Ordumu nasıl güçlendirebilirim?", null, env).GetAwaiter().GetResult();
         Require(t3.ModelId == Gemma26BOptions.DefaultModelId, "Turn 3 must go to Gemma.");
         Require(gemma.Calls[1].History.Count == 4 &&
-                gemma.Calls[1].History[2].Text.Contains("kuşatma kulesi", StringComparison.Ordinal),
+                gemma.Calls[1].History[2].Text.Contains("Poros", StringComparison.Ordinal),
             "Gemma did not receive Flash-Lite's turn in shared history.");
+
+        // Turn 4: Standalone GameMechanic -> Flash-Lite omits unrelated campaign history (0 turns) to save tokens!
+        var t4 = router.AskDetailedAsync("Bannerlord'da kuşatma kulesi nasıl yapılır?", null, env).GetAwaiter().GetResult();
+        Require(t4.ModelId == GeminiFlashLiteOptions.DefaultModelId, "Turn 4 must go to Flash-Lite.");
+        Require(flash.Calls[1].History.Count == 0, "Standalone GameMechanic must not resend unrelated campaign history.");
     }
 
     private static void CheckBoundedCapacityFallbackPolicy()
@@ -511,6 +518,97 @@ internal static class DualModelRoutingTests
         var r3 = router.AskDetailedAsync("Ordumun rol dağılımını değerlendir.", null, BuildMinimalEnvelope(true)).GetAwaiter().GetResult();
         Require(!r3.UsedFallback && r3.ModelId == Gemma26BOptions.DefaultModelId,
             "Gemma TPM window must recover after 60 seconds.");
+    }
+
+    private static void CheckContextMinimizationProfiles()
+    {
+        var gemma = new FakeModelProvider(Gemma26BOptions.DefaultModelId, Gemma26BAdvisor.LabelTr, Gemma26BAdvisor.FallbackLabelTr, "HIGH");
+        var flash = new FakeModelProvider(GeminiFlashLiteOptions.DefaultModelId, GeminiFlashLiteAdvisor.LabelTr, GeminiFlashLiteAdvisor.FallbackLabelTr, "MINIMAL");
+        using var router = new AdvisorModelRouter(gemma, flash);
+
+        var porosEnv = BuildEnvelopeWithSettlement("Poros", "town_ES4", isAmbiguous: false);
+        var troopEnv = BuildEnvelopeWithTroops(resolvedCount: 1, ambiguous: false, cultureGroup: false);
+
+        // 1. Simple GameMechanic (even with active campaign envelope): omits campaign, army, GameData, settlement, and history completely!
+        var mech = router.AskDetailedAsync("Bannerlord'da kuşatma kulesi nasıl yapılır?", null, BuildMinimalEnvelope(true)).GetAwaiter().GetResult();
+        var mechReq = flash.Calls[0];
+        Require(mech.ContextSizeDiagnostics is { ContextProfile: "GameMechanicMinimal", LiveCampaignChars: 0, GameDataChars: 0, SettlementChars: 0 },
+            $"GameMechanic must use GameMechanicMinimal with zero campaign/GameData/settlement context: {mech.ContextSizeDiagnostics}");
+        Require(!mechReq.SystemPrompt.Contains("[VERI_BASLANGIC]", StringComparison.Ordinal) &&
+                !mechReq.SystemPrompt.Contains("Poros", StringComparison.Ordinal) &&
+                mechReq.SystemPrompt.Length < 600,
+            $"GameMechanic prompt still too bloated ({mechReq.SystemPrompt.Length} chars).");
+
+        // 2. Simple TroopUpgrade: sends ONLY matched GameData & upgrade section (zero army/settlement/campaign bloat!).
+        var upg = router.AskDetailedAsync("Vlandiya Acemisi hangi birliklere yükselir?", null, troopEnv).GetAwaiter().GetResult();
+        var upgReq = flash.Calls[1];
+        Require(upg.ContextSizeDiagnostics is { ContextProfile: "TroopUpgradeMinimal", LiveCampaignChars: 0, SettlementChars: 0, GameDataChars: > 0 },
+            $"TroopUpgrade must use TroopUpgradeMinimal: {upg.ContextSizeDiagnostics}");
+        Require(upgReq.SystemPrompt.Contains("StatikBirlik:", StringComparison.Ordinal) &&
+                !upgReq.SystemPrompt.Contains("DETERMINISTIK ORDU ANALIZI", StringComparison.Ordinal) &&
+                !upgReq.SystemPrompt.Contains("CALISMA ZAMANI KAHRAMANLAR", StringComparison.Ordinal),
+            "TroopUpgradeMinimal must omit live army/hero sections while preserving matched GameData.");
+
+        // 3. Direct LiveCampaignFact (settlement garrison): sends ONLY minimal header + target settlement (zero army/GameData bloat!).
+        var liveFact = router.AskDetailedAsync("Poros'un garnizonu kaç asker?", null, porosEnv).GetAwaiter().GetResult();
+        var liveReq = flash.Calls[2];
+        Require(liveFact.ContextSizeDiagnostics is { ContextProfile: "LiveFactMinimal", SettlementChars: > 0, GameDataChars: 0 },
+            $"LiveFact must use LiveFactMinimal: {liveFact.ContextSizeDiagnostics}");
+        Require(liveReq.SystemPrompt.Contains("Poros", StringComparison.Ordinal) &&
+                liveReq.SystemPrompt.Contains("Garnizon=185", StringComparison.Ordinal) &&
+                !liveReq.SystemPrompt.Contains("DETERMINISTIK ORDU ANALIZI", StringComparison.Ordinal),
+            "LiveFactMinimal must keep target settlement garrison while omitting full army analysis.");
+
+        // 4. Strategic SiegeFeasibility on Gemma retains ALL necessary evidence (campaign + settlement + army analysis)!
+        var siege = router.AskDetailedAsync("Poros'a mevcut ordumla saldırsam alabilir miyim?", null, porosEnv).GetAwaiter().GetResult();
+        var siegeReq = gemma.Calls[0];
+        Require(siege.ModelId == Gemma26BOptions.DefaultModelId, "Siege feasibility must route to Gemma 4 26B.");
+        Require(siege.ContextSizeDiagnostics is { ContextProfile: "StrategicFocused", LiveCampaignChars: > 0, SettlementChars: > 0 },
+            $"Strategic query must retain full live + settlement context: {siege.ContextSizeDiagnostics}");
+        Require(siegeReq.SystemPrompt.Contains("Poros", StringComparison.Ordinal) &&
+                siegeReq.SystemPrompt.Contains("DETERMINISTIK ORDU ANALIZI", StringComparison.Ordinal),
+            "Strategic query lost essential army/settlement evidence.");
+
+        // Verify massive size savings on simple queries compared to strategic queries.
+        Require(mechReq.SystemPrompt.Length < siegeReq.SystemPrompt.Length / 4,
+            "GameMechanic prompt must be drastically smaller than strategic prompt.");
+        Require(liveReq.SystemPrompt.Length < siegeReq.SystemPrompt.Length / 2,
+            "LiveFact prompt must be substantially smaller than strategic prompt.");
+    }
+
+    private static void CheckContextSizeDiagnosticsAndGemma503()
+    {
+        // Verify default conservative local budgets remain untouched (Gemma: 24/13500/12000; Flash-Lite: 15/100000/450).
+        var gemmaDefaults = ModelRateLimitBudget.CreateDefaultGemma26BBudget();
+        var flashDefaults = ModelRateLimitBudget.CreateDefaultFlashLiteBudget();
+        Require(gemmaDefaults.MaxRequestsPerMinute == 24 && gemmaDefaults.MaxTokensPerMinute == 13_500 && gemmaDefaults.MaxRequestsPerDay == 12_000,
+            "Gemma default local headroom limits changed unexpectedly.");
+        Require(flashDefaults.MaxRequestsPerMinute == 15 && flashDefaults.MaxTokensPerMinute == 100_000 && flashDefaults.MaxRequestsPerDay == 450,
+            "Flash-Lite default local headroom limits changed unexpectedly.");
+
+        // Simulate Gemma HTTP 503 -> bounded single fallback to Flash-Lite with component diagnostics populated.
+        var gemma = new FakeModelProvider(Gemma26BOptions.DefaultModelId, Gemma26BAdvisor.LabelTr, Gemma26BAdvisor.FallbackLabelTr, "HIGH")
+        {
+            NextException = new AdvisorProviderException("503", Gemma26BOptions.DefaultModelId, HttpStatusCode.ServiceUnavailable, isRetryableCapacityError: true)
+        };
+        var flash = new FakeModelProvider(GeminiFlashLiteOptions.DefaultModelId, GeminiFlashLiteAdvisor.LabelTr, GeminiFlashLiteAdvisor.FallbackLabelTr, "MINIMAL");
+        using var router = new AdvisorModelRouter(gemma, flash);
+
+        var env = BuildEnvelopeWithSettlement("Poros", "town_ES4", isAmbiguous: false);
+        var res = router.AskDetailedAsync("Poros'a mevcut ordumla saldırsam alabilir miyim?", null, env, interactionId: "t-503test").GetAwaiter().GetResult();
+        Require(res.UsedFallback && res.ModelId == GeminiFlashLiteOptions.DefaultModelId &&
+                res.ModelDisplayLabelTr == "Flash-Lite (Yedek)" && res.InitialFailureReason == "HTTP 503",
+            "Gemma 503 fallback metadata mismatch.");
+        Require(gemma.Calls.Count == 1 && flash.Calls.Count == 1, "Gemma 503 must trigger at most 1 fallback.");
+        Require(res.ContextSizeDiagnostics is { IsLocalSizeEstimate: true, TotalEstimatedPromptChars: > 0, CurrentQuestionChars: > 0 },
+            "ContextSizeDiagnostics missing on fallback result.");
+
+        var report = router.GetUsageReport();
+        var flashStats = report.Models.Single(m => m.ModelId == GeminiFlashLiteOptions.DefaultModelId);
+        var gemmaStats = report.Models.Single(m => m.ModelId == Gemma26BOptions.DefaultModelId);
+        Require(gemmaStats.FailedRequests == 1 && gemmaStats.LastHttpStatusCode == 503, "Gemma 503 failure not recorded.");
+        Require(flashStats.FallbackInvocations == 1 && flashStats.AverageEstimatedPromptChars > 0 && flashStats.LastContextSizeDiagnostics is not null,
+            "Flash-Lite usage snapshot missing context-size diagnostics.");
     }
 
     private static AdvisorContextEnvelope BuildMinimalEnvelope(bool hasActiveCampaign)

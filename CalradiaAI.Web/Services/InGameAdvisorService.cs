@@ -177,13 +177,27 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
                 resolutionSummaryTr: resolutionSummaryTr);
         }
 
+        var unicodeCheck = UnicodeBoundaryInspector.Inspect(question);
+        if (unicodeCheck.HasSuspectedCorruption)
+        {
+            _logger.LogWarning(
+                "[Interaction:{InteractionId}] UnicodeCheck(WebReceive) suspected corruption | Chars={Chars} | Turkish={Turkish} | MidWordQ={MidWordQ} | Replacement={Replacement} | Control={Control}",
+                effectiveId,
+                unicodeCheck.CharCount,
+                unicodeCheck.TurkishLetterCount,
+                unicodeCheck.MidWordQuestionMarkCount,
+                unicodeCheck.ReplacementCharCount,
+                unicodeCheck.SuspiciousControlCharCount);
+        }
+
         _logger.LogInformation(
-            "[Interaction:{InteractionId}] Advisor started | Provider={Provider} | Model={Model} | UseContext={UseContext} | QuestionChars={QuestionChars}",
+            "[Interaction:{InteractionId}] Advisor started | Provider={Provider} | Model={Model} | UseContext={UseContext} | QuestionChars={QuestionChars} | TurkishChars={TurkishChars}",
             effectiveId,
             _provider.ProviderDisplayName,
             _provider.ModelName,
             useCampaignContext,
-            question?.Length ?? 0);
+            question?.Length ?? 0,
+            unicodeCheck.TurkishLetterCount);
 
         await _requestGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -214,13 +228,15 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
                 thinkingLevel = execution.ThinkingLevel;
                 routingReason = execution.RoutingReason;
 
+                var ctxDiag = execution.ContextSizeDiagnostics;
                 _logger.LogInformation(
-                    "[Interaction:{InteractionId}] Advisor completed | Succeeded=true | Model={ModelId} | Label={ModelLabelTr} | Thinking={ThinkingLevel} | Intent={IntentType} | Sources=Static:{ReqStatic}/Live:{ReqLive}/Multi:{ReqMulti} | Complexity={Complexity} | Confidence={Confidence:F2} | Fallback={UsedFallback} | FallbackFrom={FallbackFrom} | PromptTokens={PromptTokens} | OutputTokens={OutputTokens} | ThoughtTokens={ThoughtTokens} | TotalTokens={TotalTokens} | ElapsedMs={ElapsedMs} | ResponseChars={ResponseChars} | Reason={RoutingReason}",
+                    "[Interaction:{InteractionId}] Advisor completed | Succeeded=true | Model={ModelId} | Label={ModelLabelTr} | Thinking={ThinkingLevel} | Intent={IntentType} | Profile={ContextProfile} | Sources=Static:{ReqStatic}/Live:{ReqLive}/Multi:{ReqMulti} | Complexity={Complexity} | Confidence={Confidence:F2} | Fallback={UsedFallback} | FallbackFrom={FallbackFrom} | InitialFailure={InitialFailure} | CtxChars=Sys:{SysChars}/Hist:{HistChars}/Live:{LiveChars}/GD:{GameDataChars}/Settle:{SettleChars}/Q:{QChars}/Total:{TotalCtxChars} | PromptTokens={PromptTokens} | OutputTokens={OutputTokens} | ThoughtTokens={ThoughtTokens} | TotalTokens={TotalTokens} | ElapsedMs={ElapsedMs} | ResponseChars={ResponseChars} | Reason={RoutingReason}",
                     effectiveId,
                     execution.ModelId,
                     execution.ModelDisplayLabelTr,
                     execution.ThinkingLevel,
                     execution.IntentClassification.IntentType,
+                    ctxDiag?.ContextProfile ?? "-",
                     execution.IntentClassification.RequiresStaticGameData,
                     execution.IntentClassification.RequiresLiveCampaignData,
                     execution.IntentClassification.RequiresMultiSourceReasoning,
@@ -228,6 +244,14 @@ public sealed class InGameAdvisorService : IInGameAdvisorService
                     execution.IntentClassification.ClassificationConfidence,
                     execution.UsedFallback,
                     execution.FallbackFromModelId ?? "-",
+                    execution.InitialFailureReason ?? "-",
+                    ctxDiag?.SystemInstructionChars ?? 0,
+                    ctxDiag?.ConversationHistoryChars ?? 0,
+                    ctxDiag?.LiveCampaignChars ?? 0,
+                    ctxDiag?.GameDataChars ?? 0,
+                    ctxDiag?.SettlementChars ?? 0,
+                    ctxDiag?.CurrentQuestionChars ?? 0,
+                    ctxDiag?.TotalEstimatedPromptChars ?? 0,
                     execution.Usage?.PromptTokenCount?.ToString() ?? "unknown",
                     execution.Usage?.CandidatesTokenCount?.ToString() ?? "unknown",
                     execution.Usage?.ThoughtsTokenCount?.ToString() ?? "unknown",

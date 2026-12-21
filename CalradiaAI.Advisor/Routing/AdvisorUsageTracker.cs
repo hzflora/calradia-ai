@@ -177,7 +177,8 @@ public sealed class AdvisorUsageTracker : IDisposable
         AdvisorUsageMetadata? usage,
         int fallbackEstimatedTokens,
         long elapsedMilliseconds,
-        bool isFallbackInvocation)
+        bool isFallbackInvocation,
+        AdvisorContextSizeDiagnostics? contextSizeDiagnostics = null)
     {
         var now = _clock();
         lock (_gate)
@@ -190,6 +191,13 @@ public sealed class AdvisorUsageTracker : IDisposable
             if (isFallbackInvocation)
             {
                 bucket.FallbackInvocations++;
+            }
+
+            if (contextSizeDiagnostics is not null)
+            {
+                bucket.LastContextSizeDiagnostics = contextSizeDiagnostics;
+                bucket.TotalEstimatedPromptChars += Math.Max(0, contextSizeDiagnostics.TotalEstimatedPromptChars);
+                bucket.ContextSamplesCount++;
             }
 
             bucket.LastLatencyMilliseconds = Math.Max(0, elapsedMilliseconds);
@@ -283,7 +291,9 @@ public sealed class AdvisorUsageTracker : IDisposable
                     MaxRequestsPerDay: bucket.Budget.MaxRequestsPerDay,
                     LastLatencyMilliseconds: bucket.LastLatencyMilliseconds,
                     LastHttpStatusCode: bucket.LastHttpStatusCode,
-                    IsLocalApplicationEstimate: true));
+                    IsLocalApplicationEstimate: true,
+                    AverageEstimatedPromptChars: bucket.ContextSamplesCount > 0 ? bucket.TotalEstimatedPromptChars / bucket.ContextSamplesCount : 0,
+                    LastContextSizeDiagnostics: bucket.LastContextSizeDiagnostics));
             }
 
             return new AdvisorUsageReport(
@@ -378,6 +388,9 @@ public sealed class AdvisorUsageTracker : IDisposable
         public long UnknownUsageResponses;
         public long LastLatencyMilliseconds;
         public int? LastHttpStatusCode;
+        public long TotalEstimatedPromptChars;
+        public long ContextSamplesCount;
+        public AdvisorContextSizeDiagnostics? LastContextSizeDiagnostics;
 
         public ModelBucket(string modelId, string displayLabelTr, ModelRateLimitBudget budget)
         {

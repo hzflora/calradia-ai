@@ -159,28 +159,33 @@ public sealed class AdvisorModelRouter : IMultiModelAdvisorProvider, IDisposable
         }
 
         var hasScreenshot = screenshot is { Length: > 0 };
-        var promptResult = AdvisorPromptBuilder.Build(context, hasScreenshot);
+        var sessionPartitionKey = AdvisorPromptBuilder.ComputeSessionPartitionKey(context);
 
-        List<AdvisorConversationTurn> historySnapshot;
+        List<AdvisorConversationTurn> rawHistorySnapshot;
         AdvisorIntentClassification? previousIntent;
         lock (_stateLock)
         {
-            if (!string.Equals(_activeSessionPartitionKey, promptResult.SessionPartitionKey, StringComparison.Ordinal))
+            if (!string.Equals(_activeSessionPartitionKey, sessionPartitionKey, StringComparison.Ordinal))
             {
                 _history.Clear();
                 _lastTurnIntent = null;
-                _activeSessionPartitionKey = promptResult.SessionPartitionKey;
+                _activeSessionPartitionKey = sessionPartitionKey;
             }
 
-            historySnapshot = new List<AdvisorConversationTurn>(_history);
+            rawHistorySnapshot = new List<AdvisorConversationTurn>(_history);
             previousIntent = _lastTurnIntent;
         }
 
+        // Classify FIRST so prompt construction and history selection are strictly minimized for the intent!
         var classification = AdvisorIntentClassifier.Classify(
             trimmed,
             context,
             previousIntent,
             hasScreenshot);
+
+        var promptResult = AdvisorPromptBuilder.BuildForIntent(context, classification, hasScreenshot);
+        var historySnapshot = BuildBoundedHistoryForIntent(rawHistorySnapshot, classification, promptResult.Breakdown?.ContextProfile);
+        var contextDiagnostics = BuildContextSizeDiagnostics(promptResult, historySnapshot, trimmed);
 
         var mode = _routingMode;
         var (primary, alternate, routingReason, primaryIsStrategic) = SelectRoute(mode, classification, hasScreenshot);
@@ -197,9 +202,10 @@ public sealed class AdvisorModelRouter : IMultiModelAdvisorProvider, IDisposable
                 thinkingOverride: null,
                 maxOutputTokensOverride: null,
                 isFallbackInvocation: false,
+                contextSizeDiagnostics: contextDiagnostics,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
-            CommitTurnToHistory(promptResult.SessionPartitionKey, trimmed, primaryResult, classification);
+            CommitTurnToHistory(sessionPartitionKey, trimmed, primaryResult, classification);
 
             return new AdvisorExecutionResult(
                 Answer: primaryResult.AnswerText,
@@ -214,7 +220,8 @@ public sealed class AdvisorModelRouter : IMultiModelAdvisorProvider, IDisposable
                 ElapsedMilliseconds: primaryResult.ElapsedMilliseconds,
                 Usage: primaryResult.Usage,
                 IntentClassification: classification,
-                RoutingReason: routingReason);
+                RoutingReason: routingReason,
+                ContextSizeDiagnostics: contextDiagnostics);
         }
         catch (AdvisorProviderException ex) when (CanFallback(ex, alternate))
         {
@@ -234,9 +241,10 @@ public sealed class AdvisorModelRouter : IMultiModelAdvisorProvider, IDisposable
                 thinkingOverride: fallbackThinkingOverride,
                 maxOutputTokensOverride: null,
                 isFallbackInvocation: true,
+                contextSizeDiagnostics: contextDiagnostics,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
-            CommitTurnToHistory(promptResult.SessionPartitionKey, trimmed, fallbackResult, classification);
+            CommitTurnToHistory(sessionPartitionKey, trimmed, fallbackResult, classification);
 
             return new AdvisorExecutionResult(
                 Answer: fallbackResult.AnswerText,
@@ -251,7 +259,8 @@ public sealed class AdvisorModelRouter : IMultiModelAdvisorProvider, IDisposable
                 ElapsedMilliseconds: fallbackResult.ElapsedMilliseconds,
                 Usage: fallbackResult.Usage,
                 IntentClassification: classification,
-                RoutingReason: $"{routingReason} -> Bounded capacity fallback to {alternate.ModelId}.");
+                RoutingReason: $"{routingReason} -> Bounded capacity fallback to {alternate.ModelId}.",
+                ContextSizeDiagnostics: contextDiagnostics);
         }
     }
 
@@ -332,6 +341,83 @@ public sealed class AdvisorModelRouter : IMultiModelAdvisorProvider, IDisposable
         return null;
     }
 
+    private static IReadOnlyList<AdvisorConversationTurn> BuildBoundedHistoryForIntent(
+        IReadOnlyList<AdvisorConversationTurn> rawHistory,
+        AdvisorIntentClassification classification,
+        string? contextProfile)
+    {
+        if (rawHistory.Count == 0)
+        {
+            return Array.Empty<AdvisorConversationTurn>();
+        }
+
+        // Standalone game-mechanic lookups do not need prior campaign conversation history.
+        if (string.Equals(contextProfile, "GameMechanicMinimal", StringComparison.Ordinal) &&
+            classification.IntentType != AdvisorIntentType.FollowUp)
+        {
+            return Array.Empty<AdvisorConversationTurn>();
+        }
+
+        // Simple single-fact lookups keep at most the most recent turn (2 messages) with compact bounds.
+        var maxMessages = string.Equals(contextProfile, "TroopUpgradeMinimal", StringComparison.Ordinal) ||
+                          string.Equals(contextProfile, "LiveFactMinimal", StringComparison.Ordinal)
+            ? 2
+            : MaxHistoryTurns * 2;
+
+        var startIdx = Math.Max(0, rawHistory.Count - maxMessages);
+        var slice = new List<AdvisorConversationTurn>(rawHistory.Count - startIdx);
+        for (var i = startIdx; i < rawHistory.Count; i++)
+        {
+            var turn = rawHistory[i];
+            // Keep the newest 2 messages intact; bound older verbose model replies so multi-turn prompts stay lean.
+            var isOlderMessage = i < rawHistory.Count - 2;
+            var maxChars = isOlderMessage ? 500 : 1200;
+            var text = turn.Text ?? string.Empty;
+            if (text.Length > maxChars)
+            {
+                text = text[..(maxChars - 3)] + "...";
+            }
+
+            slice.Add(turn with { Text = text });
+        }
+
+        return slice;
+    }
+
+    private static AdvisorContextSizeDiagnostics BuildContextSizeDiagnostics(
+        AdvisorPromptResult promptResult,
+        IReadOnlyList<AdvisorConversationTurn> history,
+        string currentQuestion)
+    {
+        var historyChars = 0;
+        for (var i = 0; i < history.Count; i++)
+        {
+            historyChars += history[i].Text?.Length ?? 0;
+        }
+
+        var breakdown = promptResult.Breakdown;
+        var profile = breakdown?.ContextProfile ?? (promptResult.HasContext ? "StrategicFull" : "Generic");
+        var sysChars = breakdown?.SystemInstructionChars ?? promptResult.SystemPrompt.Length;
+        var liveChars = breakdown?.LiveCampaignChars ?? 0;
+        var gameDataChars = breakdown?.GameDataChars ?? 0;
+        var settleChars = breakdown?.SettlementChars ?? 0;
+        var questionChars = currentQuestion?.Length ?? 0;
+        var totalEstimated = promptResult.SystemPrompt.Length + historyChars + questionChars;
+
+        return new AdvisorContextSizeDiagnostics(
+            ContextProfile: profile,
+            SystemInstructionChars: sysChars,
+            ConversationHistoryChars: historyChars,
+            GameDataChars: gameDataChars,
+            LiveCampaignChars: liveChars,
+            SettlementChars: settleChars,
+            ToolDeclarationsChars: 0,
+            CurrentQuestionChars: questionChars,
+            TotalEstimatedPromptChars: totalEstimated,
+            HistoryTurnCount: history.Count / 2,
+            IsLocalSizeEstimate: true);
+    }
+
     private async Task<ModelInvocationResult> InvokeWithBudgetAsync(
         IModelInvocationProvider provider,
         string systemPrompt,
@@ -341,6 +427,7 @@ public sealed class AdvisorModelRouter : IMultiModelAdvisorProvider, IDisposable
         string? thinkingOverride,
         int? maxOutputTokensOverride,
         bool isFallbackInvocation,
+        AdvisorContextSizeDiagnostics contextSizeDiagnostics,
         CancellationToken cancellationToken)
     {
         var maxOutputTokens = maxOutputTokensOverride ??
@@ -381,7 +468,8 @@ public sealed class AdvisorModelRouter : IMultiModelAdvisorProvider, IDisposable
                 result.Usage,
                 estimatedTokens,
                 result.ElapsedMilliseconds > 0 ? result.ElapsedMilliseconds : sw.ElapsedMilliseconds,
-                isFallbackInvocation);
+                isFallbackInvocation,
+                contextSizeDiagnostics);
 
             return result;
         }
