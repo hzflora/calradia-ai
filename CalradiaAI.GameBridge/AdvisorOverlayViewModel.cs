@@ -16,6 +16,8 @@ namespace CalradiaAI.GameBridge
         private readonly Action _onRefreshStatus;
         private readonly Action _onClearHistory;
         private readonly Action _onOpenSettings;
+        private readonly MBBindingList<AdvisorChatMessageItemViewModel> _messages = new MBBindingList<AdvisorChatMessageItemViewModel>();
+        private int _syncedMessagesRevision = -1;
 
         public AdvisorOverlayViewModel(
             AdvisorOverlayStateMachine state,
@@ -69,7 +71,25 @@ namespace CalradiaAI.GameBridge
         public string SettingsButtonText => "Ayarlar";
 
         [DataSourceProperty]
-        public string ClearHistoryButtonText => "Geçmişi Temizle";
+        public string ClearHistoryButtonText => "Temizle";
+
+        [DataSourceProperty]
+        public string ActiveModePillText => _state.ActiveModePillText;
+
+        [DataSourceProperty]
+        public string ActiveModelBadgeText => _state.ActiveModelBadgeText;
+
+        [DataSourceProperty]
+        public bool HasActiveModelBadge => _state.HasActiveModelBadge;
+
+        [DataSourceProperty]
+        public bool HasMessages => _state.HasMessages;
+
+        [DataSourceProperty]
+        public bool ShowWelcomeState => _state.ShowWelcomeState;
+
+        [DataSourceProperty]
+        public MBBindingList<AdvisorChatMessageItemViewModel> Messages => _messages;
 
         [DataSourceProperty]
         public string QuestionText
@@ -136,6 +156,73 @@ namespace CalradiaAI.GameBridge
             OnPropertyChangedWithValue(_state.CanSend, nameof(CanSend));
             OnPropertyChangedWithValue(_state.CanCancel, nameof(CanCancel));
             OnPropertyChangedWithValue(SendButtonText, nameof(SendButtonText));
+            OnPropertyChangedWithValue(_state.ActiveModePillText, nameof(ActiveModePillText));
+            OnPropertyChangedWithValue(_state.ActiveModelBadgeText, nameof(ActiveModelBadgeText));
+            OnPropertyChangedWithValue(_state.HasActiveModelBadge, nameof(HasActiveModelBadge));
+            OnPropertyChangedWithValue(_state.HasMessages, nameof(HasMessages));
+            OnPropertyChangedWithValue(_state.ShowWelcomeState, nameof(ShowWelcomeState));
+            SyncMessagesInPlace();
+        }
+
+        private void SyncMessagesInPlace()
+        {
+            if (_syncedMessagesRevision == _state.MessagesRevision)
+            {
+                return;
+            }
+
+            _syncedMessagesRevision = _state.MessagesRevision;
+            var desired = _state.Messages ?? Array.Empty<AdvisorChatMessageModel>();
+
+            if (desired.Length == 0)
+            {
+                if (_messages.Count > 0)
+                {
+                    _messages.Clear();
+                }
+
+                return;
+            }
+
+            // Reconcile existing items in-place by Key to avoid clearing the ListPanel
+            // and causing visual flicker or unwanted scroll jumps on background polls.
+            var common = Math.Min(_messages.Count, desired.Length);
+            var canUpdatePrefix = true;
+            for (var i = 0; i < common; i++)
+            {
+                if (!string.Equals(_messages[i].Key, desired[i].Key, StringComparison.Ordinal))
+                {
+                    canUpdatePrefix = false;
+                    break;
+                }
+            }
+
+            if (canUpdatePrefix)
+            {
+                for (var i = 0; i < common; i++)
+                {
+                    _messages[i].UpdateFrom(desired[i]);
+                }
+
+                while (_messages.Count > desired.Length)
+                {
+                    _messages.RemoveAt(_messages.Count - 1);
+                }
+
+                for (var i = _messages.Count; i < desired.Length; i++)
+                {
+                    _messages.Add(new AdvisorChatMessageItemViewModel(desired[i]));
+                }
+
+                return;
+            }
+
+            // Order changed (e.g., oldest entry trimmed): rebuild once cleanly.
+            _messages.Clear();
+            for (var i = 0; i < desired.Length; i++)
+            {
+                _messages.Add(new AdvisorChatMessageItemViewModel(desired[i]));
+            }
         }
 
         public void ExecuteSend() => _onSend();

@@ -26,6 +26,9 @@
     <Compile Include="..\CalradiaAI.GameBridge\AdvisorOverlayConfig.cs" Link="AdvisorOverlayConfig.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\PushToTalkStateMachine.cs" Link="PushToTalkStateMachine.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\PlaybackInterruptCoordinator.cs" Link="PlaybackInterruptCoordinator.cs" />
+    <Compile Include="..\CalradiaAI.GameBridge\UnicodeIntegrityDiagnostics.cs" Link="UnicodeIntegrityDiagnostics.cs" />
+    <Compile Include="..\CalradiaAI.GameBridge\ChatScrollCoordinator.cs" Link="ChatScrollCoordinator.cs" />
+    <Compile Include="..\CalradiaAI.GameBridge\AdvisorChatMessageModels.cs" Link="AdvisorChatMessageModels.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\VoiceHudStateMachine.cs" Link="VoiceHudStateMachine.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\McmSettingsBridge.cs" Link="McmSettingsBridge.cs" />
     <Compile Include="..\CalradiaAI.GameBridge\InGameMarkdownFormatter.cs" Link="InGameMarkdownFormatter.cs" />

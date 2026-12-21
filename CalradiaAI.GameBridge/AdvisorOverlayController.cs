@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using TaleWorlds.CampaignSystem;
 using TaleWorlds.Engine.GauntletUI;
+using TaleWorlds.GauntletUI.BaseTypes;
 using TaleWorlds.InputSystem;
 using TaleWorlds.Library;
 using TaleWorlds.ScreenSystem;
@@ -34,6 +35,7 @@ namespace CalradiaAI.GameBridge
         private readonly AdvisorOverlayStateMachine _state;
         private readonly VoiceHudController _voiceHud;
         private readonly PlaybackInterruptCoordinator _playbackInterrupt;
+        private readonly ChatScrollCoordinator _scrollCoordinator;
         private readonly object _queueLock = new object();
         private readonly Queue<Action> _mainThreadQueue = new Queue<Action>();
 
@@ -82,6 +84,7 @@ namespace CalradiaAI.GameBridge
             _state = new AdvisorOverlayStateMachine(_config);
             _voiceHud = new VoiceHudController(logger);
             _playbackInterrupt = new PlaybackInterruptCoordinator();
+            _scrollCoordinator = new ChatScrollCoordinator();
             _toggleKey = ResolveInputKey(_config.ToggleKeyName, InputKey.F10);
             _pushToTalkKey = ResolveInputKey(_config.PushToTalkKeyName, InputKey.F8);
             _ptt = new PushToTalkStateMachine(_config.MaxRecordingSeconds);
@@ -262,6 +265,7 @@ namespace CalradiaAI.GameBridge
                 }
 
                 EvaluatePushToTalkTick(allowStart: !_state.IsBusy, forceCancel: false, activeLayer: _layer, utcNow: utcNow);
+                SyncChatScrollPosition();
                 return;
             }
 
@@ -885,6 +889,7 @@ namespace CalradiaAI.GameBridge
                         {
                             _lastRequestedHistoryVersion = history.Version;
                         }
+                        _scrollCoordinator.NotifyContentChanged(_state.MessagesRevision, forceFollowBottom: false);
                         _viewModel?.SyncAllProperties();
                     });
                 }
@@ -999,6 +1004,7 @@ namespace CalradiaAI.GameBridge
                 }
 
                 _viewModel.SyncAllProperties();
+                _scrollCoordinator.NotifyContentChanged(_state.MessagesRevision, forceFollowBottom: true);
                 _logger?.Info("Yerel oyun içi danışman arayüzü açıldı (" + _config.FormatShortcutLabel() + ").");
 
                 HandleRefreshStatusRequested();
@@ -1222,6 +1228,17 @@ namespace CalradiaAI.GameBridge
                 return;
             }
 
+            var inputUnicode = UnicodeIntegrityDiagnostics.Inspect(question);
+            if (inputUnicode.HasSuspectedCorruption)
+            {
+                _logger?.Warn(inputUnicode.FormatSafeSummary("GameBridgeInput"));
+            }
+            else
+            {
+                _logger?.Debug(inputUnicode.FormatSafeSummary("GameBridgeInput"));
+            }
+
+            _scrollCoordinator.NotifyContentChanged(_state.MessagesRevision, forceFollowBottom: true);
             _viewModel?.SyncAllProperties();
 
             CancelActiveRequest();
@@ -1243,6 +1260,7 @@ namespace CalradiaAI.GameBridge
 
                         ClearActiveRequestReference(cts);
                         _state.ApplyAskResult(question, result);
+                        _scrollCoordinator.NotifyContentChanged(_state.MessagesRevision, forceFollowBottom: false);
                         TriggerHistorySyncIfNewer(result.HistoryVersion, force: result.HistoryVersion > 0);
                         _viewModel?.SyncAllProperties();
                     });
@@ -1313,6 +1331,7 @@ namespace CalradiaAI.GameBridge
                 EnqueueMainThread(() =>
                 {
                     _state.MarkHistoryCleared(cleared);
+                    _scrollCoordinator.ResetForClear();
                     if (cleared)
                     {
                         TriggerHistorySyncIfNewer(_lastRequestedHistoryVersion + 1, force: true);
@@ -1320,6 +1339,33 @@ namespace CalradiaAI.GameBridge
                     _viewModel?.SyncAllProperties();
                 });
             });
+        }
+
+        private void SyncChatScrollPosition()
+        {
+            if (_layer == null || _layer.UIContext == null || _layer.UIContext.Root == null)
+            {
+                return;
+            }
+
+            try
+            {
+                var scrollPanel = _layer.UIContext.Root.FindChild("ResponseScrollPanel", true) as ScrollablePanel;
+                if (scrollPanel == null || scrollPanel.VerticalScrollbar == null)
+                {
+                    return;
+                }
+
+                var scrollbar = scrollPanel.VerticalScrollbar;
+                _scrollCoordinator.ObserveScrollState(scrollbar.ValueFloat, scrollbar.MaxValue);
+                if (_scrollCoordinator.TryConsumeScrollTarget(scrollbar.MaxValue, out var target))
+                {
+                    scrollPanel.SetVerticalScrollTarget(target, 0.12f);
+                }
+            }
+            catch
+            {
+            }
         }
 
         private void CancelActiveRequest()

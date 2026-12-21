@@ -33,6 +33,10 @@ namespace CalradiaAI.GameBridge
         private long _lastAppliedHistoryVersion;
         private bool _hasServerHistory;
         private int _historyEntryCount;
+        private AdvisorChatMessageModel[] _messages;
+        private int _messagesRevision;
+        private string _activeModePillText;
+        private string _lastModelBadgeText;
 
         public string TitleText { get; }
         public string SubtitleText { get; private set; }
@@ -50,6 +54,14 @@ namespace CalradiaAI.GameBridge
         public bool VoiceOutputEnabled { get; private set; }
         public bool BackendReachable { get; private set; }
 
+        public AdvisorChatMessageModel[] Messages => _messages;
+        public bool HasMessages => _messages != null && _messages.Length > 0;
+        public bool ShowWelcomeState => !HasMessages;
+        public int MessagesRevision => _messagesRevision;
+        public string ActiveModePillText => _activeModePillText;
+        public string ActiveModelBadgeText => _lastModelBadgeText;
+        public bool HasActiveModelBadge => !string.IsNullOrWhiteSpace(_lastModelBadgeText);
+
         public bool IsBusy => _isTextAskBusy || _isVoiceBusy;
         public bool IsVoiceBusy => _isVoiceBusy;
         public bool IsVoiceRecording => _isVoiceRecording;
@@ -65,6 +77,10 @@ namespace CalradiaAI.GameBridge
             _toggleShortcutLabel = effectiveConfig.FormatShortcutLabel();
             _pttShortcutLabel = effectiveConfig.FormatPushToTalkShortcutLabel();
             _advisorModeSummary = FormatAdvisorModeBanner(effectiveConfig.AdvisorRoutingMode);
+            _activeModePillText = "Mod: " + effectiveConfig.FormatAdvisorRoutingModeLabelTr();
+            _lastModelBadgeText = string.Empty;
+            _messages = Array.Empty<AdvisorChatMessageModel>();
+            _messagesRevision = 0;
 
             TitleText = "CALRADIA AI — SEFER DANIŞMANI (" + ModIdentity.VersionTag + ")";
             VoiceEnabled = effectiveConfig.VoiceEnabled;
@@ -111,10 +127,21 @@ namespace CalradiaAI.GameBridge
             if (history.Entries.Length == 0)
             {
                 ResponseText = DefaultWelcomeTextTr;
+                SetMessages(Array.Empty<AdvisorChatMessageModel>());
                 return;
             }
 
             ResponseText = FormatConversationTimeline(history.Entries);
+            SetMessages(AdvisorChatTimelineBuilder.BuildMessages(history.Entries));
+
+            for (var i = history.Entries.Length - 1; i >= 0; i--)
+            {
+                if (!string.IsNullOrWhiteSpace(history.Entries[i].ModelLabelTr))
+                {
+                    _lastModelBadgeText = history.Entries[i].ModelLabelTr;
+                    break;
+                }
+            }
         }
 
         public static string FormatConversationTimeline(CompanionConversationEntry[] entries)
@@ -219,6 +246,7 @@ namespace CalradiaAI.GameBridge
             _toggleShortcutLabel = config.FormatShortcutLabel();
             _pttShortcutLabel = config.FormatPushToTalkShortcutLabel();
             _advisorModeSummary = FormatAdvisorModeBanner(config.AdvisorRoutingMode);
+            _activeModePillText = "Mod: " + config.FormatAdvisorRoutingModeLabelTr();
             VoiceEnabled = config.VoiceEnabled;
             RebuildShortcutLabels();
 
@@ -335,9 +363,34 @@ namespace CalradiaAI.GameBridge
 
             _isTextAskBusy = true;
             normalizedQuestion = trimmed;
-            ProgressStatusText = useCampaignContext
-                ? "Canlı kampanya bağlamı alınıyor ve danışmana gönderiliyor…"
-                : "Soru danışmana gönderiliyor…";
+            ProgressStatusText = "Danışman düşünüyor…";
+
+            if (!_hasServerHistory)
+            {
+                var pendingList = new System.Collections.Generic.List<AdvisorChatMessageModel>(_messages.Length + 2);
+                pendingList.AddRange(_messages);
+                var localKey = "local-" + (_messagesRevision + 1).ToString(CultureInfo.InvariantCulture);
+                pendingList.Add(new AdvisorChatMessageModel(
+                    localKey + ":user",
+                    isUserMessage: true,
+                    isPending: false,
+                    isError: false,
+                    senderLabel: "Sen",
+                    badgeText: "Yazılı",
+                    timingText: string.Empty,
+                    bodyText: InGameMarkdownFormatter.FormatUserQuestion(trimmed)));
+                pendingList.Add(new AdvisorChatMessageModel(
+                    localKey + ":assistant",
+                    isUserMessage: false,
+                    isPending: true,
+                    isError: false,
+                    senderLabel: "Danışman",
+                    badgeText: "Danışman düşünüyor",
+                    timingText: string.Empty,
+                    bodyText: "Danışman düşünüyor…"));
+                SetMessages(pendingList.ToArray());
+            }
+
             return true;
         }
 
@@ -371,22 +424,37 @@ namespace CalradiaAI.GameBridge
                 if (!_hasServerHistory)
                 {
                     ResponseText = "Hata:\n" + InGameMarkdownFormatter.FormatForOverlay(result.ErrorMessageTr);
+                    ReplaceTrailingPendingAssistant(
+                        isError: true,
+                        badgeText: "Hata",
+                        timingText: string.Empty,
+                        bodyText: InGameMarkdownFormatter.FormatForOverlay(result.ErrorMessageTr));
                 }
                 return;
             }
 
+            if (!string.IsNullOrWhiteSpace(result.ModelLabelTr))
+            {
+                _lastModelBadgeText = result.ModelLabelTr;
+            }
+
             var seconds = result.ElapsedMilliseconds / 1000.0;
             var modelPrefix = string.IsNullOrWhiteSpace(result.ModelLabelTr)
-                ? "Danışman"
+                ? "Yanıt hazır"
                 : result.ModelLabelTr;
-            ProgressStatusText = modelPrefix + " yanıtı alındı (" +
-                                 seconds.ToString("F2", CultureInfo.InvariantCulture) + " sn).";
+            ProgressStatusText = modelPrefix + " · " +
+                                 seconds.ToString("F2", CultureInfo.InvariantCulture) + " sn";
 
             if (!_hasServerHistory)
             {
                 var formattedAnswer = InGameMarkdownFormatter.FormatForOverlay(result.Answer);
-                var safeQuestion = InGameMarkdownFormatter.FormatForOverlay(askedQuestion);
+                var safeQuestion = InGameMarkdownFormatter.FormatUserQuestion(askedQuestion);
                 ResponseText = "Soru:\n" + safeQuestion + "\n\nDanışman:\n" + formattedAnswer;
+                ReplaceTrailingPendingAssistant(
+                    isError: false,
+                    badgeText: string.IsNullOrWhiteSpace(result.ModelLabelTr) ? "Danışman" : result.ModelLabelTr,
+                    timingText: seconds.ToString("F2", CultureInfo.InvariantCulture) + " sn",
+                    bodyText: InGameMarkdownFormatter.FormatChatResponse(result.Answer));
             }
 
             QuestionText = string.Empty;
@@ -606,11 +674,39 @@ namespace CalradiaAI.GameBridge
             {
                 ResponseText = DefaultWelcomeTextTr;
                 _historyEntryCount = 0;
+                _lastModelBadgeText = string.Empty;
+                SetMessages(Array.Empty<AdvisorChatMessageModel>());
             }
 
             ProgressStatusText = backendCleared
                 ? (IsBusy ? "Önceki sohbet geçmişi temizlendi (etkin işlem sürüyor)." : "Sohbet geçmişi temizlendi.")
                 : "Ekran temizlendi (yerel sunucuya ulaşılamadı).";
+        }
+
+        private void SetMessages(AdvisorChatMessageModel[] next)
+        {
+            _messages = next ?? Array.Empty<AdvisorChatMessageModel>();
+            _messagesRevision++;
+        }
+
+        private void ReplaceTrailingPendingAssistant(bool isError, string badgeText, string timingText, string bodyText)
+        {
+            if (_messages.Length > 0 && _messages[_messages.Length - 1].IsPending && _messages[_messages.Length - 1].IsAssistantMessage)
+            {
+                var copy = new AdvisorChatMessageModel[_messages.Length];
+                Array.Copy(_messages, copy, _messages.Length);
+                var prev = copy[copy.Length - 1];
+                copy[copy.Length - 1] = new AdvisorChatMessageModel(
+                    prev.Key,
+                    isUserMessage: false,
+                    isPending: false,
+                    isError: isError,
+                    senderLabel: "Danışman",
+                    badgeText: badgeText,
+                    timingText: timingText,
+                    bodyText: bodyText);
+                SetMessages(copy);
+            }
         }
 
         private void RebuildShortcutLabels()

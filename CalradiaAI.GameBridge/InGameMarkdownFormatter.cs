@@ -15,6 +15,7 @@ namespace CalradiaAI.GameBridge
     {
         private static readonly Regex HeadingRegex = new Regex(@"^\s{0,3}#{1,6}\s+(.*)$", RegexOptions.Compiled);
         private static readonly Regex UnorderedListRegex = new Regex(@"^\s*[-*+]\s+(.*)$", RegexOptions.Compiled);
+        private static readonly Regex OrderedListRegex = new Regex(@"^\s*(\d{1,2})[.)]\s+(.*)$", RegexOptions.Compiled);
         private static readonly Regex HorizontalRuleRegex = new Regex(@"^\s*([-*_]\s*){3,}$", RegexOptions.Compiled);
         private static readonly Regex TableSeparatorRegex = new Regex(@"^\s*\|?(\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$", RegexOptions.Compiled);
         private static readonly Regex LinkRegex = new Regex(@"!?\[([^\]]*)\]\([^)]+\)", RegexOptions.Compiled);
@@ -24,7 +25,36 @@ namespace CalradiaAI.GameBridge
         private static readonly Regex ItalicUnderscoreRegex = new Regex(@"(?<![\p{L}\p{N}_])_([^_]+)_(?![\p{L}\p{N}_])", RegexOptions.Compiled);
         private static readonly Regex InlineCodeRegex = new Regex(@"`([^`]+)`", RegexOptions.Compiled);
 
+        /// <summary>
+        /// Safely prepares a raw user question for Gauntlet RichTextWidget display WITHOUT modifying
+        /// Turkish Unicode characters, casing, or wording (only neutralizes raw angle brackets).
+        /// </summary>
+        public static string FormatUserQuestion(string rawQuestion)
+        {
+            if (string.IsNullOrWhiteSpace(rawQuestion))
+            {
+                return string.Empty;
+            }
+
+            var normalized = rawQuestion.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
+            return EscapeRichTextTags(normalized);
+        }
+
         public static string FormatForOverlay(string rawText)
+        {
+            return FormatInternal(rawText, decorateHeadingsWithDashes: true);
+        }
+
+        /// <summary>
+        /// Formats assistant responses for structured F10 chat bubbles with cleaner headings,
+        /// comfortable bullet/numbered list spacing, and safe rich-text escaping.
+        /// </summary>
+        public static string FormatChatResponse(string rawText)
+        {
+            return FormatInternal(rawText, decorateHeadingsWithDashes: false);
+        }
+
+        private static string FormatInternal(string rawText, bool decorateHeadingsWithDashes)
         {
             if (string.IsNullOrWhiteSpace(rawText))
             {
@@ -96,7 +126,7 @@ namespace CalradiaAI.GameBridge
                     trimmed = trimmed.TrimStart('>').TrimStart();
                 }
 
-                // Headings
+                // Headings (clean visual separation without heavy dash clutter)
                 var headingMatch = HeadingRegex.Match(trimmed);
                 if (headingMatch.Success)
                 {
@@ -108,20 +138,34 @@ namespace CalradiaAI.GameBridge
                             outputLines.Add(string.Empty);
                         }
 
-                        outputLines.Add("— " + title + " —");
+                        outputLines.Add(decorateHeadingsWithDashes ? "— " + title + " —" : title);
                     }
 
                     continue;
                 }
 
-                // Unordered lists
+                // Unordered lists with clean indentation
                 var listMatch = UnorderedListRegex.Match(line);
                 if (listMatch.Success)
                 {
                     var item = CleanInlineMarkdown(listMatch.Groups[1].Value.Trim());
                     if (item.Length > 0)
                     {
-                        outputLines.Add("• " + item);
+                        outputLines.Add("  • " + item);
+                    }
+
+                    continue;
+                }
+
+                // Ordered lists with clean alignment
+                var orderedMatch = OrderedListRegex.Match(line);
+                if (orderedMatch.Success)
+                {
+                    var num = orderedMatch.Groups[1].Value;
+                    var item = CleanInlineMarkdown(orderedMatch.Groups[2].Value.Trim());
+                    if (item.Length > 0)
+                    {
+                        outputLines.Add("  " + num + ". " + item);
                     }
 
                     continue;
